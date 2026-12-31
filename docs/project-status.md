@@ -3,28 +3,29 @@
 - **Updated:** 2026-12-31 (UTC)
 - **Current milestone:** M1 — architecture and financial foundation, **in progress**
 - **Branch:** `feat/milestone-1-foundation`
-- **Worktree:** `/Users/dw/git/amamus/OpenWealth/.worktrees/feat/milestone-1-foundation`
 
 Tasks 1–8 are implemented and verified at their task level. Task 9 hardening and the
 final M1 review/integration decision remain, so M1 is not yet declared complete.
 
-## Current commit and recent history
+## Task 8 commit and preceding history
 
-Current HEAD is the Task 8 commit (`HEAD`, “docs: independent reference fixtures,
-financial model doc, threat model draft, and project state”). A commit cannot contain its
-own eventual SHA; run `git log -1` for the resulting identifier. The pre-Task-8 BASE was
+Task 8 commit: `1dd6f9c968ebeb7a0c6328b00b6ace2379431d45` (`1dd6f9c`),
+“docs: independent reference fixtures, financial model doc, threat model draft, and
+project state”. Its parent/BASE was
 `a716ac3ab640744b4f74cbbcf594e4d2fa27aee6`.
 
-| Commit | Subject |
+| Commit | Change |
 |---|---|
-| `a716ac3` | docs: extend Task 9 non-finite guards to AcquisitionCostCalculator (SDD ruling 11) |
+| `1dd6f9c` | docs: independent reference fixtures, financial model doc, threat model draft, and project state |
+| `a716ac3` | docs: extend Task 9 non-finite guards to AcquisitionCostCalculator |
 | `8766562` | feat: balance sheet net wealth invariant and acquisition cost calculator (fixture B) |
-| `0c40f2d` | docs: extend Task 9 non-finite guards to all engine classes (SDD ruling 10) |
+| `0c40f2d` | docs: extend Task 9 non-finite guards to all engine classes |
 | `462babb` | feat: inflation adjustment (real return and real value, fixture C) |
 | `ae843bc` | feat: investment compounding projector with end-of-month contributions |
-| `30213ca` | docs: add Task 9 — amortisation engine hardening (SDD ruling 9) |
+| `30213ca` | docs: add Task 9 — amortisation engine hardening |
 | `b9cb2a8` | feat: amortisation schedule generator with reconciliation invariants and negative-amortisation detection |
 
+Task 9 plan amendments are recorded in `docs/superpowers/plans/2026-12-31-milestone-1-foundation.md`.
 The full Task 1–7 identifiers and per-task evidence are in `docs/execution-ledger.md`.
 
 ## Verification status
@@ -50,7 +51,7 @@ evidence, not target-host verification.
 | 5. Investment projector | Done | `ae843bcf0efcfdf5b00833afa99ed7d5b08f114d` |
 | 6. Inflation adjuster | Done | `462babbdc0b42b81923e5711754a87957fe99f3f` |
 | 7. Net wealth and acquisition costs | Done | `8766562835ce73e8dd1550581a88d6a0277c51d7` |
-| 8. Fixtures, model documentation, project state | Done at task level | `HEAD` (this commit) |
+| 8. Fixtures, model documentation, project state | Done at task level | `1dd6f9c968ebeb7a0c6328b00b6ace2379431d45` |
 
 ## Exact next step
 

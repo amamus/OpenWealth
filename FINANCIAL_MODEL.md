@@ -87,8 +87,9 @@ to the selected month or early payoff. The last entry's remaining balance is the
 debt. It checks for negative amortisation before its early-payoff branch and throws
 `NegativeAmortizationException` when payment <= interest. `generate()` makes its
 final-payment decision first; on non-final branches, payment <= interest throws the same
-exception. This ordering is intentional and documented in the class. Negative remaining
-balances are not allowed.
+exception. This ordering difference is real but not yet documented in the class; Task 9
+will either extract a shared helper or document why the duplication remains (see §10).
+Negative remaining balances are not allowed.
 
 ## 5. Investment compounding
 
