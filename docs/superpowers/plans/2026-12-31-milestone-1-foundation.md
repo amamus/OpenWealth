@@ -20,7 +20,7 @@
 - Engine classes are deterministic, free of database/HTTP/presentation concerns, and contain no hardcoded user-facing text. Exception messages are technical (developer-facing) only.
 - `EngineVersion::VERSION` starts at `'0.1.0'`; `SchemaVersion::INPUT_SCHEMA_VERSION` starts at `1`. Versioning policy is documented in `FINANCIAL_MODEL.md` (Task 8).
 - TDD for every task: write the failing test → run it and verify it fails **for the expected reason** (class/method not found) → write the minimal implementation → run and verify pass → run the full suite → commit.
-- Verification commands (run from repository root): `php bin/test` (full suite) and `php bin/test <file-or-dir>` (focused run). Exit code 0 = all pass; 1 = failures/errors.
+- Verification commands (run from repository root): `php bin/test` (FULL suite — default target is the tests/ root, discovering every *Test.php under tests/, including tests/unit and tests/integration) and `php bin/test <file-or-dir>` (focused run). Exit code 0 = all pass; 1 = failures/errors. Load/parse errors in any single test file are reported as per-file ERROR lines and never abort the run or break the exit-code contract.
 - Tolerances: values derived by the independent Python script are asserted with `assertIntNear` (tolerance 1–2 cents; `pow()` may differ by 1 ulp across languages) or `assertFloatNear` (tolerance 1e-15..1e-12). Exact invariants (sums, zero balances, identities) are asserted with `assertSame`.
 - Git: execute in an isolated worktree on branch `feat/milestone-1-foundation` created via the `superpowers:using-git-worktrees` skill. One logical commit per task. Every commit message ends with the trailer:
   ```
@@ -61,7 +61,7 @@ Task 1 (skeleton + test framework)
 
 **Interfaces:**
 - Consumes: nothing (foundation task).
-- Produces: `OpenWealth\Tests\Framework\TestCase` with `getAssertionCount(): int`, `assertSame(mixed $expected, mixed $actual, string $message = ''): void`, `assertTrue(bool $condition, string $message = ''): void`, `assertFalse(bool $condition, string $message = ''): void`, `assertNull(mixed $actual, string $message = ''): void`, `assertCount(int $expected, array $actual, string $message = ''): void`, `assertIntNear(int $expected, int $actual, int $tolerance, string $message = ''): void`, `assertFloatNear(float $expected, float $actual, float $tolerance, string $message = ''): void`, `assertThrows(callable $fn, string $exceptionClass, string $message = ''): void`, `fail(string $message): void`. `OpenWealth\Tests\Framework\Runner::run(array $argv): int`. Autoloading for `OpenWealth\` → `src/` and the three test prefixes. All later tasks consume these exact signatures.
+- Produces: `OpenWealth\Tests\Framework\TestCase` with `getAssertionCount(): int`, `assertSame(mixed $expected, mixed $actual, string $message = ''): void`, `assertTrue(bool $condition, string $message = ''): void`, `assertFalse(bool $condition, string $message = ''): void`, `assertNull(mixed $actual, string $message = ''): void`, `assertCount(int $expected, array $actual, string $message = ''): void`, `assertIntNear(int $expected, int $actual, int $tolerance, string $message = ''): void`, `assertFloatNear(float $expected, float $actual, float $tolerance, string $message = ''): void`, `assertThrows(callable $fn, string $exceptionClass, string $message = ''): void`, `fail(string $message): void`. `OpenWealth\Tests\Framework\Runner::run(array $argv): int` and `Runner::defaultTarget(): string` (default discovery target = tests/ root, added per SDD ruling 6). Autoloading for `OpenWealth\` → `src/` and the three test prefixes. All later tasks consume these exact signatures.
 
 - [ ] **Step 1: Create the directory skeleton and `.gitignore`**
 
@@ -251,11 +251,31 @@ namespace OpenWealth\Tests\Framework;
 
 final class Runner
 {
+    /**
+     * Default discovery target: the tests/ root, so `php bin/test` always runs
+     * the FULL suite (tests/unit + tests/integration + any future *Test.php
+     * under tests/). Focused runs pass an explicit file/dir as argv[1].
+     * (Amended per SDD ruling 6: the original default tests/unit silently
+     * excluded tests/integration.)
+     */
+    public static function defaultTarget(): string
+    {
+        return dirname(__DIR__);
+    }
+
     /** @param array<int, string> $argv */
     public function run(array $argv): int
     {
-        $target = $argv[1] ?? dirname(__DIR__) . '/unit';
-        $files = $this->discover($target);
+        $target = $argv[1] ?? self::defaultTarget();
+
+        try {
+            $files = $this->discover($target);
+        } catch (\Throwable $e) {
+            // Amendment per SDD ruling 7: a bad target exits 1 with an ERROR
+            // line instead of an uncaught fatal (exit 255).
+            echo "ERROR {$e->getMessage()}\n";
+            return 1;
+        }
         sort($files);
 
         $tests = 0;
@@ -266,35 +286,38 @@ final class Runner
         foreach ($files as $file) {
             try {
                 $class = $this->classForFile($file);
-            } catch (\Throwable $e) {
-                $errors++;
-                echo "ERROR {$file}: {$e->getMessage()}\n";
-                continue;
-            }
-            if (!class_exists($class)) {
-                $errors++;
-                echo "ERROR {$file}: class {$class} not found\n";
-                continue;
-            }
-            foreach (get_class_methods($class) as $method) {
-                if (!str_starts_with($method, 'test')) {
+                if (!class_exists($class)) {
+                    $errors++;
+                    echo "ERROR {$file}: class {$class} not found\n";
                     continue;
                 }
-                $tests++;
-                $instance = new $class();
-                try {
-                    $instance->$method();
-                    $assertions += $instance->getAssertionCount();
-                    echo "PASS {$class}::{$method}\n";
-                } catch (AssertionFailedException $e) {
-                    $assertions += $instance->getAssertionCount();
-                    $failures++;
-                    echo "FAIL {$class}::{$method}: {$e->getMessage()}\n";
-                } catch (\Throwable $e) {
-                    $assertions += $instance->getAssertionCount();
-                    $errors++;
-                    echo "ERROR {$class}::{$method}: " . get_class($e) . ': ' . $e->getMessage() . "\n";
+                foreach (get_class_methods($class) as $method) {
+                    if (!str_starts_with($method, 'test')) {
+                        continue;
+                    }
+                    $tests++;
+                    $instance = null;
+                    try {
+                        $instance = new $class();
+                        $instance->$method();
+                        $assertions += $instance->getAssertionCount();
+                        echo "PASS {$class}::{$method}\n";
+                    } catch (AssertionFailedException $e) {
+                        $assertions += $instance?->getAssertionCount() ?? 0;
+                        $failures++;
+                        echo "FAIL {$class}::{$method}: {$e->getMessage()}\n";
+                    } catch (\Throwable $e) {
+                        $assertions += $instance?->getAssertionCount() ?? 0;
+                        $errors++;
+                        echo "ERROR {$class}::{$method}: " . get_class($e) . ': ' . $e->getMessage() . "\n";
+                    }
                 }
+            } catch (\Throwable $e) {
+                // Amendment per SDD ruling 7: load/parse errors in one file
+                // (e.g. a ParseError from the autoloader's require) are reported
+                // as a per-file ERROR and never abort the whole run.
+                $errors++;
+                echo "ERROR {$file}: " . get_class($e) . ': ' . $e->getMessage() . "\n";
             }
         }
 
@@ -387,10 +410,98 @@ final class SmokeTest extends TestCase
 }
 ```
 
+- [ ] **Step 8b (added per SDD rulings 6–7): Write the runner regression tests `tests/unit/Framework/RunnerTest.php`**
+
+```php
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Unit\Framework;
+
+use OpenWealth\Tests\Framework\Runner;
+use OpenWealth\Tests\Framework\TestCase;
+
+final class RunnerTest extends TestCase
+{
+    public function testMissingTargetReturnsExitOneWithError(): void
+    {
+        [$exitCode, $output] = $this->runRunner(['bin/test', 'tests/does-not-exist']);
+        $this->assertSame(1, $exitCode);
+        $this->assertTrue(str_contains($output, 'ERROR'), 'missing target must print an ERROR line');
+    }
+
+    public function testParseErrorInOneFileDoesNotAbortTheRun(): void
+    {
+        $dir = __DIR__ . '/TemporaryBroken';
+        mkdir($dir);
+        file_put_contents($dir . '/BrokenTest.php', "<?php\nthis is not valid php;\n");
+        file_put_contents($dir . '/ValidTest.php', '<?php
+declare(strict_types=1);
+namespace OpenWealth\\Tests\\Unit\\Framework\\TemporaryBroken;
+use OpenWealth\\Tests\\Framework\TestCase;
+final class ValidTest extends TestCase
+{
+    public function testPasses(): void
+    {
+        $this->assertSame(1, 1);
+    }
+}
+');
+        // Cleanup even if the test fatals mid-way, so a leftover broken file
+        // can never poison a later full-suite discovery.
+        register_shutdown_function(static function () use ($dir): void {
+            foreach (['BrokenTest.php', 'ValidTest.php'] as $f) {
+                if (is_file($dir . '/' . $f)) {
+                    unlink($dir . '/' . $f);
+                }
+            }
+            if (is_dir($dir)) {
+                rmdir($dir);
+            }
+        });
+
+        try {
+            [$exitCode, $output] = $this->runRunner(['bin/test', $dir]);
+            $this->assertSame(1, $exitCode);
+            $this->assertTrue(str_contains($output, 'ERROR'), 'broken file must be reported as ERROR');
+            $this->assertTrue(str_contains($output, 'PASS'), 'valid sibling test must still run and pass');
+            $this->assertTrue(str_contains($output, 'Tests: 1'), 'summary must be printed (only the loadable class counts as a test)');
+            $this->assertTrue(str_contains($output, 'Errors: 1'), 'the broken file counts as exactly one error');
+        } finally {
+            unlink($dir . '/BrokenTest.php');
+            unlink($dir . '/ValidTest.php');
+            rmdir($dir);
+        }
+    }
+
+    public function testDefaultTargetIsTestsRoot(): void
+    {
+        // Guards ruling 6: `php bin/test` with no argument must discover the
+        // whole tests/ tree (unit + integration), never just tests/unit.
+        $this->assertSame(realpath(dirname(__DIR__, 2)), realpath(Runner::defaultTarget()));
+        $this->assertSame('tests', basename(Runner::defaultTarget()));
+    }
+
+    /** @return array{0: int, 1: string} */
+    private function runRunner(array $argv): array
+    {
+        ob_start();
+        try {
+            $exitCode = (new Runner())->run($argv);
+            $output = ob_get_clean();
+        } catch (\Throwable $e) {
+            ob_end_clean();
+            throw $e;
+        }
+        return [$exitCode, $output === false ? '' : $output];
+    }
+}
+```
+
 - [ ] **Step 9: Run the suite and verify it passes**
 
 Run: `php bin/test`
-Expected: `PASS OpenWealth\Tests\Unit\Framework\SmokeTest::testAssertionsAndAutoloadingWork` followed by `Tests: 1, Assertions: 9, Failures: 0, Errors: 0`; exit code 0.
+Expected: PASS lines for `SmokeTest::testAssertionsAndAutoloadingWork` and all three `RunnerTest` methods, followed by `Tests: 4, Assertions: 18, Failures: 0, Errors: 0`; exit code 0. (Assertion arithmetic: SmokeTest 9 + RunnerTest 2+5+2 = 18.)
 
 - [ ] **Step 10: Verify the runner detects failures (self-check)**
 
