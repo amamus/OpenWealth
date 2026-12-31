@@ -59,6 +59,83 @@ final class ValidTest extends TestCase
         }
     }
 
+    public function testFailPathReportsFailAndContinuesWithExitOne(): void
+    {
+        $dir = __DIR__ . '/TemporaryFail';
+        mkdir($dir);
+        $deliberateFailure = <<<'PHP'
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Unit\Framework\TemporaryFail;
+
+use OpenWealth\Tests\Framework\TestCase;
+
+final class DeliberateFailureTest extends TestCase
+{
+    public function testDeliberateFailure(): void
+    {
+        $this->assertSame(1, 2, 'deliberate meta-test failure');
+    }
+}
+PHP;
+        $passingSibling = <<<'PHP'
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Unit\Framework\TemporaryFail;
+
+use OpenWealth\Tests\Framework\TestCase;
+
+final class PassingSiblingTest extends TestCase
+{
+    public function testPassingSibling(): void
+    {
+        $this->assertSame(1, 1);
+    }
+}
+PHP;
+        file_put_contents($dir . '/DeliberateFailureTest.php', $deliberateFailure);
+        file_put_contents($dir . '/PassingSiblingTest.php', $passingSibling);
+        // Cleanup even if the test fatals mid-way, so leftover fixture files
+        // can never poison a later full-suite discovery.
+        register_shutdown_function(static function () use ($dir): void {
+            foreach (['DeliberateFailureTest.php', 'PassingSiblingTest.php'] as $f) {
+                if (is_file($dir . '/' . $f)) {
+                    unlink($dir . '/' . $f);
+                }
+            }
+            if (is_dir($dir)) {
+                rmdir($dir);
+            }
+        });
+
+        try {
+            [$exitCode, $output] = $this->runRunner(['bin/test', $dir]);
+            $this->assertSame(1, $exitCode);
+            $this->assertTrue(
+                str_contains($output, 'FAIL OpenWealth\\Tests\\Unit\\Framework\\TemporaryFail\\DeliberateFailureTest::testDeliberateFailure: deliberate meta-test failure'),
+                'deliberate failure must be reported as FAIL with its assertion message'
+            );
+            $this->assertTrue(
+                str_contains($output, 'PASS OpenWealth\\Tests\\Unit\\Framework\\TemporaryFail\\PassingSiblingTest::testPassingSibling'),
+                'runner must continue past the failure and report the passing sibling as PASS'
+            );
+            $this->assertTrue(
+                strpos($output, 'FAIL') < strpos($output, 'PASS'),
+                'FAIL must be reported before the sibling PASS, proving the run continued'
+            );
+            $this->assertTrue(
+                str_contains($output, 'Tests: 2, Assertions: 2, Failures: 1, Errors: 0'),
+                'isolated fixture summary must report the exact counts'
+            );
+        } finally {
+            unlink($dir . '/DeliberateFailureTest.php');
+            unlink($dir . '/PassingSiblingTest.php');
+            rmdir($dir);
+        }
+    }
+
     public function testDefaultTargetIsTestsRoot(): void
     {
         // Guards review ruling 6 (see docs/architecture-decisions.md, "Review
