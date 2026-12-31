@@ -1,0 +1,194 @@
+# OpenWealth Financial Model
+
+**Status:** Milestone 1 foundation; engine `0.1.0`; input schema `1`.
+**Requirements baseline:** `MasterImplementationPrompt.md` and `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`.
+
+This document describes the calculations that exist in Tasks 2–7 and the rules for
+later modules. It does not claim that the complete monthly planning engine, persistence,
+or later-milestone accounting flows already exist.
+
+## 1. Scope and engine versioning
+
+The M1 engine covers mortgage annuity payments and schedules, investment projection,
+inflation adjustment, net-wealth snapshots, and acquisition-cost derivation. The PHP
+domain engine is deterministic, presentation-free, and independent of the database.
+
+`EngineVersion::VERSION` follows semantic versioning independently of the application:
+
+- bump **MAJOR** for breaking model changes;
+- bump **MINOR** for new calculations;
+- bump **PATCH** for bug fixes that change results.
+
+Every saved result must record the engine version (together with the input schema and
+application/rule versions when those exist). Persistence arrives in M3; no save format
+is claimed in M1. Originally saved results and results recalculated with a current
+engine must always be labelled distinctly; historical output must never be silently
+presented as the original calculation (§56).
+
+## 2. Money, precision, and test tolerances
+
+- Monetary public boundaries use integer cents (`int`), never formatted strings.
+- Calculation internals use IEEE-754 doubles (approximately 15 significant decimal
+  digits). Binary floating-point is not exact decimal arithmetic.
+- Every monetary rounding operation goes through
+  `Rounding::halfUpToCents`: half-up to integer cents, with halves away from zero.
+- Cross-language point values normally use absolute tolerances of 1–2 cents because
+  `pow()` may differ by one ulp. The specified 12-month residual check allows 12 cents;
+  the pre-existing aggregate full-schedule interest check allows 100 cents for
+  accumulated drift. These exceptions are explicit in the tests.
+- Accounting identities and invariants use exact integer assertions: principal sums,
+  final zero balances, price + costs = budget, net-wealth identity, and fixture C's
+  exact zero real return. Intermediate float checks use documented float tolerances.
+
+## 3. Rounding checkpoints
+
+1. Mortgage interest is rounded half-up to cents every month. Annuity and zero-interest
+   payments are rounded when calculated. The adjusted final payment is the integer
+   balance plus already-rounded integer interest, so it needs no second rounding.
+2. Investment growth is rounded half-up to cents monthly after growth and before the
+   end-of-month contribution is added.
+3. Final mortgage payments are capped at balance + interest and clear the balance exactly.
+4. Payout and sale-proceeds checkpoints must use the same canonical rounding primitive
+   when those flows are introduced; they are not implemented in M1.
+5. Acquisition price is rounded half-up; costs are the exact budget residual. The
+   reverse budget calculation is rounded half-up.
+6. Inflation-adjusted monetary values are rounded half-up to cents. Real return remains
+   an unrounded float. Integer net-wealth addition/subtraction needs no rounding.
+
+## 4. Mortgage annuity and amortisation
+
+For principal `P` in cents, contractual **nominal** annual rate `a`, monthly rate
+`r = a / 12`, and `n` monthly payments:
+
+```text
+payment = P * r / (1 - (1 + r)^(-n))
+```
+
+The nominal contractual rate is never replaced by an effective annual rate. A separate
+zero-interest path calculates `payment = P / n`; `AnnuityCalculator` exposes that path
+through `monthlyPaymentZeroInterestCents()`, while the schedule generator selects it
+when the nominal rate is zero.
+
+For each regular month, with opening balance `B`:
+
+```text
+interest          = halfUpToCents(B * r)
+principal_part    = payment - interest
+remaining_balance = B - principal_part
+```
+
+The final payment is adjusted to `B + interest`, with principal part `B` and remaining
+balance zero. `generate()` stops at the requested final month or earlier when the rounded
+payment can clear the balance; early payoff therefore returns fewer entries. Callers must
+not assume the requested count is always returned.
+
+`generateWithPayment()` accepts an existing integer-cent payment and returns entries up
+to the selected month or early payoff. The last entry's remaining balance is the residual
+debt. It checks for negative amortisation before its early-payoff branch and throws
+`NegativeAmortizationException` when payment <= interest. `generate()` makes its
+final-payment decision first; on non-final branches, payment <= interest throws the same
+exception. This ordering is intentional and documented in the class. Negative remaining
+balances are not allowed.
+
+## 5. Investment compounding
+
+The annual return is an **effective** annual assumption. Its monthly conversion is:
+
+```text
+monthly_return = (1 + annual_return)^(1/12) - 1
+```
+
+Contributions post at month end. For opening balance `B` and contribution `C`:
+
+```text
+new_balance = halfUpToCents(B * (1 + monthly_return)) + C
+```
+
+Thus a month-1 contribution earns no month-1 growth. Negative returns above -100% are
+supported; returns at or below -100% are rejected. Negative contributions represent
+withdrawals in the model, with full withdrawal workflows arriving in M2. Returns are
+assumptions, not guarantees.
+
+## 6. Inflation adjustment
+
+```text
+real_return = (1 + nominal_return) / (1 + inflation) - 1
+real_value  = nominal_value / (1 + inflation)^years
+```
+
+`realValueCents()` applies canonical half-up rounding to the monetary result. Nominal
+return and inflation must be greater than -100%; years must be non-negative.
+
+## 7. Net wealth and accounting invariants
+
+```text
+net_wealth = total_assets - total_liabilities
+```
+
+`BalanceSheet` implements this identity for integer-cent snapshots. The master design
+section 5.5 invariant set has the following actual status:
+
+| Invariant | Current verification status |
+|---|---|
+| 1. Net wealth = assets - liabilities at every month | Snapshot identity tested in M1; every-month full simulation arrives with later engine milestones. |
+| 2. Sale at market value without taxes/costs does not change net wealth | Simplified balance-sheet transformation tested in M1; complete property-sale flows arrive in M2/M6. |
+| 3. Mortgage principal reduces liabilities and is never counted twice as wealth | Schedule principal/balance reconciliation tested in M1; full balance-sheet posting arrives in M2–M4. |
+| 4. Pension capital transferred to property equity is not double-counted | Planned and testable in M5. |
+| 5. Bauspar savings used to settle the advance loan leave available savings | Planned and testable in M4. |
+| 6. Acquisition/selling costs reduce net wealth; costs are not market value | Acquisition price/cost separation tested in M1; full wealth postings and selling costs arrive in M2/M6. |
+| 7. Debt settlement reduces cash and liabilities equally | Planned and testable in M2–M4. |
+
+## 8. Acquisition costs
+
+For total budget `B`, purchase price `X`, and cost rate `c` where costs are `c * X`:
+
+```text
+price = halfUpToCents(B / (1 + c))
+costs = B - price                 # exact residual; price + costs = B
+budget_from_price = halfUpToCents(X * (1 + c))
+```
+
+Both input directions are implemented. Deriving costs as the residual makes the forward
+budget identity exact even after rounding. Transaction costs are never included in
+market value. Fixture B also round-trips exactly; no claim is made that independently
+rounded arbitrary inputs must always round-trip without a cent difference.
+
+## 9. Independent reference fixtures
+
+`tests/fixtures/reference_values.php` contains fixtures A/B/C from prompt section 64 and
+additional M1 references. They were derived independently of the PHP implementation by
+`tests/fixtures/derive_reference_values.py` using IEEE-754 doubles and Python
+`Decimal`/`ROUND_HALF_UP`. Python is a development-only verification tool, not a runtime
+dependency.
+
+Re-derive and compare the values with:
+
+```bash
+python3 tests/fixtures/derive_reference_values.py
+php bin/test tests/unit/Fixtures
+```
+
+Key references include fixture A payment `487475` cents, final payment `487433`, total
+interest `73791558`, and zero final balance; fixture B price `92592593` and costs
+`7407407`; fixture C real return `0.0`. Additional references cover zero interest,
+residual debt, positive/negative investment returns, and inflation-adjusted value.
+`ReferenceFixtureTest` consumes the shared file so the engine and fixtures cannot drift
+silently. The tolerances in section 2 apply; exact invariants remain exact.
+
+## 10. Known limitations and scheduled hardening
+
+- M1 is not the complete monthly cash-flow simulation; household, property, pension,
+  tax, scenario, and later accounting flows remain assigned to M2–M6.
+- Non-finite float inputs (`NAN`, `INF`, `-INF`) do not yet have a unified explicit
+  rejection contract. Task 9 is scheduled to add and test `is_finite()` guards in all
+  five classes with float inputs; this document does not claim those guards exist yet.
+- Very small positive nominal rates can lose precision through cancellation in the
+  annuity denominator. No minimum-rate guard exists in M1; Task 9 will document the
+  analyzed threshold and behaviour.
+- `generate()` and `generateWithPayment()` currently contain separate posting loops with
+  semantically different guard ordering. Task 9 must either extract a safe shared helper
+  or document why duplication remains; no refactor is claimed here.
+- Early payoff can return fewer entries than requested. The -5% investment reference is
+  `950001` cents rather than the unrounded identity target `950000`, a documented +1-cent
+  monthly-rounding drift. Cross-language `pow()` differences are handled only by the
+  stated test tolerances, not by claiming bit-identical arithmetic.

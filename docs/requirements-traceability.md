@@ -1,0 +1,145 @@
+# OpenWealth Requirements Traceability
+
+- **Baseline:** `MasterImplementationPrompt.md` (§ references below)
+- **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
+- **Updated:** 2026-12-31 (UTC), Task 8
+
+Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
+artifact and its observed evidence; **planned** means no implementation or verification
+claim is made. M1 itself remains in progress pending Task 9 and final review.
+
+## M1 requirement evidence
+
+| Prompt section | Requirement | Task / files | Tests / verification evidence | Status |
+|---|---|---|---|---|
+| §6 | Deterministic, testable, versioned engine, no DB in loops | Tasks 2–7; `src/Domain/Finance/*`, `src/Domain/Property/AcquisitionCostCalculator.php` | All engine tests; local full suite 37 tests/799 assertions, exit 0 | Done (M1 foundation); full application architecture planned M2–M7 |
+| §33 | Annuity formula, zero-interest path, final payment adjustment, negative-amortisation detection | Tasks 3–4; `AnnuityCalculator.php`, `AmortizationScheduleGenerator.php` | `AnnuityCalculatorTest`, `AmortizationScheduleGeneratorTest`, `ReferenceFixtureTest` | Done (M1 scope) |
+| §33 | Investment compounding `(1+a)^(1/12)-1`, end-of-month contributions | Task 5; `InvestmentProjector.php` | `InvestmentProjectorTest`, `ReferenceFixtureTest` | Done (M1 scope); full portfolios/fees/taxes planned M2 |
+| §33 | Inflation adjustment formulas | Task 6; `InflationAdjuster.php` | `InflationAdjusterTest`, `ReferenceFixtureTest` | Done (M1 scope) |
+| §33 | Net wealth identity | Task 7; `BalanceSheet.php` | `BalanceSheetTest` exact identity assertions | Done (M1 snapshot); every-month simulation planned M2–M6 |
+| §14/§64 | Acquisition cost derivation both directions (fixture B) | Task 7; `AcquisitionCostCalculator.php` | `AcquisitionCostCalculatorTest`, `ReferenceFixtureTest`; exact price/cost/round-trip assertions | Done (M1 calculator); complete acquisition flows planned M2/M4 |
+| §64 | Fixtures A, B, C with independent derivation | Tasks 3–8; `tests/fixtures/derive_reference_values.py`, `reference_values.php` | `ReferenceFixtureTest` 1 test/14 assertions; Python comparison 35/35 stored fields plus zero-return identity | Done (M1 fixtures); further fixtures planned M2–M6 |
+| §64 | Accounting invariants (subset testable in M1) | Tasks 4, 7; schedule generator and `BalanceSheet.php` | Schedule reconciliation and sale-at-market-value tests pass | M1 partial; full set planned M2–M6 |
+| §63 | PHP CLI test runner without external infrastructure | Task 1; `bin/test`, `tests/framework/*` | `SmokeTest`, `RunnerTest`; deliberate-failure/bad-target exit checks | Done (M1 runner); comprehensive test matrix planned M2–M9 |
+| §57 | Integer minor units / documented precision | Tasks 2–7; `Rounding.php` and engine boundaries; Task 8 `FINANCIAL_MODEL.md` | `RoundingTest` and all engine tests | Done (M1 engine); MariaDB persistence planned M3 |
+| §70 | Engine versioning, financial model documentation | Tasks 2, 8; `EngineVersion.php`, `FINANCIAL_MODEL.md` | `EngineVersionTest`; formula/limitation documentation self-review | Done (M1 scope); remaining documents planned M2–M9 |
+| §2.9 | Persistent project state (status, ledger, traceability, ADRs) | Task 8; `docs/project-status.md`, `execution-ledger.md`, `requirements-traceability.md`, `architecture-decisions.md` | Committed document set and final diff/self-review | Done (M1 set); update continuously M2–M9 |
+| §58 | Threat model draft | Task 8; `THREAT_MODEL.md` | All 16 separate §58 threat bullets have controls, M1 status, and owners | M1 draft; implement relevant controls M2/M3/M7; verify M8 |
+
+## Complete prompt-section coverage and forward plan
+
+Every top-level prompt section §1–§75 appears below. Planned tests are verification
+requirements for the named milestone, not evidence that those tests already exist.
+
+| Prompt section | Requirement area | Task / source files | Tests / verification evidence | Status / milestone |
+|---|---|---|---|---|
+| §1 | Mission, product value, and boundaries | M2/M9 tasks; `templates/`, `translations/`, product documentation | M2 product acceptance checks; M9 final requirements review | Boundaries designed in M1; planned M2–M9 |
+| §2 | Mandatory Superpowers methodology | All milestone specs/plans; `docs/execution-ledger.md` | M1 commit/test ledger; repeat evidence each milestone | M1 executed; continue M2–M9 |
+| §2.1 | Brainstorming and validated architecture | `docs/superpowers/specs/2026-12-31-openwealth-master-design.md` | Design review record; product-owner decision | M1 draft exists; approval pending; revisit M2–M9 |
+| §2.2 | Implementation planning | `docs/superpowers/plans/` | M1 plan exists with Tasks 1–9; future milestone plans | M1 done; M2–M9 planned |
+| §2.3 | Git isolation | Isolated branch/worktree; `docs/project-status.md` | `git status`, branch and commit history | M1 done; continue M2–M9 |
+| §2.4 | Controlled execution mode | M1 Tasks 1–8; `docs/execution-ledger.md` | Task commits and reports summarized in ledger | M1 done; M2–M9 planned |
+| §2.5 | Test-driven development | Engine classes and `tests/unit/` | RED/GREEN evidence in execution ledger; Task 8 characterization explicitly immediate PASS | M1 done; continue M2–M9 |
+| §2.6 | Systematic debugging | Task 1 runner fix; Task 9 known numerical guards | `RunnerTest`; future Task 9 RED-first evidence | M1 examples done; apply as needed M2–M9 |
+| §2.7 | Code review | Complete branch diff; M1 plan amendments and final review record | Interim review outcomes reflected in Task 9 plan; final diff review pending | Final M1 review pending; independent M9 review planned |
+| §2.8 | Verification before completion | `docs/project-status.md`, `docs/execution-ledger.md` | Observed 37 tests/799 assertions, exit 0; acceptance checklist | Task 8 verified; M1 completion pending Task 9/final review; M9 planned |
+| §2.9 | Long-running persistent state | Task 8 `docs/` state files | Status, ledger, ADRs, traceability, model and limitations exist | M1 set done; maintain M2–M9 |
+| §3 | Product positioning and non-goals | M2/M9 tasks; UI, translations, user documentation | M2 scope acceptance; M9 claims/content review | Designed in M1; planned M2–M9 |
+| §4 | Fourteen-module product inventory | Module rows below; `src/Domain/`, `src/Application/` | Module-level acceptance tests in each named milestone | M1 foundations only; modules planned M2–M7 |
+| §4 module 1 | Dashboard | M2; `src/Application/Reporting/`, `templates/` | Planned dashboard integration/accessibility tests | planned M2 |
+| §4 module 2 | Household | M2; `src/Domain/Household/` | Planned household unit/integration tests | planned M2 |
+| §4 module 3 | Assets & Liabilities | M2; `src/Domain/Household/` | Planned balance-sheet and valuation tests | M1 identity only; full module planned M2 |
+| §4 module 4 | Real Estate | M2–M4; `src/Domain/Property/` | Planned property, rental, acquisition and sale tests | M1 acquisition calculator only; planned M2–M4 |
+| §4 module 5 | Financing | M2–M4; `src/Domain/Finance/Mortgage/` | Planned multi-loan/event/invariant tests | M1 annuity foundation; planned M2–M4 |
+| §4 module 6 | Financing Offers | M4; `src/Domain/Offer/` | Planned offer versioning/comparison tests | planned M4 |
+| §4 module 7 | Investments | M2; `src/Domain/Investment/`, shared `src/Domain/Finance/Investment/` | Planned portfolio/fee/tax/withdrawal tests | M1 projector only; full module planned M2 |
+| §4 module 8 | Pension & Retirement Assets | M5; `src/Domain/Pension/` | Planned contract/restriction/retirement tests | planned M5 |
+| §4 module 9 | Life Planning | M2/M5; `src/Domain/Household/` | Planned scheduled-event tests | planned M2/M5 |
+| §4 module 10 | Scenarios | M2–M6; `src/Domain/Scenario/` | Planned duplication/comparison/isolation tests | planned M2–M6 |
+| §4 module 11 | Risk & Sensitivity Analysis | M6; `src/Domain/Finance/` sensitivity/stress classes | Planned stress/sensitivity reference tests | planned M6 |
+| §4 module 12 | Advisory Preparation | M7; `src/Application/Advisory/` | Planned questionnaire/checklist/dossier tests | planned M7 |
+| §4 module 13 | Reports | M7; `src/Infrastructure/Reporting/` | Planned genuine-format and content tests | planned M7 |
+| §4 module 14 | Session & Version History | M3; `src/Infrastructure/Persistence/` | Planned session/recovery/immutability integration tests | planned M3 |
+| §5 | Mandatory ALL-INKL production environment | M8/M9; `docs/hosting-verification.md`, `DEPLOYMENT.md` | Planned KAS capability checklist and target-host verification | Constraints adopted M1; verification planned M8/M9 |
+| §6 | Modular architecture and authoritative PHP engine | M2–M7; `src/Http/`, `src/Application/`, `src/Infrastructure/` | Planned layering, integration, and no-DB-in-loop checks | M1 foundation done; full architecture planned M2–M7 |
+| §7 | Responsive professional design | M2; `public/assets/`, `templates/` | Planned responsive, keyboard, contrast, and browser checks | planned M2; final review M9 |
+| §8 Quick | Quick mode on the canonical model | M2; `src/Application/`, `templates/` | Planned mode-switch/data-preservation tests | planned M2 |
+| §8 Guided | Adaptive Guided mode | M2 foundation/M7 questionnaire; `src/Application/` | Planned adaptive-flow and data-preservation tests | planned M2/M7 |
+| §8 Expert | Expert mode on the canonical model | M2; `src/Application/`, `templates/` | Planned expert-input and mode-switch tests | planned M2 |
+| §9 | Internationalisation and locale-aware parsing | M2/M7/M9; `translations/de/`, `translations/en/` | Planned de-DE/en-GB, number parsing, and text-length tests | Placeholders only in M1; planned M2–M9 |
+| §10 | Household finances | M2; `src/Domain/Household/` | Planned household cash-flow tests | planned M2 |
+| §10.1 | Household and life planning | M2/M5; `src/Domain/Household/` | Planned household/event integration tests | planned M2/M5 |
+| §10.2 | Income classification | M2; `src/Domain/Household/` | Planned income-classification and cash-flow tests | planned M2 |
+| §11 | Assets and liabilities | M2; `src/Domain/Household/` | Planned valuation/debt/net-wealth tests | M1 net-wealth VO only; planned M2 |
+| §12 | Current housing situation | M2; `src/Domain/Household/`, `src/Domain/Property/` | Planned housing-cost and scenario tests | planned M2 |
+| §13 | Existing real estate | M2/M4; `src/Domain/Property/` | Planned valuation/rental/existing-property tests | planned M2/M4 |
+| §14 | Complete property acquisition model | M2/M4; `src/Domain/Property/` | Planned acquisition/construction/bridge/partial-payment tests | M1 cost calculator done; remainder planned M2/M4 |
+| §15 | Complete investment model | M2/M6; `src/Domain/Investment/`, shared finance engine | Planned fees/taxes/portfolios/withdrawals/comparison tests | M1 compounding done; remainder planned M2/M6 |
+| §16 | Complete mortgage model | M2/M4; `src/Domain/Finance/Mortgage/` | Planned fixation/refinancing/residual-debt/special-repayment tests | M1 annuity/schedule done; remainder planned M2/M4 |
+| §17 | Financing offer management | M4; `src/Domain/Offer/` | Planned offer CRUD/version/status/comparison tests | planned M4 |
+| §18 | Financing components | M4; `src/Domain/Offer/`, `src/Domain/Finance/Mortgage/` | Planned linked-component and disbursement tests | planned M4 |
+| §19 | Special repayment rights | M4; `src/Domain/Finance/Mortgage/` | Planned eligibility/limits/allocation tests | planned M4 |
+| §20 | Building society combination financing | M4; `src/Domain/Offer/`, `src/Domain/Finance/` | Planned advance/allocation/settlement invariant tests | planned M4 |
+| §21 | Financing offer comparison | M4/M7; `src/Domain/Offer/`, `src/Infrastructure/Reporting/` | Planned multi-offer references and report tests | planned M4/M7 |
+| §22 | Collateral and securities | M4; `src/Domain/Offer/`, `src/Domain/Property/` | Planned collateral substitution/valuation tests | planned M4 |
+| §23 | Supported retirement contracts | M5; `src/Domain/Pension/` | Planned contract-type coverage tests | planned M5 |
+| §24 | Retirement contract data model | M5; `src/Domain/Pension/` | Planned schema/restriction/version tests | planned M5 |
+| §25 | Retirement contract strategies | M5; `src/Domain/Pension/` | Planned contribution/suspension/strategy fixtures | planned M5 |
+| §26 | Riester and Wohn-Riester | M5; `src/Domain/Pension/` rule adapters | Planned allowance/withdrawal/Wohnfoerderkonto tests with sources | planned M5 |
+| §27 | Ruerup contracts | M5; `src/Domain/Pension/` rule adapters | Planned tax/cash-flow and restriction tests with sources | planned M5 |
+| §28 | Occupational pensions | M5; `src/Domain/Pension/` rule adapters | Planned employer/contribution/restriction tests | planned M5 |
+| §29 | Net salary integration | M5; `src/Domain/Pension/`, `src/Domain/Household/` | Planned salary-conversion and net-cash-flow tests | planned M5 |
+| §30 | Retirement contracts vs property acquisition | M5; `src/Domain/Pension/`, `src/Domain/Property/` | Planned eligible-capital and no-double-counting tests | planned M5 |
+| §31 | Retirement affordability | M5/M6; `src/Domain/Pension/`, `src/Domain/Finance/` | Planned retirement-income/affordability references | planned M5/M6 |
+| §32 | Full deterministic monthly cash-flow simulation | M2–M6; `src/Domain/Finance/`, domain event adapters | Planned 1–50-year monthly flow/event/invariant tests | M1 formulas only; full engine planned M2–M6 |
+| §33 Rental | Rental cash-flow formula and reserve separation | M2; `src/Domain/Property/`, `src/Domain/Finance/` | Planned rental/maintenance/reserve reference fixtures | planned M2 |
+| §33 Property | Property transaction and debt-settlement rules | M2/M6; `src/Domain/Property/`, `src/Domain/Finance/` | Planned sale/cost/debt/net-wealth invariant tests | M1 simplified invariants only; planned M2/M6 |
+| §34 | Surplus allocation and financing gaps | M2/M6; `src/Domain/Finance/`, `src/Application/` | Planned allocation/deficit/infeasibility tests | planned M2/M6 |
+| §35 | Configurable tax modelling and sourced rules | M2–M6; `src/Domain/` tax-rule adapters | Planned pre/post-tax and rule-metadata tests | planned M2–M6; no tax-advice claim |
+| §36 | Scenario management | M2/M6; `src/Domain/Scenario/` | Planned templates/duplication/comparison/common-baseline tests | planned M2/M6 |
+| §37 | Property sale break-even | M6; `src/Domain/Finance/`, `src/Domain/Property/` | Planned break-even and non-existent-point fixtures | planned M6 |
+| §38 | Affordability | M6; `src/Domain/Finance/`, `src/Application/` | Planned affordable/unaffordable/cash-deficit tests | planned M6 |
+| §39 | Conservative lender perspective | M6; `src/Domain/Finance/` | Planned actual-vs-conservative comparison tests | planned M6 |
+| §40 | Mortgage repayment vs investment | M6; `src/Domain/Finance/` | Planned independent comparison fixtures | planned M6 |
+| §41 | Stress tests | M6; `src/Domain/Finance/` | Planned stressed-scenario and bounded-grid tests | planned M6 |
+| §42 | Sensitivity analysis | M6; `src/Domain/Finance/` | Planned dimensions/results/resource-limit tests | planned M6 |
+| §43 | Comprehensive financing consultation | M7; `src/Application/Advisory/` | Planned guided questionnaire/consultation preparation tests | planned M7 |
+| §44 | Public development financing and grants | M4/M7; country-rule adapters, `src/Application/Advisory/` | Planned eligibility/source/version/limitation tests | planned M4/M7 |
+| §45 | Document readiness checklist | M7; `src/Application/Advisory/` | Planned dynamic checklist/privacy tests | planned M7 |
+| §46 | Dashboard | M2; `src/Application/Reporting/`, `templates/` | Planned dashboard figures/chart-alternative tests | planned M2 |
+| §47 | Professional report formats | M7; `src/Infrastructure/Reporting/` | Planned genuine PDF/Markdown/XLSX/XLS/CSV/JSON validation | planned M7 |
+| §48 | Report content and reproducibility | M7; `src/Infrastructure/Reporting/` | Planned version/assumption/limitation/credential-exclusion tests | planned M7 |
+| §49 | PDF reports | M7; `src/Infrastructure/Reporting/` | Planned independent PDF structure/readability checks | planned M7 |
+| §50 | Markdown reports | M7; `src/Infrastructure/Reporting/` | Planned content/encoding/link and credential-exclusion tests | planned M7 |
+| §51 | Spreadsheet reports | M7; `src/Infrastructure/Reporting/` | Planned XLSX/XLS reader checks and formula-injection tests | planned M7; legacy XLS decision explicit |
+| §52 | JSON and CSV reports/imports | M3 foundations/M7 reports; `src/Infrastructure/` | Planned round-trip/schema/depth/formula-injection tests | planned M3/M7 |
+| §53 | Passwordless persistence core | M3; `src/Infrastructure/Persistence/`, `src/Http/` | Planned anonymous create/save/recover/delete integration tests | planned M3 |
+| §54 | Persistent planning sessions | M3; `src/Infrastructure/Persistence/` | Planned recovery-ID/session/retention/deletion tests | planned M3 |
+| §55 | Session recovery | M3; `src/Infrastructure/Security/`, `src/Http/` | Planned valid/invalid/expiry/fixation/cross-device tests | planned M3; verify M8 |
+| §56 | Immutable version history | M3; `src/Infrastructure/Persistence/`; M1 policy in `FINANCIAL_MODEL.md` | Planned immutability/compare/restore/concurrency/labelling tests | M1 versioning policy documented; implementation planned M3 |
+| §57 | MariaDB schema, migrations, and precision | M3; `migrations/`, `src/Infrastructure/Database/` | Planned portable SQL/migration/integrity/integration tests | M1 integer-cent rules done; database planned M3 |
+| §58 | Security requirements and controls | M2/M3/M7; `src/Http/`, `src/Infrastructure/Security/`; M8 verification | Planned injection/XSS/CSRF/access/encryption/header/error tests | M1 threat draft only; controls at relevant milestones; verify M8 |
+| §59 | Application-layer abuse/DDoS limits | M3/M8/M9; `src/Http/`, `OPERATIONS.md` | Planned abuse tests and separate provider-capability review | planned M3/M8/M9; no network-DDoS claim |
+| §60 | Rate limiting | M3/M8; `src/Http/`, `src/Infrastructure/`, `rate_limit_buckets` | Planned atomicity/expiry/429/503/proxy/global-ceiling tests | planned M3; verify/harden M8 |
+| §61 | Resource limits and maintenance mode | M2–M8; `config/`, `src/Http/`, `src/Application/`, `OPERATIONS.md` | Planned body/depth/item/horizon/report/time/concurrency limit tests | planned as surfaces arrive; verify M8 |
+| §62 | Privacy by design and retention | M2–M9; `templates/`, `translations/`, `src/Infrastructure/`, `PRIVACY.md` | Planned local-asset/log/retention/export/deletion/notice reviews | planned M2–M9; no GDPR-compliance claim |
+| §63 | Comprehensive automated verification | M2–M9; `tests/unit/`, `tests/integration/`, `tests/fixtures/` | Future feature/security/report/i18n/accessibility/performance evidence | M1 runner and foundation tests done; remainder planned M2–M9 |
+| §64 | Further independent fixtures and all invariants | M2–M6; `tests/fixtures/`, domain modules | Planned sale-vs-retain, multi-offer, bridge, Bauspar, restricted-pension, eligible-capital-release, contribution-suspension, and retirement-income derivations plus invariants | A/B/C and M1 subset done; remainder planned M2–M6; M9 review |
+| §65 | Performance verification | M2–M9; `bin/`, `tests/`, benchmark documentation | Planned local benchmarks, query-count/loop checks, and distinct host measurements | No performance claim in M1; planned M2–M9 |
+| §66 | Accessibility verification | M2/M7/M9; `templates/`, `public/assets/`, reports | Planned keyboard/screen-reader/contrast/mobile/report manual reviews | planned M2–M9; no scanner-only compliance claim |
+| §67 | Operational maintenance | M3/M8/M9; `bin/`, `migrations/`, `OPERATIONS.md` | Planned CLI/migration/cleanup/integrity/backup/restore/cron tests | M1 test CLI only; remainder planned M3–M9 |
+| §68 | Deployment package | M8/M9; deployment scripts and `DEPLOYMENT.md` | Planned package-content/secret-exclusion and installation checks | planned M8/M9 |
+| §69 | Bilingual ALL-INKL deployment documentation | M9; `DEPLOYMENT.md`, `DEPLOYMENT.de.md` | Planned step-by-step bilingual and target-KAS verification | planned M9 |
+| §70 | Complete project documentation set | M2–M9; root documentation and `docs/` | Planned formula/source/version/security/operations/release/known-limitation reviews | M1 architecture/financial/threat-draft/ADR set done; remainder planned M2–M9 |
+| §71 | Licensing and dependency inventory | M8/M9; `LICENSE`, dependency/licence inventory | Planned licence preservation and dependency review | Existing Apache-2.0 preserved in M1; inventory/review planned M8/M9 |
+| §72 | Milestone delivery and coherent testable states | M2–M9; `docs/superpowers/plans/`, state documents | Future per-milestone acceptance and regression evidence | M1 in progress (Task 9/final review pending); M2–M9 planned |
+| §73 | Final acceptance criteria | M9; complete source/tests/docs and this matrix | Planned criterion-by-criterion evidence with external-verification labels | Not claimed complete; planned M9 |
+| §74 | Final delivery and honest readiness assessment | M9; complete delivery package and documentation | Planned implemented/verified/unverified/blocked/owner-confirmation assessment | M1 artifacts are partial only; final delivery planned M9 |
+| §75 | Start-now instructions and authoritative baseline | M1 initiation; all later milestone plans | M1 skills/repository/design/plan evidence; future baseline-change review | Initiation done; complete delivery planned M2–M9 |
+
+## Traceability maintenance rule
+
+Each milestone must replace planned rows with links to actual tasks, source files, test
+classes, commands, results, and commit hashes. External or target-host verification must
+be labelled separately from local evidence. No row may be marked done solely because a
+document or placeholder exists.
