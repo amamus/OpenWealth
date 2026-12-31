@@ -1,6 +1,6 @@
 # OpenWealth Financial Model
 
-**Status:** Milestone 1 foundation; engine `0.1.0`; input schema `1`.
+**Status:** Milestone 1 foundation; engine `0.1.1`; input schema `1`.
 **Requirements baseline:** `MasterImplementationPrompt.md` and `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`.
 
 This document describes the calculations that exist in Tasks 2–7 and the rules for
@@ -67,7 +67,16 @@ payment = P * r / (1 - (1 + r)^(-n))
 The nominal contractual rate is never replaced by an effective annual rate. A separate
 zero-interest path calculates `payment = P / n`; `AnnuityCalculator` exposes that path
 through `monthlyPaymentZeroInterestCents()`, while the schedule generator selects it
-when the nominal rate is zero.
+when the nominal rate is zero. A positive annual rate that underflows to zero
+on division by 12 uses the same limit.
+
+Engine 0.1.1 evaluates the denominator as `-expm1(-n * log1p(r))` to avoid
+cancellation. For positive rates the present value of n equal payments cannot
+exceed their undiscounted sum, so the payment is bounded below by `P / n`
+before rounding. This preserves half-cent ties near zero without an epsilon.
+For one period the quote equals principal plus posted interest, exactly as in
+settlement. For longer terms the quote is the regular payment. The last
+payment may differ to reconcile all posted cents.
 
 For each regular month, with opening balance `B`:
 
@@ -167,6 +176,7 @@ Re-derive and compare the values with:
 
 ```bash
 python3 tests/fixtures/derive_reference_values.py
+python3 tests/fixtures/verify_annuity.py
 php bin/test tests/unit/Fixtures
 ```
 
@@ -177,79 +187,30 @@ residual debt, positive/negative investment returns, and inflation-adjusted valu
 `ReferenceFixtureTest` consumes the shared file so the engine and fixtures cannot drift
 silently. The tolerances in section 2 apply; exact invariants remain exact.
 
-## 10. Known limitations and hardening decisions
+The second Python check independently sums discounted instalments at 80 decimal
+digits and compares the PHP quote and every posted field, including near-zero
+rates and values on both sides of a half-cent tie.
 
-- M1 is not the complete monthly cash-flow simulation; household, property, pension,
-  tax, scenario, and later accounting flows remain assigned to M2–M6.
-- Non-finite float inputs (`NAN`, `INF`, `-INF`) are rejected by a unified contract
-  (Task 9, R1): every class with float inputs — `AnnuityCalculator`,
-  `AmortizationScheduleGenerator`, `InvestmentProjector`, `InflationAdjuster`,
-  `AcquisitionCostCalculator` — guards every float parameter with `is_finite()` at the
-  top of validation and throws `InvalidArgumentException` before any calculation.
-  `BalanceSheet` takes integers only and has no float exposure. `projectMonthly()`
-  inherits the guard via its `monthlyRate()` call. This matters because NAN comparisons
-  are false: before the guards, the existing range checks passed NAN/INF silently and
-  produced wrong results (a NAN `costRate` yielded a silent `priceCents` of 0; a NAN
-  schedule rate produced a `NegativeAmortizationException` or a silent zero-interest
-  schedule). `-INF` was already rejected by the pre-existing range guards; the new
-  guards close the NAN/INF holes and make the contract explicit and uniform.
-- The `generate()` negative-amortisation guard is reachable and load-bearing, not dead
-  code. **Scope of the "never less than" claim:** it holds within the documented
-  precision domain — amounts within the double exact-integer range (~2^53 cents, per
-  §2's ~15-significant-digit precision); measured on PHP 8.6, a 576-combination sweep
-  over in-domain principals (≤ 2^53 cents), rates 0–6.0 and terms 1–10000 found 0
-  payment < interest cases (205 guard throws, all payment == interest). It is not
-  claimed in the ≥2^63-cent int-cast wrap regime, which lies outside the documented
-  domain: there `Rounding::halfUpToCents`'s `(int)` cast wraps with a PHP warning
-  (measured: `halfUpToCents(2^63)` gives `PHP_INT_MIN`); at `P = PHP_INT_MAX, n = 1`
-  the derived payment wraps below interest while the final-payment branch
-  (`month === numberOfPayments`) pre-empts the guard (observed outcome: int-overflow
-  `TypeError`), and a 288-combination `n ≥ 2` sweep over near-max principals
-  (6 principals ≥ 9e18 cents × 6 rates × 8 terms) found zero payment < interest
-  cases — but other wrap-regime inputs (e.g. `P = 2^62, a = 72, n ≥ 3`) do yield
-  wrapped payment < interest guard throws, so wrap-regime behavior is undocumented and
-  no claim is made there. Within the domain, equality is reachable via (at least)
-  these measured mechanisms: (a) for tiny principals, half-up cent rounding
-  collapses the derived payment to the same cent value as the rounded interest
-  (measured on committed code: `generate(1, 0.0, 3)`, `generate(2, 0.0, 5)`,
-  `generate(1, 0.05, 336)` and `generate(100, 0.072, 116)` all throw
-  `NegativeAmortizationException` from this guard); (b) when `(1+r)^-n` is at or below
-  2^-54 (≈ 5.55e-17 — half of the 2^-53 gap below 1.0; measured on PHP 8.6:
-  `p ≤ 2^-54` gives denominator === `1.0`, `p` in (2^-54, 2^-53] gives
-  1 − 2^-53) or underflows to 0.0, the denominator `1 - (1+r)^-n` rounds to
-  exactly `1.0` and the payment equals the interest at any principal size (measured:
-  `generate(100, 6.0, 100)`, `generate(100000000, 0.72, 1000)` and
-  `generate(90000000, 6.0, 360)` all throw from this guard). Equality is also reachable
-  in a transition band at non-tiny principals where the denominator is 1 − 2^-53 (not
-  1.0) and the unrounded payment sits slightly above the unrounded interest, yet both
-  collapse to the same cent value (measured: `generate(10000, 0.6, 760)` throws
-  `NegativeAmortizationException` "Payment 500 does not cover interest 500 in month 1";
-  denominator 0.99999999999999989, unrounded payment 500.0 vs unrounded interest
-  499.99999999999994, both rounding to 500). Deleting the guard would
-  allow silent zero-principal or zero-repayment entries, which the product spec
-  forbids. The branch ordering around it is pinned: the final-payment branch
-  (including the `month === numberOfPayments` disjunct) stays before the guard — see
-  the `AmortizationScheduleGenerator` class docblock.
-- `generate()` and `generateWithPayment()` intentionally retain separate posting loops
-  (Task 9, R3 decision: document, do not extract). Their branch ordering differs; a
-  shared stepping helper would need an ordering flag that hides the difference inside
-  a boolean. The class docblock carries an explicit guard-ordering warning, and the
-  pre-existing test suite is the behavior net for any future refactor.
-- Extremely small positive nominal rates degrade through float cancellation in the
-  annuity denominator `1 - (1 + r)^(-n)` with `r = a/12` (measured on PHP 8.6 IEEE-754
-  doubles with principal `P = 90000000` cents (EUR 900,000) and term `n = 336`
-  months): the rounded payment's relative deviation from the zero-rate limit `P/n`
-  reaches 7.984e-4 at `a = 1e-12`, 1.237e-2 at `1e-13`, and 6.175e-2 at `1e-14`
-  (unrounded payment: 7.999e-4 / 1.237e-2 / 6.175e-2); at or below
-  `a ≈ 1.33e-15` nominal, `1 + r` rounds to exactly `1.0` and the denominator cancels
-  to exactly `0.0`, so the payment formula's division by zero throws
-  `DivisionByZeroError` (verified on PHP 8.6; it is not an `InvalidArgumentException`).
-  All of these rates are far
-  outside any realistic domain (`1.33e-15` nominal ≈ `1.3e-13` percent per year). No
-  minimum-rate guard exists and none is claimed.
-- Early payoff can return fewer entries than requested; the Task 9 characterization
-  test pins `generate(3, 0.0, 5)` to exactly 3 entries, proving the early-payoff
-  disjunct fires before `month === numberOfPayments`. The -5% investment reference is
-  `950001` cents rather than the unrounded identity target `950000`, a documented
-  +1-cent monthly-rounding drift. Cross-language `pow()` differences are handled only
-  by the stated test tolerances, not by claiming bit-identical arithmetic.
+## 10. Numerical limits and failure behaviour in 0.1.1
+
+- Calculators accept integer money from −9,007,199,254,740,991 to
+  +9,007,199,254,740,991 cents (±(2^53 − 1)), subject to each field's sign
+  restrictions. The engine requires 64-bit PHP integers. This bound preserves
+  integer representation. Binary floats still approximate fractional cents,
+  especially at large magnitudes. M2 must set narrower product limits.
+- Invalid input amounts and non-finite float arguments raise
+  `InvalidArgumentException`. A computed non-finite value, a zero inflation
+  divisor or an out-of-range monetary posting raises `OverflowException`.
+  Direct calls to the rounding primitive reject non-finite arguments before
+  casting. No projection returns partial results after an exception.
+- Growth is checked before signed contributions. Mortgage settlement is checked
+  before posting. The other integer differences are bounded by construction,
+  including net wealth as the difference of two non-negative totals.
+- Both schedule loops retain their distinct final-payment rules. A tiny
+  principal can produce zero repayment after rounding. At large rates and
+  terms the denominator can round to one, leaving payment equal to interest.
+  The guard in §4 rejects both on regular months. Early payoff can shorten
+  the schedule.
+- Monthly investment rounding explains the −5% fixture ending at 950001 cents.
+  Signed withdrawals can produce negative balances. M2 must define how
+  unavailable funds and deficits are reported before exposing withdrawals.

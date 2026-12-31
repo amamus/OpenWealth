@@ -2,17 +2,25 @@
 
 - **Baseline:** `MasterImplementationPrompt.md` (§ references below)
 - **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
-- **Updated:** 2026-12-31 (UTC), post-cleanup pass (`536c55e`)
+- **Updated:** 2026-12-31 (UTC), M1 audit remediation (`013eb55`)
 
 Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
 artifact and its observed evidence; **planned** means no implementation or verification
-claim is made. M1 implementation is complete (Tasks 1–9 plus the project-state cleanup pass, `536c55e`); M1 itself is pending only the final whole-branch review and the product owner's integration decision.
+claim is made. The audited baseline on main is `0d371d5`. Engine `0.1.1`
+addresses the independent audit on a separate local branch.
+
+| Finding | Requirement and evidence |
+|---|---|
+| F1 | §§33, 57 — `MonetarySafetyTest` covers checked money, growth, settlement and inflation failure paths. |
+| F2 | §§33, 64 — `AnnuityCalculatorTest` and `verify_annuity.py` cover near-zero rates, half-cent ties and full postings. |
+| F3–F4 | §63 — `RunnerTest` covers non-finite comparisons, invalid tolerances and explicit empty-run opt-in. |
+| F5 | §§2.9, 72 — ADR-0007 and project status distinguish delivered calculations from outstanding integrated simulation. Historical approval remains unverified. |
 
 ## M1 requirement evidence
 
 | Prompt section | Requirement | Task / files | Tests / verification evidence | Status |
 |---|---|---|---|---|
-| §6 | Deterministic, testable, versioned engine, no DB in loops | Tasks 2–7; `src/Domain/Finance/*`, `src/Domain/Property/AcquisitionCostCalculator.php` | All engine tests; local full suite 44 tests/851 assertions, exit 0 (re-verified at cleanup `536c55e`) | Done (M1 foundation); full application architecture planned M2–M7 |
+| §6 | Deterministic, testable, versioned engine, no DB in loops | Tasks 2–7; `src/Domain/Finance/*`, `src/Domain/Property/AcquisitionCostCalculator.php` | All engine tests; local full suite 55 tests/929 assertions, exit 0 (verified at `013eb55`) | Done (M1 foundation); full application architecture planned M2–M7 |
 | §33 | Annuity formula, zero-interest path, final payment adjustment, negative-amortisation detection | Tasks 3–4; `AnnuityCalculator.php`, `AmortizationScheduleGenerator.php` | `AnnuityCalculatorTest`, `AmortizationScheduleGeneratorTest`, `ReferenceFixtureTest` | Done (M1 scope) |
 | §33 | Investment compounding `(1+a)^(1/12)-1`, end-of-month contributions | Task 5; `InvestmentProjector.php` | `InvestmentProjectorTest`, `ReferenceFixtureTest` | Done (M1 scope); full portfolios/fees/taxes planned M2 |
 | §33 | Inflation adjustment formulas | Task 6; `InflationAdjuster.php` | `InflationAdjusterTest`, `ReferenceFixtureTest` | Done (M1 scope) |
@@ -41,8 +49,8 @@ requirements for the named milestone, not evidence that those tests already exis
 | §2.4 | Controlled execution mode | M1 Tasks 1–9 plus cleanup `536c55e`; `docs/execution-ledger.md` | Task commits and reports summarized in ledger | M1 done; M2–M9 planned |
 | §2.5 | Test-driven development | Engine classes and `tests/unit/` | RED/GREEN evidence in execution ledger; Task 8 characterization explicitly immediate PASS | M1 done; continue M2–M9 |
 | §2.6 | Systematic debugging | Task 1 runner fix; Task 9 known numerical guards | `RunnerTest`; Task 9 RED-first evidence in `docs/execution-ledger.md` (commits `d4dfe0c`, `4d0ab07`, `8cd6e3d`) | M1 examples done; apply as needed M2–M9 |
-| §2.7 | Code review | Complete branch diff; M1 plan amendments and final review record | Interim review outcomes recorded in `docs/architecture-decisions.md` (Review rulings log) and the Task 9 plan; final whole-branch diff review pending | Final M1 whole-branch review and product-owner integration decision pending; independent M9 review planned |
-| §2.8 | Verification before completion | `docs/project-status.md`, `docs/execution-ledger.md` | Observed 44 tests/851 assertions, exit 0 (re-verified at cleanup `536c55e`); acceptance checklist | Tasks 1–9 plus cleanup verified; M1 completion pending only the final whole-branch review and the product owner's integration decision; M9 planned |
+| §2.7 | Code review | Independent review of audit changes | F2 follow-up in `013eb55` | M9 review remains planned |
+| §2.8 | Verification before completion | Regression and decimal checks | See project status for current evidence | Local verification only |
 | §2.9 | Long-running persistent state | Task 8 `docs/` state files | Status, ledger, ADRs, traceability, model and limitations exist | M1 set done; maintain M2–M9 |
 | §3 | Product positioning and non-goals | M2/M9 tasks; UI, translations, user documentation | M2 scope acceptance; M9 claims/content review | Designed in M1; planned M2–M9 |
 | §4 | Fourteen-module product inventory | Module rows below; `src/Domain/`, `src/Application/` | Module-level acceptance tests in each named milestone | M1 foundations only; modules planned M2–M7 |
@@ -132,7 +140,7 @@ requirements for the named milestone, not evidence that those tests already exis
 | §69 | Bilingual ALL-INKL deployment documentation | M9; `DEPLOYMENT.md`, `DEPLOYMENT.de.md` | Planned step-by-step bilingual and target-KAS verification | planned M9 |
 | §70 | Complete project documentation set | M2–M9; root documentation and `docs/` | Planned formula/source/version/security/operations/release/known-limitation reviews | M1 architecture/financial/threat-draft/ADR set done; remainder planned M2–M9 |
 | §71 | Licensing and dependency inventory | M8/M9; `LICENSE`, dependency/licence inventory | Planned licence preservation and dependency review | Existing Apache-2.0 preserved in M1; inventory/review planned M8/M9 |
-| §72 | Milestone delivery and coherent testable states | M2–M9; `docs/superpowers/plans/`, state documents | Future per-milestone acceptance and regression evidence | M1 implementation complete (Tasks 1–9, cleanup `536c55e`); pending only the final whole-branch review and the product owner's integration decision; M2–M9 planned |
+| §72 | Milestone delivery | Monthly primitives delivered | Integrated simulation remains open, see §32 | Confirm scope before M2 |
 | §73 | Final acceptance criteria | M9; complete source/tests/docs and this matrix | Planned criterion-by-criterion evidence with external-verification labels | Not claimed complete; planned M9 |
 | §74 | Final delivery and honest readiness assessment | M9; complete delivery package and documentation | Planned implemented/verified/unverified/blocked/owner-confirmation assessment | M1 artifacts are partial only; final delivery planned M9 |
 | §75 | Start-now instructions and authoritative baseline | M1 initiation; all later milestone plans | M1 skills/repository/design/plan evidence; future baseline-change review | Initiation done; complete delivery planned M2–M9 |
