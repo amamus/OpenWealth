@@ -194,15 +194,20 @@ silently. The tolerances in section 2 apply; exact invariants remain exact.
   schedule). `-INF` was already rejected by the pre-existing range guards; the new
   guards close the NAN/INF holes and make the contract explicit and uniform.
 - The `generate()` negative-amortisation guard is reachable and load-bearing, not dead
-  code: the unrounded derived payment always exceeds the unrounded interest, but
-  half-up cent rounding can collapse them to the same cent value for tiny principals
+  code. The computed payment is never less than the computed interest, but equality is
+  reachable via two mechanisms: (a) for tiny principals, half-up cent rounding
+  collapses the derived payment to the same cent value as the rounded interest
   (measured on committed code: `generate(1, 0.0, 3)`, `generate(2, 0.0, 5)`,
   `generate(1, 0.05, 336)` and `generate(100, 0.072, 116)` all throw
-  `NegativeAmortizationException` from this guard; deleting it would allow silent
-  zero-principal entries, which the product spec forbids). The branch ordering around
-  it is pinned: the final-payment branch (including the `month === numberOfPayments`
-  disjunct) stays before the guard — see the `AmortizationScheduleGenerator` class
-  docblock.
+  `NegativeAmortizationException` from this guard); (b) when `(1+r)^-n` is below half
+  an ulp of 1.0 (or underflows to 0.0), the denominator `1 - (1+r)^-n` rounds to
+  exactly `1.0` and the payment equals the interest at any principal size (measured:
+  `generate(100, 6.0, 100)`, `generate(100000000, 0.72, 1000)` and
+  `generate(90000000, 6.0, 360)` all throw from this guard). Deleting the guard would
+  allow silent zero-principal or zero-repayment entries, which the product spec
+  forbids. The branch ordering around it is pinned: the final-payment branch
+  (including the `month === numberOfPayments` disjunct) stays before the guard — see
+  the `AmortizationScheduleGenerator` class docblock.
 - `generate()` and `generateWithPayment()` intentionally retain separate posting loops
   (Task 9, R3 decision: document, do not extract). Their branch ordering differs; a
   shared stepping helper would need an ordering flag that hides the difference inside

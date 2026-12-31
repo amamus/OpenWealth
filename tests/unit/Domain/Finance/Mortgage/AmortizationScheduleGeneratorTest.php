@@ -150,15 +150,19 @@ final class AmortizationScheduleGeneratorTest extends TestCase
         $this->assertSame(0, $entries[2]->remainingBalanceCents);
     }
 
-    public function testGenerateGuardIsReachableForTinyPrincipals(): void
+    public function testGenerateGuardIsReachableViaRoundingAndUnderflow(): void
     {
-        // SDD ruling 12: generate()'s negative-amortisation guard is reachable, not
-        // dead code. The unrounded derived payment always exceeds the unrounded
-        // interest, but half-up cent rounding can collapse them to the same cent
-        // value for tiny principals: the zero-interest payment halfUpToCents(1/3)
-        // rounds to 0, and the annuity payment halfUpToCents(1.199...) rounds to 1
-        // while the rounded interest halfUpToCents(0.6) is also 1. Deleting the
-        // guard would allow silent zero-principal entries instead of this exception.
+        // SDD rulings 12-13: generate()'s negative-amortisation guard is reachable,
+        // not dead code. The computed payment is never less than the computed
+        // interest, but equality is reachable via two mechanisms: (a) for tiny
+        // principals, half-up cent rounding collapses the derived payment to the
+        // same cent value as the rounded interest (zero-interest payment
+        // halfUpToCents(1/3) = 0; annuity payment halfUpToCents(1.199...) = 1 while
+        // rounded interest halfUpToCents(0.6) = 1); (b) when (1+r)^-n is below half
+        // an ulp of 1.0 the denominator rounds to exactly 1.0 and payment equals
+        // interest at any principal size (generate(100, 6.0, 100): payment 50 =
+        // interest 50). Deleting the guard would allow silent zero-principal or
+        // zero-repayment entries instead of this exception.
         $generator = new AmortizationScheduleGenerator();
         $this->assertThrows(
             static fn() => $generator->generate(1, 0.0, 3),
@@ -166,6 +170,10 @@ final class AmortizationScheduleGeneratorTest extends TestCase
         );
         $this->assertThrows(
             static fn() => $generator->generate(100, 0.072, 116),
+            NegativeAmortizationException::class
+        );
+        $this->assertThrows(
+            static fn() => $generator->generate(100, 6.0, 100),
             NegativeAmortizationException::class
         );
     }
