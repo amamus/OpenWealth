@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Tests\Unit\Domain\Finance\Mortgage;
 
+use OpenWealth\Domain\Finance\Mortgage\AmortizationScheduleGenerator;
 use OpenWealth\Domain\Finance\Mortgage\AnnuityCalculator;
 use OpenWealth\Tests\Framework\TestCase;
 
@@ -22,6 +23,30 @@ final class AnnuityCalculatorTest extends TestCase
         $calculator = new AnnuityCalculator();
         $this->assertSame(500000, $calculator->monthlyPaymentZeroInterestCents(12000000, 24));
         $this->assertSame(3333333, $calculator->monthlyPaymentZeroInterestCents(10000000, 3));
+    }
+
+    public function testSmallPositiveRatesFollowDecimalReference(): void
+    {
+        $calculator = new AnnuityCalculator();
+        $generator = new AmortizationScheduleGenerator();
+        foreach ([1e-12, 1e-14, 1e-16, 5e-324] as $rate) {
+            $this->assertSame(267857, $calculator->monthlyPaymentCents(90000000, $rate, 336));
+            $rows = $generator->generate(90000000, $rate, 336);
+            $this->assertCount(336, $rows);
+            $this->assertSame(267857, $rows[0]->paymentCents);
+            $this->assertSame(267905, $rows[335]->paymentCents);
+            $this->assertSame(0, $rows[335]->remainingBalanceCents);
+        }
+    }
+
+    public function testSinglePeriodQuoteMatchesSettlementAcrossHalfCent(): void
+    {
+        $calculator = new AnnuityCalculator();
+        $generator = new AmortizationScheduleGenerator();
+        foreach ([10000049 => 10033382, 10000050 => 10033384, 10000051 => 10033385] as $principal => $expected) {
+            $this->assertSame($expected, $calculator->monthlyPaymentCents($principal, .04, 1));
+            $this->assertSame($expected, $generator->generate($principal, .04, 1)[0]->paymentCents);
+        }
     }
 
     public function testInvalidInputsAreRejected(): void

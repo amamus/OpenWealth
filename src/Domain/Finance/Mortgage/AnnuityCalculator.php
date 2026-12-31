@@ -30,7 +30,16 @@ final class AnnuityCalculator
             );
         }
         $r = $annualNominalRate / 12;
-        $payment = $principalCents * $r / (1 - pow(1 + $r, -$numberOfPayments));
+        if ($r === 0.0) {
+            // A positive subnormal annual rate can underflow on division by 12.
+            return $this->monthlyPaymentZeroInterestCents($principalCents, $numberOfPayments);
+        }
+        if ($numberOfPayments === 1) {
+            // Settle exactly as the schedule does, including half-cent interest.
+            return MonetaryMath::add($principalCents, MonetaryMath::post($principalCents * $r));
+        }
+        $denominator = -expm1(-$numberOfPayments * log1p($r));
+        $payment = $principalCents * $r / $denominator;
         return MonetaryMath::post($payment);
     }
 
