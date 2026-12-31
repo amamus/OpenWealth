@@ -13,6 +13,7 @@ final class BalanceSheet
         public readonly int $totalAssetsCents,
         public readonly int $totalLiabilitiesCents,
     ) {
+        MonetaryMath::validate($totalAssetsCents, $totalLiabilitiesCents);
         if ($totalAssetsCents < 0 || $totalLiabilitiesCents < 0) {
             throw new \InvalidArgumentException('Balance sheet totals must be >= 0');
         }

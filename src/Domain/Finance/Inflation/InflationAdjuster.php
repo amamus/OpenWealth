@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Domain\Finance\Inflation;
 
-use OpenWealth\Domain\Finance\Rounding;
+use OpenWealth\Domain\Finance\MonetaryMath;
 
 /**
  * Inflation adjustment (MasterImplementationPrompt.md section 33):
@@ -26,7 +26,7 @@ final class InflationAdjuster
         if ($inflation <= -1.0) {
             throw new \InvalidArgumentException('inflation must be > -1.0');
         }
-        return (1 + $nominalReturn) / (1 + $inflation) - 1;
+        return MonetaryMath::finite((1 + $nominalReturn) / (1 + $inflation) - 1);
     }
 
     public function realValueCents(int $nominalCents, float $annualInflation, float $years): int
@@ -43,6 +43,11 @@ final class InflationAdjuster
         if ($years < 0.0) {
             throw new \InvalidArgumentException('years must be >= 0');
         }
-        return Rounding::halfUpToCents($nominalCents / pow(1 + $annualInflation, $years));
+        MonetaryMath::validate($nominalCents);
+        $factor = MonetaryMath::finite(pow(1 + $annualInflation, $years));
+        if ($factor <= 0.0) {
+            throw new \OverflowException('Inflation factor underflow');
+        }
+        return MonetaryMath::post($nominalCents / $factor);
     }
 }

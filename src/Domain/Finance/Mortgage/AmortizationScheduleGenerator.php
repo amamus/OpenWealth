@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Domain\Finance\Mortgage;
 
-use OpenWealth\Domain\Finance\Rounding;
+use OpenWealth\Domain\Finance\MonetaryMath;
 
 /**
  * Monthly amortisation schedules with cent-exact accounting.
@@ -86,12 +86,12 @@ final class AmortizationScheduleGenerator
         $entries = [];
 
         for ($month = 1; $month <= $numberOfPayments; $month++) {
-            $interestCents = Rounding::halfUpToCents($balance * $r);
+            $interestCents = MonetaryMath::post($balance * $r);
+            $settlement = MonetaryMath::add($balance, $interestCents);
 
-            if ($month === $numberOfPayments || $paymentCents >= $balance + $interestCents) {
+            if ($month === $numberOfPayments || $paymentCents >= $settlement) {
                 // Final (adjusted) payment clears the balance exactly.
-                $payCents = $balance + $interestCents;
-                $entries[] = new AmortizationEntry($month, $payCents, $interestCents, $balance, 0);
+                $entries[] = new AmortizationEntry($month, $settlement, $interestCents, $balance, 0);
                 break;
             }
             if ($paymentCents <= $interestCents) {
@@ -111,6 +111,7 @@ final class AmortizationScheduleGenerator
     public function generateWithPayment(int $principalCents, float $annualNominalRate, int $paymentCents, int $maxMonths): array
     {
         $this->assertValidPrincipalAndRate($principalCents, $annualNominalRate);
+        MonetaryMath::validate($paymentCents);
         if ($paymentCents <= 0) {
             throw new \InvalidArgumentException('paymentCents must be > 0');
         }
@@ -123,16 +124,16 @@ final class AmortizationScheduleGenerator
         $entries = [];
 
         for ($month = 1; $month <= $maxMonths && $balance > 0; $month++) {
-            $interestCents = Rounding::halfUpToCents($balance * $r);
+            $interestCents = MonetaryMath::post($balance * $r);
+            $settlement = MonetaryMath::add($balance, $interestCents);
 
             if ($paymentCents <= $interestCents) {
                 throw new NegativeAmortizationException(
                     "Payment {$paymentCents} does not cover interest {$interestCents} in month {$month}"
                 );
             }
-            if ($paymentCents >= $balance + $interestCents) {
-                $payCents = $balance + $interestCents;
-                $entries[] = new AmortizationEntry($month, $payCents, $interestCents, $balance, 0);
+            if ($paymentCents >= $settlement) {
+                $entries[] = new AmortizationEntry($month, $settlement, $interestCents, $balance, 0);
                 break;
             }
             $principalPart = $paymentCents - $interestCents;
@@ -148,6 +149,7 @@ final class AmortizationScheduleGenerator
         if (!is_finite($annualNominalRate)) {
             throw new \InvalidArgumentException('annualNominalRate must be finite');
         }
+        MonetaryMath::validate($principalCents);
         if ($principalCents <= 0) {
             throw new \InvalidArgumentException('principalCents must be > 0');
         }

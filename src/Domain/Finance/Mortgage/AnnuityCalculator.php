@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Domain\Finance\Mortgage;
 
-use OpenWealth\Domain\Finance\Rounding;
+use OpenWealth\Domain\Finance\MonetaryMath;
 
 /**
  * Contractual annuity mortgage payments. Uses the NOMINAL annual interest rate
@@ -17,6 +17,7 @@ final class AnnuityCalculator
         if (!is_finite($annualNominalRate)) {
             throw new \InvalidArgumentException('annualNominalRate must be finite');
         }
+        MonetaryMath::validate($principalCents);
         if ($principalCents <= 0) {
             throw new \InvalidArgumentException('principalCents must be > 0');
         }
@@ -30,17 +31,18 @@ final class AnnuityCalculator
         }
         $r = $annualNominalRate / 12;
         $payment = $principalCents * $r / (1 - pow(1 + $r, -$numberOfPayments));
-        return Rounding::halfUpToCents($payment);
+        return MonetaryMath::post($payment);
     }
 
     public function monthlyPaymentZeroInterestCents(int $principalCents, int $numberOfPayments): int
     {
+        MonetaryMath::validate($principalCents);
         if ($principalCents <= 0) {
             throw new \InvalidArgumentException('principalCents must be > 0');
         }
         if ($numberOfPayments <= 0) {
             throw new \InvalidArgumentException('numberOfPayments must be > 0');
         }
-        return Rounding::halfUpToCents($principalCents / $numberOfPayments);
+        return MonetaryMath::post($principalCents / $numberOfPayments);
     }
 }
