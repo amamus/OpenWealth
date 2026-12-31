@@ -1,13 +1,15 @@
 # OpenWealth Project Status
 
-- **Updated:** 2026-12-31 (UTC)
-- **Current milestone:** M1 — architecture and financial foundation, **all 9 planned tasks implemented and review-clean; final whole-branch review and integration decision pending**
-- **Branch:** `feat/milestone-1-foundation`
+- **Updated:** 2027-01-01
+- **Audited main:** `1444141` includes the nine historical M1 tasks and M2–M9 plans.
+- **Engine:** 0.1.0 on the audited baseline. The independent audit identified
+  F1–F5. Candidate `0254513` on `fix/m1-audit-remediation` contains 0.1.1.
+  Integration and verification of that candidate remain separate from plan publication.
 
-Tasks 1–9 are implemented and verified at their task level, each review-clean. The full
-suite is green at Tests: 44, Assertions: 851, Failures: 0, Errors: 0, exit 0
-(re-verified in the project-state cleanup pass). M1 is not yet declared complete: the
-final whole-branch review and the product owner's integration decision remain.
+M1 delivered monthly financial primitives. The §72 integrated household
+simulation and scope reconciliation are proposed for M2. Historical approval
+of this change is unverified. The roadmap and milestone plans are planning
+documents, with no M2 implementation claim.
 
 ## Commit history (Task 8 onward)
 
@@ -72,14 +74,12 @@ target-host verification.
 | 8. Fixtures, model documentation, project state | Done at task level; documentation review fixes applied | `1dd6f9c968ebeb7a0c6328b00b6ace2379431d45`, fix `cccd203687b4f5dc2d9556c60233925eef6b74ee` |
 | 9. Amortisation engine hardening | Done, review-clean after fix rounds 1–2 (review rulings 12–13) | `d4dfe0c06be9afe3749b3a07a44adae1ee8ed3bf`, `4d0ab07b6636cf66167200c22e91ec1d2909ec63`, `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf` |
 
-## Exact next step
+## Next action
 
-Perform the **final whole-branch review** of `feat/milestone-1-foundation`, then the
-**integration decision by the product owner**. Start Milestone 2 planning only after
-those steps. The project-state cleanup pass (`536c55e`) added the in-repo review
-rulings log, scrubbed unresolvable references, and applied five documentation precision
-fixes; it changed no engine behavior and no existing test method, and the suite remains
-Tests: 44, Assertions: 851, Failures: 0, Errors: 0, exit 0.
+Apply P01 in the [master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md).
+Before M2 obtain authorisation for the engine changes, verify the integrated
+commit and record owner decisions D-M2.1 through D-M2.5. Keep the historical
+results above separate from candidate and integrated verification.
 
 ## Open risks and verification items
 
@@ -91,7 +91,8 @@ Tests: 44, Assertions: 851, Failures: 0, Errors: 0, exit 0.
 - Financial correctness received the Task 9 hardening (unified non-finite guards, early-payoff branch coverage, documented known limitations); independent M9 review remains, and current fixtures are not a guarantee of accuracy.
 - Native authenticated-encryption extension availability and key operations are unverified.
 - Non-finite float rejection is now unified across all five float-input classes (Task 9 R1; `BalanceSheet` is int-only); target-host behavior remains unverified.
-- Out-of-domain inputs (≥2^63 cents, the int-cast wrap regime — see `FINANCIAL_MODEL.md` §10 and review ruling 14 in `docs/architecture-decisions.md`) currently produce PHP warnings + `TypeError` / wrapped values instead of a clean `InvalidArgumentException`. Final review accepted-for-M2 an upper-bound input-validation recommendation (e.g. principal ≤ 2^53 cents, the documented precision domain) so such inputs fail cleanly; deferred to M2 (amounts absurd for real inputs, outside the documented domain, and M1 has no untrusted input surface yet).
+- The audited 0.1.0 baseline can wrap monetary results. Checked arithmetic
+  is a prerequisite for M2. Product bounds and throttling start in M2.
 
 ## Unresolved decisions and review state
 
@@ -99,4 +100,4 @@ Tests: 44, Assertions: 851, Failures: 0, Errors: 0, exit 0.
 - Task 9 R3 was decided: the duplicated posting loops are retained and documented (explicit guard-ordering warning in the `AmortizationScheduleGenerator` class docblock); no extraction was performed.
 - M7 must choose genuine legacy `.xls` implementation or an explicit documented limitation.
 - No Task 8 fixture-value or numerical-result decision is unresolved. No M8 security verification has been performed; absent M1 controls are listed in the draft threat model rather than treated as certified safeguards.
-- The final whole-branch review and the product owner's integration decision are pending; M1 is not declared complete.
+- No later milestone starts solely because its plan exists.

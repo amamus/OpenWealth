@@ -1,9 +1,9 @@
 # OpenWealth Execution Ledger
 
-- **Branch:** `feat/milestone-1-foundation`
+- **Historical M1 branch:** `feat/milestone-1-foundation`
 - **Pre-Task-8 BASE:** `a716ac3ab640744b4f74cbbcf594e4d2fa27aee6`
 - **HEAD before cleanup commit `536c55ea1c91d48a4fb4607544a2bb276e5f8610`:** `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf`
-- **Updated:** 2026-12-31 (UTC)
+- **Updated:** 2027-01-01
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
@@ -42,15 +42,13 @@ docblock, and one test comment. No engine behavior change; no existing test meth
 modified. Full suite re-verified after the edits: **Tests: 44, Assertions: 851,
 Failures: 0, Errors: 0, exit 0**.
 
-## Remaining M1 work
+## Planning and audit follow-up (2027-01-01)
 
-| Item | Status | Commit | Verification / next evidence |
-|---|---|---|---|
-| 9 — Amortisation engine hardening (non-finite guards, early-payoff coverage, posting-loop decision, limitations) | [x] Done (see tasks table above) | `d4dfe0c06be9afe3749b3a07a44adae1ee8ed3bf`, `4d0ab07b6636cf66167200c22e91ec1d2909ec63`, `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf` | Suite 44 tests/851 assertions, exit 0 at HEAD; review-clean after fix rounds 1–2. |
-| Final M1 whole-branch review and integration decision | [ ] Next | Not yet created | Review the complete branch diff, verify tests and documentation, then the product owner records the integration decision. No push/merge is authorised by this ledger. |
-| M2 planning | [ ] Planned after final M1 review | Not yet created | Create the M2 specification/plan and update this ledger, status, ADRs, and traceability. |
+| Item | Evidence | Remaining work |
+|---|---|---|
+| M1 baseline | `0d371d5` is part of main | Scope reconciliation under D-M2.1 |
+| F1–F5 | Local 0.1.1 candidate `0254513` | Separate integration decision and P01 verification |
+| M2–M9 plans | `f678997` and `1444141` | Apply each decision gate before execution |
+| P01–P13 | [Roadmap audit mapping](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md) | Collect actual implementation evidence per task |
 
-**Current outstanding failures:** none in the observed 44-test suite (Tests: 44,
-Assertions: 851, Failures: 0, Errors: 0, exit 0, re-verified in the cleanup pass). The
-final whole-branch review and integration decision are incomplete work, not passing or
-failed test claims.
+No plan or historical test result substitutes for verification of the integrated engine.

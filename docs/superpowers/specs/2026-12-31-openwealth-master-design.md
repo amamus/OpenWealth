@@ -346,7 +346,8 @@ Target: relevant OWASP ASVS Level 2 requirements, without claiming certification
 
 - CLI maintenance (`bin/`): migrations, config validation, health checks, expired
   session/rate-limit cleanup, DB integrity checks, backup generation/verification/
-  restoration, test execution. ALL-INKL CronJobs invoke CLI scripts; no unauthenticated
+  restoration, test execution. Verify KAS invocation before M3 scheduling. Use the protected
+  M3 Task 9 HTTPS trigger only if required and approved. No anonymous
   maintenance endpoints. Backups outside the web root with restrictive permissions;
   restoration tested before claimed (§67).
 - Deployment package: application code, local frontend assets, migrations, production
@@ -388,7 +389,7 @@ to M8 (§72).
 | M9 | Final verification: full regression, independent financial/security/accessibility/performance reviews, hosting assessment, deployment package, bilingual docs, traceability verification |
 
 **Persistent project state (maintained continuously, §2.9):** this spec;
-`docs/plans/` (per-milestone plans); `docs/requirements-traceability.md` (every
+`docs/superpowers/plans/` (per-milestone plans); `docs/requirements-traceability.md` (every
 mandatory prompt section → task, files, tests, evidence, status);
 `docs/execution-ledger.md`; `docs/architecture-decisions.md`;
 `docs/project-status.md` (concise, continuously updated); model docs

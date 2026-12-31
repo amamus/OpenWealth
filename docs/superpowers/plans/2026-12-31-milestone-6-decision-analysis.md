@@ -31,7 +31,7 @@ documented before results are exposed.
 
 | ID | Decision | M6 planning baseline |
 |----|----------|----------------------|
-| D-M6.1 | Root-finding policy | Use a bounded bracketing/bisection method with documented max iterations and cent/float tolerances; scan for sign changes before bracketing and report no root, multiple crossings, non-monotonic outcomes, non-convergence, and infeasible regions explicitly. |
+| D-M6.1 | Root-finding policy | Use a bounded bracketing/bisection method with documented max iterations and cent/float tolerances; scan bounded feasible intervals and distinguish proven absence, inconclusive sampling, multiple crossings, non-monotonic outcomes, non-convergence, and infeasible regions explicitly. |
 | D-M6.2 | Lender defaults | Provide transparent editable allowances, recognition factors, haircuts, liquidity requirements, debt-service and LTV thresholds; defaults are assumptions, not confidential bank underwriting or approval predictions. |
 | D-M6.3 | Grid limits | Enforce configurable maximum dimensions, simulation count, horizon, execution budget, and early rejection before expensive work; exact defaults are recorded in config and verified under M8 resource-limit tests. |
 | D-M6.4 | Opportunity cost | Include investment opportunity cost, relevant taxes/fees, lost rent/appreciation, avoided interest, and released equity as separate labelled components rather than a single unexplained adjustment. |
@@ -51,27 +51,35 @@ documented before results are exposed.
 
 ## Task dependency graph
 
-```text
-Task 1 analysis primitives ──► Task 2 break-even ──► Task 6 comparison UI
-       │                          │                     │
-       ├─► Task 3 affordability ──┤                     │
-       ├─► Task 4 lender view ────┤                     │
-       ├─► Task 5 invest/repay ───┤                     │
-       ├─► Task 7 stress tests ───┤                     │
-       └─► Task 8 sensitivity ────┴─► Task 9 fixtures/docs/review
-```
+Execute in dependency order, preserving task IDs for traceability.
 
-Tasks 3–5 and 7–8 can proceed in parallel after Task 1 where files/fixtures are disjoint;
-Task 2 requires the root-finding primitives and Task 6 integrates all result DTOs.
+1 → 2 → 3 → 4 → 5 → 7 → 8 → 6 → 9.
 
----
+## Execution checks
+
+Use the task dependency order. For each task run its primary target below
+plus any additional cases in the task. These are planned files. Follow the
+master RED/GREEN checks and record manual evidence separately.
+
+| Task | Primary focused command |
+|---|---|
+| 1 | `php bin/test tests/unit/Domain/Finance/Analysis/BoundedRootFinderTest.php` |
+| 2 | `php bin/test tests/unit/Domain/Finance/Analysis/SaleBreakEvenTest.php` |
+| 3 | `php bin/test tests/unit/Domain/Finance/Analysis/AffordabilityTest.php` |
+| 4 | `php bin/test tests/unit/Domain/Finance/Analysis/LenderPerspectiveTest.php` |
+| 5 | `php bin/test tests/unit/Domain/Finance/Analysis/RepaymentVsInvestmentTest.php` |
+| 6 | `php bin/test tests/integration/Application/AnalysisControllerTest.php` |
+| 7 | `php bin/test tests/unit/Domain/Finance/Analysis/StressTestTest.php` |
+| 8 | `php bin/test tests/unit/Domain/Finance/Analysis/SensitivityGridTest.php` |
+
+Extend the M4 solver and M3 snapshot reader. Run `php bin/test tests/unit/Domain/Finance/Analysis` after each numerical slice. Integrate UI only after all result statuses are defined.
 
 ### Task 1: Analysis primitives and bounded numerical solver
 
 **Files:**
-- Create `src/Domain/Finance/Analysis/AnalysisContext.php`, `AnalysisResult.php`,
-  `AnalysisStatus.php`, `BoundedRootFinder.php`, `RootSearchResult.php`,
-  `NumericalPolicy.php`, and tests.
+- Extend the M4 search classes in `src/Domain/Finance/Analysis/`. Add `AnalysisContext.php`, `AnalysisResult.php`,
+  `AnalysisStatus.php` and tests. Reuse M4's `BoundedRootFinder.php`,
+  `RootSearchResult.php` and `NumericalPolicy.php`.
 
 **Behavior and interfaces:**
 - Define immutable analysis input/context containing canonical scenario references,
@@ -82,6 +90,19 @@ Task 2 requires the root-finding primitives and Task 6 integrates all result DTO
   infeasible-region statuses with evaluated-bound metadata.
 - Ensure public money results return integer cents and intermediate tolerances are documented.
 
+**Shared M4/M6 search contract**
+
+- [ ] Start with `tests/unit/Domain/Finance/Analysis/BoundedRootFinderTest.php`.
+  Test (x−2)², two roots within a sample interval, a sign-changing jump with
+  no zero, a zero plateau, a feasibility gap and exhausted evaluation budget.
+  Never bracket across infeasible regions. Check endpoints and exact samples,
+  refine candidate intervals and validate residuals against the actual model.
+- [ ] Record domain, day count where applicable, resolution, residual tolerance,
+  budget, explored intervals and candidate ranges. Use integer-cent grids for
+  prices. Return a plateau as a range. Report “none detected within bounds”
+  or inconclusive for incomplete sampling. Reserve no-root and uniqueness
+  claims for exhaustive finite coverage or a justified proof. Apply the same
+  limits to maximum-budget search, including non-monotone eligibility changes.
 - [ ] Write failing tests for linear/nonlinear roots, no sign change, multiple crossings,
   discontinuities, exact bounds, max iterations, invalid tolerances, and infeasible inputs.
 - [ ] Implement numerical primitives without presentation or I/O.
@@ -105,7 +126,7 @@ status reporting; no bound is misreported as a break-even root.
 - Include existing debt, early-repayment costs, selling costs/taxes, released equity,
   avoided interest, different mortgage conditions, lost rent/appreciation, and investment
   opportunity costs through canonical scenario simulations.
-- Detect no break-even, multiple crossings, non-monotonic outcomes, and infeasible regions.
+- Apply the shared evidence rules to absent break-even, multiple crossings, non-monotonic outcomes, and infeasible regions.
 
 - [ ] Derive independent fixtures for existing, absent, and multiple break-even cases first.
 - [ ] Write failing horizon/valuation/cost/infeasibility tests, then implement analysis.

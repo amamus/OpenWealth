@@ -28,10 +28,12 @@ with a documented pure-PHP fallback. Local verification uses `/opt/homebrew/bin/
 **Spec:** `MasterImplementationPrompt.md` §6–§15, §32–§36, §46, §53, §58–§63;
 `docs/superpowers/specs/2026-12-31-openwealth-master-design.md` §3–§6, §10–§11, §15.
 
-**Entry conditions:** M1 is merged. Review and integrate `fix/m1-audit-remediation`
-or explicitly record the decision to start from M1 `0.1.0`; before implementation,
-select one canonical checked-money/rounding API and update `AGENTS.md`,
-`FINANCIAL_MODEL.md`, and this plan if the remediation API is adopted.
+**Entry conditions:** Stop until the 0.1.1 remediation (0254513 or a verified
+equivalent) is integrated and the master plan P01 checks pass on the integrated
+SHA. There is no 0.1.0 exception. Confirm D-M2.1–5 and the privacy decision
+below with the owner. Align AGENTS.md and FINANCIAL_MODEL.md on checked postings
+through MonetaryMath::post, canonical Rounding::halfUpToCents and checked sums
+through MonetaryMath::add. Keep the integer-cent envelope ±(2^53 − 1).
 
 ## Planning baselines requiring product-owner confirmation
 
@@ -40,8 +42,8 @@ select one canonical checked-money/rounding API and update `AGENTS.md`,
 | D-M2.1 | §72 places a monthly simulation engine in M1, while M1 delivered primitives | M2 implements the integrated §32 household simulation on those primitives; record the scope reconciliation in traceability. |
 | D-M2.2 | Posting and transfer accounting | Recurring income, expenses, and contributions post at month end; scheduled events post on their financially relevant date; every transfer has a dated source and destination reference so balances cannot be counted twice. |
 | D-M2.3 | Interaction modes | Quick and Expert modes ship in M2; the adaptive Guided questionnaire is implemented in M7 (§43). All modes use the same canonical snapshot and mode switches preserve input. |
-| D-M2.4 | Anonymous working state | Native PHP session storage only; no planning database and no unsaved snapshot written to persistent storage. Explicit save arrives in M3. |
-| D-M2.5 | Residual debt, early payoff, and shortfalls | Use final-payment adjustment for residual debt; model early payoff as an explicit event; show any funding gap and mark the scenario infeasible rather than silently creating negative contributions or unapproved borrowing. |
+| D-M2.4 | Anonymous working state | Proposed exception for short-lived private PHP session files only, requiring explicit owner confirmation. No durable unsaved planning records. If declined, stop and respecify the state transport. Explicit save arrives in M3. |
+| D-M2.5 | Residual debt, early payoff, and shortfalls | Report the actual closing balance at the requested date. Adjust only at contractual maturity or actual payoff; model early payoff as an explicit event; show any funding gap and mark the scenario infeasible rather than silently creating negative contributions or unapproved borrowing. |
 
 ## Global constraints
 
@@ -65,22 +67,30 @@ select one canonical checked-money/rounding API and update `AGENTS.md`,
 
 ## Task dependency graph
 
-```text
-Task 1 HTTP kernel ──► Task 2 i18n ──► Task 3 presentation ──► Task 7 UI modules
-       │                  │                  │                     │
-       └──────────────────┴────────► Task 4 canonical model ───────┤
-                                               │                   │
-                                               ├─► Task 5 simulation ──► Task 6 scenarios
-                                               │                   │             │
-                                               └─► Task 8 session state ─────────┘
-                                                                                 │
-                                                        Task 9 verification/docs ◄┘
-```
+Keep task IDs stable. Execute 1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9.
+Task 1 owns session startup. Task 8 adds snapshot storage after validation.
+Finish each task's checks before starting its consumer.
 
-Tasks 2 and 3 may proceed in parallel after Task 1 because their files are disjoint.
-Tasks 5 and 6 require Task 4; Task 7 requires the relevant domain task outputs.
+## Execution checks
 
----
+Use the task dependency order. For each task run its primary target below
+plus any additional cases in the task. These are planned files. Follow the
+master RED/GREEN checks and record manual evidence separately.
+
+| Task | Primary focused command |
+|---|---|
+| 1 | `php bin/test tests/integration/Http/SessionBoundaryTest.php` |
+| 2 | `php bin/test tests/unit/Infrastructure/I18n/NumberParserTest.php` |
+| 3 | `php bin/test tests/unit/Http/ViewRendererTest.php` |
+| 4 | `php bin/test tests/unit/Domain/Model/InputSnapshotTest.php` |
+| 5 | `php bin/test tests/unit/Domain/Finance/Simulation/MonthlySimulationTest.php` |
+| 6 | `php bin/test tests/unit/Domain/Scenario/ScenarioComparisonTest.php` |
+| 7 | `php bin/test tests/integration/Application/DashboardControllerTest.php` |
+| 8 | `php bin/test tests/integration/Http/WorkingStateTest.php` |
+
+Use the master plan's RED/GREEN procedure for each named case below. Paths
+under tests are single runner targets. Split Tasks 4, 5 and 7 by the listed
+behaviours and commit each verified slice independently.
 
 ### Task 1: HTTP kernel and security baseline
 
@@ -104,13 +114,29 @@ Tasks 5 and 6 require Task 4; Task 7 requires the relevant domain task outputs.
 - CSRF tokens are session-bound and required for every non-GET state-changing route.
 - Request-body and nesting limits reject excessive input before controller work.
 
+- [ ] First test `tests/integration/Http/SessionBoundaryTest.php` against
+  the actual save handler. In `src/Infrastructure/Session/SessionConfig.php`
+  and `src/Http/Middleware/SessionMiddleware.php`, initialise strict cookie-only
+  sessions before CSRF, enforce Secure/HttpOnly/SameSite, idle and absolute
+  expiry, private storage outside web root, bounded cleanup and fail closed
+  on unsafe configuration. Run the tests through two isolated cookie jars.
+- [ ] Test `tests/integration/Http/WorkloadLimitTest.php` before implementing
+  `src/Http/Middleware/WorkloadLimitMiddleware.php`. Set numeric limits in
+  `config/app.php` before enabling routes. Bound amounts, rates, dates, terms,
+  event/item counts, scenario count and total scenario × month × item work.
+  Compute bounds by checked arithmetic before allocation. Require bounded
+  shared, atomic client and global request counters outside public/ with
+  expiry and a capacity ceiling until M3 replaces the backend. No raw IP logs.
+  Test below/at/above limits, parallel requests and forged forwarding headers.
+  Expect 413 for body size, 422 for invalid calculations, 429 with Retry-After
+  for throttling, 503 for capacity and zero engine calls on early rejection.
 - [ ] Write router, response, header, CSRF, and body-limit tests first; confirm the
   expected class/method failures.
 - [ ] Implement the minimal kernel and front controller; keep all route text in
   translation dictionaries rather than Domain/Infrastructure classes.
 - [ ] Verify rejection of missing/invalid CSRF tokens, oversized bodies, unknown
   routes, and production error disclosure.
-- [ ] Run `php bin/test tests/unit/Http tests/integration/Http`, then `php bin/test`.
+- [ ] Run `php bin/test tests/unit/Http`, then `php bin/test tests/integration/Http`, then `php bin/test`.
 
 **Acceptance evidence:** focused and full suites exit 0; HTTP tests demonstrate
 security headers, CSRF rejection, bounded requests, and safe error responses.
@@ -187,6 +213,19 @@ keyboard operability, local-only assets, and accessible chart alternatives are r
   never become market value. Estimated market value and an achievable sale offer are
   separate inputs.
 
+- [ ] Split validation into household/provenance, property/debt and portfolio
+  tests in `tests/unit/Domain/Model/InputSnapshotTest.php`. Include missing
+  versus zero, malformed locale amounts and supported monetary boundaries.
+- [ ] In `tests/unit/Domain/Finance/Mortgage/MortgageCapacityTest.php` test
+  zero interest, early payoff, payment ≤ interest, and a one-cent capacity
+  boundary before implementing `src/Domain/Finance/Mortgage/MortgageCapacity.php`.
+  Use generateWithPayment for dated residuals and first payoff month. Search
+  bounded integer principals for the largest fully repaid by the capped
+  payments in term, verifying the next cent fails unless capped by policy.
+  Never force a balloon at a reporting date. For €900,000 at 4.8% with
+  €4,874.75 payments expect €884,361.94 after 12 months. Return explicit
+  infeasible or beyond-horizon states. Stop at fixation unless a successor
+  rate or explicit scenario assumption exists.
 - [ ] Write validation and provenance tests for every required input group, including
   multiple properties/portfolios and unknown restricted assets.
 - [ ] Implement immutable/value-object inputs and validator; keep persistence and HTTP
@@ -202,8 +241,7 @@ covers §10–§15; provenance and derivation tests pass.
 - Create `src/Domain/Finance/Simulation/MonthlySimulation.php`,
   `SimulationInput.php`, `SimulationResult.php`, `MonthlyEntry.php`,
   `EventProcessor.php`, `SurplusAllocator.php`, and technical exception types.
-- Extend `tests/fixtures/derive_reference_values.py` or add a separate independent
-  `derive_simulation_reference_values.py` plus committed PHP reference values.
+- Create `tests/fixtures/derive_simulation_reference_values.py` and committed PHP reference values.
 - Create `tests/unit/Domain/Finance/Simulation/` tests.
 
 **Behavior and interfaces:**
@@ -221,8 +259,53 @@ covers §10–§15; provenance and derivation tests pass.
   asset to cash; debt settlement reduces cash and liabilities equally; principal
   repayment is never also counted as wealth creation.
 
-- [ ] Derive independent expected schedules with Python before writing the engine;
-  include ordinary, zero-rate, sale, refinancing-event, surplus, and infeasible cases.
+**Posting contract for D-M2.2 (confirm before coding)**
+
+1. Copy the same dated opening balance sheet into every scenario before
+   scenario-specific transactions. Reconcile each account to its prior close.
+2. Process effective dates chronologically. Record opening balances and accrue
+   contractual interest and investment growth on eligible opening amounts
+   before end-of-period payments or contributions. Use M1 posting checkpoints.
+   Require explicit contract rules for partial periods. Reject unsupported
+   proration instead of inventing interest or charging twice.
+3. On the same date, apply income and confirmed disbursements, then obligations
+   (including interest, principal, fees and taxes), then discretionary surplus.
+   Group dependent sale, payoff, refinancing and equity transfers atomically.
+   Use stable event IDs for ties. Reject duplicate IDs and ambiguous ordering.
+4. Each transfer records ID, effective date, source, destination and cents.
+   Moving €100 from cash to an owned reserve changes wealth by €0. Paying a
+   €60 repair from it reduces wealth by €60 and leaves €40. Distinguish
+   non-owned fees. Keep recoverable rental costs and reimbursements separate.
+5. Apply signed withdrawals only against available balances. Report unmet
+   amounts and infeasibility before any unapproved borrowing. Reconcile cash,
+   restricted balances, debt and net wealth monthly, then calculate real values.
+
+- [ ] Before any Task 5 production code, derive ordinary, zero-rate, sale,
+  refinancing-event, surplus and infeasible cases using Python Decimal.
+  Commit expected values in `tests/fixtures/simulation_reference_values.php`.
+
+**Task 5 slices** under `src/Domain/Finance/Simulation/` with tests under
+`tests/unit/Domain/Finance/Simulation/`, in order
+
+- [ ] `EventProcessorTest.php` → `EventProcessor.php` and `Transfer.php`.
+  Verify common opening state, ordered postings and reserve example above.
+- [ ] `PortfolioFlowTest.php` → `PortfolioFlow.php`. Test effective annual
+  growth, fees, contribution growth/pauses, withdrawals, negative returns
+  and reinvestment. Keep mortgage nominal rates separate.
+- [ ] `TaxFlowTest.php` → `TaxFlow.php`. Accept dated manual §35 assumptions
+  for rental, depreciation, financing deductions, acquisition, sale and
+  investments. M5 adds pension channels. Expose pre-tax/incomplete when
+  unknown. Keep sourced jurisdiction-specific rules outside core accounting.
+- [ ] `SurplusAllocatorTest.php` → `SurplusAllocator.php`. Pin priority,
+  reserve floor, freed instalments and shortfall amounts.
+- [ ] `MonthlySimulationTest.php` → `MonthlySimulation.php`. Compare every
+  account and flow to 80-digit Decimal fixtures from
+  `tests/fixtures/derive_simulation_reference_values.py`, including a combined
+  sale, reserve repair, refinance and contribution month. Require exact posted
+  cents, 12/600-month boundaries and rejection of over-budget work. M4 and M5
+  implement their event adapters before claiming product-specific coverage.
+- [ ] Re-run the independent Python schedules for ordinary, zero-rate, sale,
+  refinancing-event, surplus and infeasible cases.
 - [ ] Write failing tests for monthly flows, event dates, horizon boundaries, invariants,
   and shortfall flagging; verify the expected failure reason.
 - [ ] Implement the minimal simulation and allocation services with no I/O or DB calls.
@@ -244,9 +327,7 @@ silently funded; engine version and financial documentation are updated if behav
   assumptions, per-scenario overrides, and derived results kept distinct from inputs.
 - Comparison evaluates at least three scenarios simultaneously and exposes monthly,
   annual, and cumulative nominal/real results plus infeasibility flags.
-- Implement templates A–F and J with M2 inputs. Templates G/H/I and offer assignment
-  are completed by M5/M4 respectively; traceability links those tasks rather than
-  claiming them in M2.
+- Implement A–E and J. Mark F and I unavailable until M4 collateral and offer assignment, G and H until M5. Test direct requests cannot bypass eligibility.
 
 - [ ] Write failing tests for CRUD, duplication isolation, override precedence,
   three-scenario comparison, and template applicability.
@@ -276,6 +357,11 @@ override data is unambiguous; deferred template dependencies are explicitly link
 - Scenario pages provide accessible comparison tables and charts, clearly identifying
   unfunded scenarios and using simulation-qualified language.
 
+- [ ] Work one module at a time in the order listed above. For each module X
+  use `src/Application/Controller/XController.php`, `templates/X/index.php`
+  and `tests/integration/Application/XControllerTest.php` substituting the
+  listed name. Test valid POST, invalid input, CSRF, escaped output, both
+  locales and state preservation before connecting the next module.
 - [ ] Write controller/template tests for validation errors, escaping, locale switching,
   mode switching, and calculation dispatch before implementing each module.
 - [ ] Implement modules incrementally, keeping Quick and Expert on the same snapshot.
@@ -288,19 +374,22 @@ forms preserve data; calculations match Domain results; no controller contains f
 
 **Files:**
 - Create `src/Infrastructure/Session/WorkingStateStore.php`,
-  `SessionConfig.php`, and session middleware under `src/Http/Middleware/`.
-- Create session integration tests.
+  using the session middleware from Task 1.
+- Create `tests/integration/Http/WorkingStateTest.php`. Reuse Task 1 session configuration.
 
 **Behavior and interfaces:**
 - Store only the current anonymous canonical snapshot, locale, mode, and CSRF state in
   the native PHP session; use strict mode and secure HttpOnly SameSite cookie settings.
-- Do not write unsaved financial snapshots to MariaDB, files, logs, URLs, or browser
-  localStorage. M3 adds explicit persistent saves.
+- Under confirmed D-M2.4, allow only the private temporary session store. No
+  other files, backups, MariaDB, logs, URLs or browser storage. Verify expiry,
+  logout cleanup, cross-client isolation and no remaining durable copy.
+  Release the session lock after copying validated state before simulations.
+  Debounce previews and discard stale responses by snapshot revision.
 - Switching language or mode serialises and restores the same snapshot without loss.
 
 - [ ] Write failing tests for state round-trip, mode/locale switches, cookie flags,
-  session fixation resistance, and absence of persistent writes.
-- [ ] Implement the store and middleware; document session expiry configuration.
+  session fixation resistance, and absence of writes outside the agreed store.
+- [ ] Implement the store and connect it to Task 1 middleware; document session expiry configuration.
 - [ ] Run focused tests and the full suite.
 
 **Acceptance evidence:** anonymous calculations work across requests without registration;

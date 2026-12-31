@@ -16,7 +16,7 @@ deletion, import/export foundations, rate limiting, and retention controls.
 **Architecture:** HTTP/application services call `src/Infrastructure/Persistence`
 repositories using PDO prepared statements. Domain simulation remains independent of
 the database. Persistent snapshots are encrypted before storage; only keyed digests of
-recovery credentials are stored. Migrations and maintenance commands are CLI-only.
+recovery credentials are stored. Migrations remain CLI-only. Periodic cleanup follows the protected Task 9 scheduling contract.
 
 **Tech Stack:** PHP >= 8.3, MariaDB 10.6+-compatible conservative SQL, InnoDB,
 `utf8mb4`, UTC timestamps, PDO MySQL, sodium XChaCha20-Poly1305 with OpenSSL
@@ -36,7 +36,7 @@ separate M9 evidence item.
 | D-M3.1 | Encryption key lifecycle | Generate independent random 32-byte keys, store them in `config/` outside `public/`, document backup/rotation/loss behavior in `SECURITY.md`, and treat key loss as unrecoverable data loss. |
 | D-M3.2 | Rate-limit defaults | Use configurable per-client, per-session, endpoint-cost, and global ceilings with atomic fixed-window buckets, early rejection, `429 + Retry-After`, and `503` on capacity exhaustion; exact values are configuration reviewed before release. |
 | D-M3.3 | Expiry and retention | Make browser idle/absolute expiry, inactive-session retention, rate-limit retention, log retention, and backup retention configurable; display the applicable policy before saving and record chosen defaults in operations/privacy docs. |
-| D-M3.4 | Host capabilities | Verify sodium/OpenSSL/PDO MySQL/MariaDB capabilities on the target host before public deployment; lack of verification is reported as unverified-on-host, never as a failure or a passed criterion. |
+| D-M3.4 | Host capabilities | Verify KAS invocation before scheduling. Verify sodium/OpenSSL/PDO MySQL/MariaDB capabilities on the target host before public deployment; lack of verification is reported as unverified-on-host, never as a failure or a passed criterion. |
 
 ## Global constraints
 
@@ -57,21 +57,29 @@ separate M9 evidence item.
 
 ## Task dependency graph
 
-```text
-Task 1 schema/migrations ──► Task 2 PDO repositories ──► Task 5 version service
-       │                           │                         │
-       ├─► Task 3 recovery IDs ────┼─► Task 4 browser auth ──┤
-       │                           │                         │
-       └─► Task 6 encryption ──────┴─► Task 7 export/import ─┤
-                                                             ├─► Task 8 rate limiting
-                                                             ├─► Task 9 retention CLI
-                                                             └─► Task 10 verification/docs
-```
+Execute in dependency order, preserving task IDs for traceability.
 
-Tasks 3 and 6 can proceed in parallel after Task 1 because they touch disjoint files;
-Tasks 4, 5, 7, 8, and 9 consume the repository/schema foundation.
+1 → 2 → 6 → 8 → 3 → 9 → 4 → 5 → 7 → 10. Keep routes disabled until their full chain passes.
 
----
+## Execution checks
+
+Use the task dependency order. For each task run its primary target below
+plus any additional cases in the task. These are planned files. Follow the
+master RED/GREEN checks and record manual evidence separately.
+
+| Task | Primary focused command |
+|---|---|
+| 1 | `php bin/test tests/integration/Infrastructure/Database/MigrationRunnerTest.php` |
+| 2 | `php bin/test tests/integration/Persistence/VersionRepositoryTest.php` |
+| 3 | `php bin/test tests/unit/Domain/Session/RecoveryCredentialTest.php` |
+| 4 | `php bin/test tests/integration/Session/RecoveryLifecycleTest.php` |
+| 5 | `php bin/test tests/integration/Persistence/FirstSaveTest.php` |
+| 6 | `php bin/test tests/integration/Persistence/KeyRotationTest.php` |
+| 7 | `php bin/test tests/integration/Application/SessionExchangeTest.php` |
+| 8 | `php bin/test tests/integration/Security/RateLimiterTest.php` |
+| 9 | `php bin/test tests/integration/Operations/CleanupTriggerTest.php` |
+
+Use the master RED/GREEN procedure for each named integration case. Task 2 uses synthetic ciphertext only. Task 6 supplies the encryption adapter before Task 5 connects version writes. Task 8 replaces M2 counters without a gap. Task 4 prepares browser authentication, Task 5 enables the first save and recovery routes only after end-to-end checks.
 
 ### Task 1: MariaDB schema and executable migrations
 
@@ -89,8 +97,14 @@ Tasks 4, 5, 7, 8, and 9 consume the repository/schema foundation.
 - `bin/migrate` supports explicit up/down/status operations, is CLI-only, records each
   applied version atomically, and never exposes credentials or snapshot contents.
 
+- [ ] First add `tests/integration/Persistence/MigrationRecoveryTest.php`.
+  MariaDB DDL can commit implicitly. Serialize migrations, record pending
+  steps, verify actual schema postconditions and mark a version complete
+  only after all steps pass. Inject interruption after each DDL step and
+  before final bookkeeping. Resume safely or stop on schema drift. Test
+  explicit compensation or restore on disposable data before destructive down.
 - [ ] Write migration discovery, ordering, up/down, duplicate-version, and failure
-  rollback tests against a disposable local schema first.
+  recovery tests against a disposable local schema first.
 - [ ] Implement the schema and runner with prepared statements and transactional
   migration bookkeeping.
 - [ ] Run focused integration tests and `php bin/test`.
@@ -134,7 +148,7 @@ access and silent overwrite attempts are rejected by tests.
 - Store only `hash_hmac('sha256', $credential, $serverKey)`-style keyed digests with
   constant-time comparison; never store plaintext or unsalted general-purpose hashes.
 - Recovery uses HTTPS POST only; credentials stay out of URLs, referrers, logs,
-  reports, analytics, and localStorage. Close Session revokes the credential immediately.
+  reports, analytics, and localStorage. Close Session ends only the current browser session.
 
 - [ ] Write failing tests for entropy/length/encoding, digest-only storage, wrong
   credential rejection, constant-time lookup behavior, revocation, and log/reporter scans.
@@ -142,7 +156,7 @@ access and silent overwrite attempts are rejected by tests.
 - [ ] Run focused tests and the full suite.
 
 **Acceptance evidence:** tests demonstrate 256-bit generation, no plaintext persistence,
-wrong-credential rejection, cross-device recovery, and immediate revocation.
+wrong-credential rejection, cross-device recovery, and immediate revocation on deletion.
 
 ### Task 4: Temporary browser-session authentication
 
@@ -153,7 +167,7 @@ wrong-credential rejection, cross-device recovery, and immediate revocation.
 - Create `tests/integration/Application/Session/` tests.
 
 **Behavior and interfaces:**
-- Establish a native PHP session only after anonymous use or explicit recovery; apply
+- Upgrade the M2 anonymous session on first save or explicit recovery. Apply
   strict mode, secure cookie flags, idle/absolute expiry, and `session_regenerate_id(true)`
   on privilege/change transitions.
 - Scope every saved-version request to the authenticated session; deletion revokes all
@@ -161,6 +175,12 @@ wrong-credential rejection, cross-device recovery, and immediate revocation.
 - Recovery and session-management text is available in German and English and never
   exposes whether unrelated sessions exist.
 
+- [ ] Test `tests/integration/Session/RecoveryLifecycleTest.php` with two devices.
+  Close A, clear its CSRF and private state, verify B and fresh recovery still
+  work. On deletion revoke all browser grants and recovery access immediately,
+  including stale cookies. Recheck ownership and revocation on each request.
+  Credential rotation, if offered, requires separate explicit confirmation,
+  atomic replacement and tests for rejection of the old credential.
 - [ ] Write failing tests for fixation, expiry, cookie flags, CSRF, recovery across a
   fresh browser session, cross-session denial, and Close Session.
 - [ ] Implement authentication middleware, controllers, and bilingual templates.
@@ -184,6 +204,22 @@ IDOR/cross-session attempts and revoked credentials are denied.
 - Restore copies an older snapshot into a new head version. Compare shows snapshot
   differences and distinctly labels original saved output versus current-engine output.
 
+- [ ] In `tests/integration/Persistence/FirstSaveTest.php` interrupt each
+  first-save step. Session, recovery digest and encrypted version 1 must
+  commit together or leave no records. Display the ID only after success,
+  with secure copy/download, confidentiality, full-access and no-email-recovery
+  warnings. Regenerate browser identity. Enforce visible session, scenario and
+  version quotas transactionally, including concurrent last-slot saves.
+- [ ] In `tests/integration/Persistence/SnapshotCompatibilityTest.php` pin
+  fixtures under `tests/fixtures/snapshots/` for each input schema. Implement
+  `src/Application/Versioning/SnapshotReader.php` with explicit version
+  dispatch, immutable original bytes and transformations on working copies.
+  Keep DB migration versions separate from input, app, rule and engine versions.
+  Preserve assumptions, source dates, scenario/offer/contract/checklist data
+  and encrypted original results needed for historical reports. When absent,
+  label originals unavailable. Never silently default newly required fields.
+  Reject unknown schemas without writes. M4–M7 must add old/new round-trip,
+  compare, restore-as-new and export tests before each schema change ships.
 - [ ] Write failing tests for immutability, sequencing, parent links, stale-write
   conflicts, restore-as-new, comparison labels, and per-session version limits.
 - [ ] Implement version services and bilingual history/compare/restore UI.
@@ -208,6 +244,11 @@ ID; concurrent saves cannot lose updates; restoration never mutates history.
 - Document generation, storage outside `public/`, backup, rotation, recovery, and the
   honest consequence of key loss. Never commit real keys or secrets.
 
+- [ ] Test key-version selection and rotation with old ciphertext in
+  `tests/integration/Persistence/KeyRotationTest.php`. Bind session, version,
+  schema and algorithm metadata. Reject unsupported algorithms and missing
+  keys without plaintext fallback. Retain protected old lookup keys while
+  existing recovery IDs depend on them. Test lookup after key changes.
 - [ ] Write failing round-trip, tamper, wrong-key, nonce-uniqueness, fallback, and
   missing-extension tests before implementation.
 - [ ] Implement encryptor selection and key loading; integrate with version writes/reads.
@@ -231,9 +272,16 @@ wrong keys fail closed; key lifecycle documentation contains no invented operati
 - Exports are generated on demand, use non-predictable response handling, send
   `Cache-Control: no-store`, and are removed from temporary storage after generation.
 
+- [ ] Test `tests/integration/Application/SessionExchangeTest.php` with two
+  versions and two owners. Offer distinct whole-session history and single
+  version exports including export timestamp, versions, assumptions and
+  scenarios. Preserve lineage with session-local references. Import into
+  a fresh session by default, generating new IDs and credentials. Only an
+  explicit authorised append may create a new version on an existing head.
+  Validate all entries before committing. Imported results are untrusted.
 - [ ] Write failing tests for round-trip, credential omission, malicious depth/size,
   unknown fields/versions, invalid money values, CSRF, and cross-session import.
-- [ ] Implement exporter/importer and bilingual UI; reuse Task 4 canonical validation.
+- [ ] Implement exporter/importer and bilingual UI; reuse M2 Task 4 canonical validation.
 - [ ] Run focused tests and the full suite.
 
 **Acceptance evidence:** valid round-trips preserve data; malformed/hostile imports are
@@ -277,6 +325,15 @@ rate limiting does not itself create unbounded resource consumption.
 - CLI commands are authenticated by local operator access, produce no financial content
   in logs, and support dry-run/reporting without exposing snapshots.
 
+- [ ] Before scheduling, verify the authorised account's KAS invocation
+  method in `docs/hosting-verification.md`. [KAS CronJobs](https://all-inkl.com/en/support/tutorials/kas/tools/cronjobs/setup_479.html)
+  use web requests. Keep CLI cleanup and, only if required and approved,
+  add a fixed-purpose HTTPS scheduler adapter with dedicated authentication
+  outside URLs, no arbitrary arguments, bounded batches, single-run locking,
+  idempotent retry, safe failure reporting and no public admin functions.
+  In `tests/integration/Operations/CleanupTriggerTest.php` reject anonymous
+  calls, exercise repeated/concurrent invocation and resume after failure.
+  Block scheduling if secure invocation is unavailable. Never expose migrations.
 - [ ] Write failing tests for expiry boundaries, associated-version deletion, batch
   limits, dry-run behavior, backup caveat text, and log scanning.
 - [ ] Implement cleanup service and CLI; add bilingual retention notices before save.

@@ -53,19 +53,28 @@ version and independent fixtures before UI exposure.
 
 ## Task dependency graph
 
-```text
-Task 1 offer model ──► Task 2 components ──► Task 5 simulation integration ──► Task 7 comparison/UI
-       │                  │                     │                                  │
-       │                  ├─► Task 3 special repayments ──► Task 4 refinancing/bridge ┘
-       │                  │                     │
-       │                  └─► Task 6 Bauspar ───┤
-       └──────────────────► Task 8 collateral ──┴─► Task 9 fixtures/docs/review
-```
+Execute in dependency order, preserving task IDs for traceability.
 
-Tasks 3, 6, and 8 may proceed in parallel after Tasks 1–2 if their files and fixtures
-are disjoint; Task 5 integrates all component cash flows before Task 7 exposes comparisons.
+1 → 2 → 3 → 4 → 6 → 8 → 5 → 7 → 9.
 
----
+## Execution checks
+
+Use the task dependency order. For each task run its primary target below
+plus any additional cases in the task. These are planned files. Follow the
+master RED/GREEN checks and record manual evidence separately.
+
+| Task | Primary focused command |
+|---|---|
+| 1 | `php bin/test tests/unit/Domain/Offer/FinancingOfferTest.php` |
+| 2 | `php bin/test tests/unit/Domain/Finance/Financing/ComponentScheduleTest.php` |
+| 3 | `php bin/test tests/unit/Domain/Finance/Financing/SpecialRepaymentRuleTest.php` |
+| 4 | `php bin/test tests/unit/Domain/Finance/Financing/RefinancingEventTest.php` |
+| 5 | `php bin/test tests/unit/Domain/Finance/Simulation/ComponentPostingTest.php` |
+| 6 | `php bin/test tests/unit/Domain/Finance/Financing/BausparSettlementTest.php` |
+| 7 | `php bin/test tests/unit/Domain/Offer/IrrSolverTest.php` |
+| 8 | `php bin/test tests/unit/Domain/Property/CollateralTest.php` |
+
+Use M2 Transfer and event ordering, M3 SnapshotReader and the master verification procedure. Run each case separately under `tests/unit/Domain/Finance/Financing/` for components, `tests/unit/Domain/Offer/` for offers and `tests/unit/Domain/Property/` for collateral before the full suite. Require the previous snapshot schema to remain readable.
 
 ### Task 1: Financing offer model and management
 
@@ -105,6 +114,10 @@ submits an application or requires sensitive document upload; persistence is ses
   assumptions. Support partial drawdowns, commitment interest/free periods, closing and
   running fees, balloons, and mandatory savings contributions.
 
+- [ ] Split `ComponentScheduleTest.php` by rate, drawdown, holiday and
+  balloon rules. For repayment holidays distinguish interest paid, explicitly
+  capitalised or waived. Verify the resumed schedule, fixation and residual
+  month by month. Block unsupported terms before comparison.
 - [ ] Write failing tests for every component type, linked-offer integrity, partial
   drawdown dates, fee cash flows, balloons, and invalid date/rate/principal combinations.
 - [ ] Implement component value objects and canonical mapping without averaging rates.
@@ -196,6 +209,11 @@ wealth; no DB access occurs in loops; all new behavior has independent reference
 - Record jurisdiction/effective date/verification date/official source/rule version/
   limitations for automated tariff rules; uncertain dates are assumptions, not guarantees.
 
+- [ ] In `BausparSettlementTest.php` derive and test the savings ledger,
+  then allocation, then delayed/interim financing separately. For €100,000
+  advance debt with €35,000 savings and €60,000 new borrowing expect €5,000
+  unfunded before fees. Never clear unpaid debt or reuse consumed savings.
+  Test a funded settlement and count subsequent interest on surviving debt only.
 - [ ] Write failing phase-transition, delayed-allocation, gap, fee, and double-counting
   tests with independently derived expected balances.
 - [ ] Implement the multi-phase simulator and versioned rule metadata; integrate UI and snapshots.
@@ -219,6 +237,13 @@ delayed allocation and interim refinancing work; unverified tariff rules are lab
   non-convergence, and infeasible-region results. Keep disclosed effective interest
   separate from application-calculated measures.
 
+- [ ] First implement the shared numerical policy in
+  `src/Domain/Finance/Analysis/NumericalPolicy.php` and `src/Domain/Finance/Analysis/RootSearchResult.php`, with bounded search in
+  `src/Domain/Finance/Analysis/BoundedRootFinder.php` under M6 Task 1's
+  contract. Test `tests/unit/Domain/Finance/Analysis/BoundedRootFinderTest.php`.
+  Layer `IrrSolver.php` on top. Pin borrower cash-flow signs, actual dates,
+  annualisation basis, financed fees and terminal balances in FINANCING_MODEL.md.
+  Verify independent dated NPV residuals before displaying any IRR.
 - [ ] Write failing tests for known IRR cases, no/multiple roots, bounds, inconsistent
   principals/timing, and comparison-metric reconciliation.
 - [ ] Implement calculators/solver and bilingual comparison tables with accessible charts.
@@ -263,7 +288,7 @@ transferred principal and released equity reconcile exactly once.
 - [ ] Run focused financing suites and the complete `php bin/test` regression; record evidence.
 - [ ] Perform independent read-only financial, security, and persistence reviews; fix and
   re-review all findings, especially double-counting and IRR/rule claims.
-- [ ] Update scenario templates I and offer assignment traceability; mark unverified legal,
+- [ ] Verify template F with lender-approved substitution, block missing consent, verify template I with assigned offers and update traceability; mark unverified legal,
   tariff, tax, or host behavior explicitly rather than claiming completion.
 - [ ] Commit with the required trailer; integration/push requires separate authorisation.
 

@@ -27,7 +27,7 @@ engine, versioned JSON snapshots, bilingual server-rendered UI.
 `https://www.gesetze-im-internet.de/estg/__10.html`, and
 `https://www.gesetze-im-internet.de/betravg/`.
 
-**Entry conditions:** M2 simulation, M3 persistence, and M4 eligible-capital/financing
+**Entry conditions:** M2 simulation, M3 persistence, and M4 financing and collateral
 interfaces are integrated. No legal or tax rule is described as officially verified until
 its source and verification date have actually been checked and recorded.
 
@@ -57,20 +57,29 @@ its source and verification date have actually been checked and recorded.
 
 ## Task dependency graph
 
-```text
-Task 1 contract model ──► Task 2 availability ──► Task 3 strategy policy ──► Task 7 simulation/UI
-       │                       │                       │                         │
-       ├─► Task 4 Riester ─────┤                       │                         │
-       ├─► Task 5 Ruerup ──────┤                       │                         │
-       └─► Task 6 occupational ┘                       │                         │
-                               Task 8 net salary ──────┤                         │
-                               Task 9 comparisons ─────┴─► Task 10 fixtures/docs ◄┘
-```
+Execute in dependency order, preserving task IDs for traceability.
 
-Product-specific Tasks 4–6 may proceed in parallel after Tasks 1–2 because their rule
-adapters and fixtures are disjoint; Task 7 integrates all flows before comparisons.
+1 → 2 → 4 → 5 → 6 → 3 → 8 → 7 → 9 → 10.
 
----
+## Execution checks
+
+Use the task dependency order. For each task run its primary target below
+plus any additional cases in the task. These are planned files. Follow the
+master RED/GREEN checks and record manual evidence separately.
+
+| Task | Primary focused command |
+|---|---|
+| 1 | `php bin/test tests/unit/Domain/Pension/PensionContractTest.php` |
+| 2 | `php bin/test tests/unit/Domain/Pension/AvailabilityClassifierTest.php` |
+| 3 | `php bin/test tests/unit/Domain/Pension/StrategyPolicyTest.php` |
+| 4 | `php bin/test tests/unit/Domain/Pension/Riester/RiesterContractTest.php` |
+| 5 | `php bin/test tests/unit/Domain/Pension/Ruerup/RuerupContractTest.php` |
+| 6 | `php bin/test tests/unit/Domain/Pension/Occupational/OccupationalPensionTest.php` |
+| 7 | `php bin/test tests/unit/Domain/Pension/CapitalTransferTest.php` |
+| 8 | `php bin/test tests/unit/Domain/Pension/PayrollTransferTest.php` |
+| 9 | `php bin/test tests/unit/Domain/Pension/RetirementPropertyComparisonTest.php` |
+
+Reuse M2 dated transfers and M3 snapshot compatibility checks. Run `php bin/test tests/unit/Domain/Pension` after each product slice and the full suite before commit. Complete payroll channel classification before integrating the monthly grid.
 
 ### Task 1: Retirement contract canonical model
 
@@ -226,6 +235,15 @@ correctly; exceptional settlements require explicit basis and confirmation.
 - Preserve all M2/M4 invariants and prevent transferred pension capital from being counted
   again after use as property equity.
 
+- [ ] Re-run Task 8's `tests/unit/Domain/Pension/PayrollTransferTest.php`.
+  A €200 gross suspension with €120 confirmed net relief frees only €120.
+  Record lost employer benefits separately. Add manual contribution, withdrawal
+  and retirement tax flows to M2 TaxFlow without taxing already-net amounts.
+- [ ] In `tests/unit/Domain/Pension/CapitalTransferTest.php` combine sale,
+  approved release, costs, settlement and pension revaluation on one date.
+  Assert source depletion, no duplicate equity, and zero available proceeds
+  for unconfirmed eligibility. Link any M4 Bauspar contract by stable ID so
+  its savings cannot be duplicated as a retirement account.
 - [ ] Write independent retirement-income, contribution-suspension, transition, funding-gap,
   and eligible-capital-release derivations before implementation.
 - [ ] Add failing monthly/invariant tests, then implement minimal simulation adapters.
@@ -248,6 +266,8 @@ restricted/transferred capital is never double-counted; real and nominal results
 - Never add gross contribution amounts to disposable income or count employer contributions
   as household income; prevent duplicate contribution flows.
 
+- [ ] First pin €200 gross suspension yielding €120 confirmed net relief in
+  `tests/unit/Domain/Pension/PayrollTransferTest.php`. Check lost employer benefits separately.
 - [ ] Write failing tests for each contribution channel, salary-conversion changes,
   manual net adjustments, and double-counting prevention.
 - [ ] Implement net-salary integration and bilingual assumption labels.

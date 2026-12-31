@@ -58,6 +58,29 @@ and never exposed through predictable public URLs.
 - Every writer has genuine-format tests; independent-reader verification is recorded as
   such, and unavailable verification is labelled unverified rather than passed.
 
+## Execution checks
+
+Use the task dependency order. For each task run its primary target below
+plus any additional cases in the task. These are planned files. Follow the
+master RED/GREEN checks and record manual evidence separately.
+
+| Task | Primary focused command |
+|---|---|
+| 1 | `php bin/test tests/unit/Application/Advisory/QuestionnaireRunnerTest.php` |
+| 2 | `php bin/test tests/unit/Domain/Property/FundingProgrammeTest.php` |
+| 3 | `php bin/test tests/unit/Application/Advisory/DocumentChecklistTest.php` |
+| 4 | `php bin/test tests/integration/Reporting/ReportMatrixTest.php` |
+| 5 | `php bin/test tests/integration/Reporting/ProjectionCsvTest.php` |
+| 6 | `php bin/test tests/unit/Infrastructure/Reporting/XlsxWriterTest.php` |
+| 7 | `php bin/test tests/unit/Infrastructure/Reporting/PdfWriterTest.php` |
+| 8 | `php bin/test tests/unit/Infrastructure/Reporting/XlsWriterTest.php` |
+| 9 | `php bin/test tests/integration/Reporting/ReportMatrixTest.php` |
+
+Run the master RED/GREEN procedure per product and writer component with
+`php bin/test tests/integration/Reporting/ReportMatrixTest.php` and the
+named test under `tests/unit/Infrastructure/Reporting/`. Reuse M3 historical
+snapshot fixtures. Record independent reader versions and decoded results.
+
 ## Task dependency graph
 
 ```text
@@ -159,6 +182,23 @@ no sensitive upload surface exists.
 - Exclude recovery credentials, encryption keys, secrets, private logs, and unnecessary
   personal data by construction; add automated content scans.
 
+**§47 acceptance matrix** for ReportMatrixTest. Each row requires PDF,
+Markdown, XLSX, XLS, CSV and JSON in both de-DE and en-GB. Generate 84 cases
+from one saved version. Retain any blocked cells explicitly.
+
+| Product | Evidence in addition to §48 |
+|---|---|
+| Executive summary | Objectives, headline metrics, material caveats |
+| Financing dossier | Equity, components, checklist and funding gaps |
+| Financing offer comparison | Like-for-like costs, residuals and disclosed rates |
+| Wealth projection | Monthly and annual nominal and real positions |
+| Pension and retirement | Eligibility, benefits and retirement shortfalls |
+| Stress and risk | Baseline deltas, stress assumptions and liquidity |
+| Complete financial analysis | All applicable sections with common version IDs |
+
+- [ ] At Task 4 exercise the matrix against assembled report data. Enable
+  each binary or text writer's checks only in its own task, and test all
+  cells through the download routes in Task 9.
 - [ ] Write failing tests for required §48 sections, version reproducibility, bilingual
   content, non-secret references, and credential/secret omission.
 - [ ] Implement assembler and dossier UI; all format writers consume this same data.
@@ -181,6 +221,12 @@ reproducible from saved versions and contains no recovery credential or secret.
 - Set correct content types/disposition, `Cache-Control: no-store`, CSRF/authorisation,
   size limits, and temporary-file cleanup.
 
+- [ ] Add `tests/integration/Reporting/ProjectionCsvTest.php` for separate
+  monthly, annual and scenario comparison CSV downloads. Sum flows but
+  take closing stocks at period end. Check both locales and neutralise
+  formula-like untrusted text including leading whitespace/control characters.
+  Keep signed numbers numeric. Distinguish report JSON from restorable
+  M3 exports. Only the latter enter the import workflow.
 - [ ] Write failing golden-file, escaping, multiline/comma/quote, Unicode, numeric-type,
   injection-prefix, credential-scan, and authorisation tests.
 - [ ] Implement writers and download flow; compare output to committed independent fixtures.
@@ -204,6 +250,14 @@ fixtures, preserve data types, resist injection, and expose no credentials.
 - Validate ZIP/XML structure and open with an independent spreadsheet reader where available;
   record any unverified rendering behavior honestly.
 
+- [ ] Verify each component separately before the writer integration test.
+  Use XlsxWriterTest.php for ZIP directory and CRC → relationships/XML →
+  typed cells/styles → formulas or snapshot labels. Use PdfWriterTest.php
+  in Task 7 for xref and page tree → bilingual glyphs → page breaks and
+  repeated headers → TOC and charts. Use XlsWriterTest.php in Task 8 for
+  OLE chains → BIFF offsets and record boundaries → shared strings → typed
+  cells and formulas. Test truncation and size rejection in each, then
+  independently decode a known-good fixture before claiming verification.
 - [ ] Write failing package-structure, XML escaping, numeric/string/formula, injection,
   worksheet, fallback-ZIP, row-limit, and credential-scan tests first.
 - [ ] Implement writer and integrate authorised download flow.

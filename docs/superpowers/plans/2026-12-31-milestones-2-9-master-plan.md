@@ -14,7 +14,7 @@ individual task-oriented implementation plans so no requirement is lost.
 
 **Spec references (authoritative):**
 - `MasterImplementationPrompt.md` — authoritative requirements baseline (§73 acceptance criteria, §74 claim honesty).
-- `docs/superpowers/specs/2026-12-31-openwealth-master-design.md` — approved master design (module-to-milestone mapping, §15 cycle).
+- `docs/superpowers/specs/2026-12-31-openwealth-master-design.md` — draft master design with recorded D1–D5 decisions (module-to-milestone mapping, §15 cycle).
 - `docs/superpowers/plans/2026-12-31-milestone-1-foundation.md` — M1 plan (completed, merged).
 - `docs/requirements-traceability.md` — live status matrix (updated every milestone).
 
@@ -33,10 +33,53 @@ Each individual plan contains its entry conditions, planning baselines, global
 constraints, task dependency graph, concrete file targets, TDD steps, verification
 commands, and milestone definition of done.
 
-**Verified current state (2026-12-31):**
-- `main` @ `0d371d5`: M1 integrated; engine `0.1.0`; suite **44 tests / 851 assertions, exit 0**.
-- Branch `fix/m1-audit-remediation` @ `0254513` (local, unpushed): engine `0.1.1`, schema `1`; suite **55 tests / 929 assertions, exit 0** (locally verified). Adds `src/Domain/Finance/MonetaryMath.php` (checked cent arithmetic), test-runner hardening, mortgage edge-case fixes, docs reconciliation.
-- **Prerequisite for M2 implementation:** product-owner review/integration of the remediation branch, and reconciliation of the rounding/arithmetic API (`Rounding::halfUpToCents` vs new `MonetaryMath`) so M2 code has exactly one canonical money API.
+**Audit baseline (2027-01-01)**
+
+- GitHub main at `1444141` contains the M1 implementation from `0d371d5`
+  and planning documents. Engine 0.1.0 remains the baseline there.
+- Local candidate `0254513` contains F1–F5 and engine 0.1.1. Historical
+  results (55 tests, 929 assertions) apply to that candidate only.
+- **P01 blocks M2.** Obtain separate integration authorisation. Reconcile
+  overlapping project-state documents, preserve this roadmap, then check the
+  integrated SHA and engine version. Run `php bin/test` and
+  `python3 tests/fixtures/verify_annuity.py`. Require all existing cases,
+  nine decimal schedules, the overflow and half-cent regressions, invalid
+  float assertions and empty-target failure. Verify `php bin/test tests/fixtures`
+  exits 1 and `php bin/test tests/fixtures --allow-empty` exits 0. Investigate
+  count changes. No waiver for 0.1.0.
+
+## Execution checks for every plan
+
+1. Confirm the applicable decision rows and record owner, date and evidence.
+   Respect dependency order over task number. Before each slice, list concrete
+   files, interface, test method and expected outcome in the execution ledger.
+   A directory or generic “focused tests” instruction alone cannot start a task.
+2. Write the named regression first. Run `php bin/test <test-file>` with
+   one target per invocation. Confirm exit 1 for the intended missing behaviour,
+   excluding empty discovery, syntax or environment failures. Implement minimally.
+3. Re-run the same target and then `php bin/test`. Require exit 0, nonzero
+   discovered tests and assertions, and no warnings or unexpected omissions.
+   Compare financial postings to independently derived fixtures before acceptance.
+   Record exact commands, counts, environment, evidence and SHA per slice.
+4. Commit after review. Re-test changes requested in review. For verification-only
+   tasks, capture actual evidence or a blocker instead of manufacturing a failure.
+   Before integration, obtain independent milestone review and resolve blockers.
+
+| Audit item | Owning tasks and exit evidence |
+|---|---|
+| P01 | Entry checks above and M2 money contract |
+| P02 | M2 T5 combined-event ledger and reserve reconciliation |
+| P03 | M2 T1/T8 private session storage, deletion and isolation |
+| P04 | M2 T4/T6 inverse and residual tests, M4 T8/T9 templates F and I |
+| P05 | M2 T1 admission limits, M3 T8 replacement, M8 T3/T4 stress verification |
+| P06 | M3 T3/T4/T5 two-device close, recovery and deletion |
+| P07 | M3 T1/T6/T8/T5 restart, encryption and atomic first save |
+| P08 | M3 T5 version readers, M4–M7 compatibility fixtures and M9 restore |
+| P09 | M4 T5 and M5 T7 integration after component and payroll tests |
+| P10 | M4 T7 and M6 T1 shared search evidence and uncertainty |
+| P11 | M3 T7 exchange products and M7 T4–T9 report matrix |
+| P12 | M3 T9 scheduling proof before automation, M8 T7 and M9 T4 recheck |
+| P13 | Decision register, single-target checks and status reconciliation |
 
 ---
 
@@ -115,7 +158,7 @@ detailed M2 plan):
 6. **Scenario model** — `src/Domain/Scenario/`: create / rename / duplicate /
    delete; shared assumptions plus per-scenario overrides; comparison of ≥ 3
    scenarios (§36); scenario templates A–J sequenced against M4/M5 model
-   availability (templates needing offers/pension contracts land in M4–M6).
+   availability (A–E and J in M2, F and I in M4, G and H in M5).
 7. **UI modules** — Dashboard (§46 metrics), Household, Assets & Liabilities,
    Real Estate, Financing (mortgage calculator UI bound to the M1 engine),
    Investments, Scenario comparison tables plus SVG charts with tabular
@@ -129,15 +172,15 @@ detailed M2 plan):
    simulation flows incl. sale-vs-retain invariants; performance smoke check
    that no DB access occurs inside loops.
 
-**Decision gate D-M2 (blocks the detailed M2 plan):**
+**Decision gate D-M2 (blocks M2 implementation):**
 
 | ID | Decision | Recommendation |
 |----|----------|----------------|
 | D-M2.1 | §72 scope reconciliation: prompt §72 lists "monthly simulation engine" under M1, but M1 delivered calculation primitives only. Does the integrated monthly household simulation (§32) belong to M2? | **Yes** — M2 builds it on the M1 primitives; record the reconciliation in the traceability matrix. |
 | D-M2.2 | Monthly posting order, event timing, and **transfer identities** (how movements between cash/assets/debt are recorded so nothing is double-counted). | End-of-month posting for recurring flows; events on financially relevant dates; explicit dated transfer records with source and destination references (master design §5.2). |
 | D-M2.3 | Interaction-mode scope in M2 (quick / guided / expert, §8). | Quick + Expert in M2; Guided questionnaire in M7 (§43), matching the master-design module mapping. |
-| D-M2.4 | Where anonymous working state lives before M3 persistence. | PHP session–held working state; no planning database until explicit save in M3 (§53). |
-| D-M2.5 | Residual debt, early payoff, and withdrawal-shortfall conventions. | Residual debt via final-payment adjustment (M1 `generateWithPayment`); early payoff as explicit event; shortfalls flagged infeasible with the gap shown, never silent (§34). |
+| D-M2.4 | Where anonymous working state lives before M3 persistence. | Confirm temporary protected session files and expiry under M2 Task 1 before startup. No durable planning storage before explicit M3 save. |
+| D-M2.5 | Residual debt, early payoff, and withdrawal-shortfall conventions. | Actual closing debt via M1 `generateWithPayment` at the selected date, adjusted settlement only at payoff; early payoff as explicit event; shortfalls flagged infeasible with the gap shown, never silent (§34). |
 
 **Verification / acceptance:** full suite green; new fixtures independently
 derived; HTTP security checks pass (headers present, CSRF rejection, body
@@ -156,15 +199,14 @@ tested in M9).
 
 **Deliverables:**
 
-1. **Schema + migrations** — `db/migrations/` + `bin/migrate`:
+1. **Schema + migrations** — `migrations/` + `bin/migrate`:
    `planning_sessions`, `planning_versions`, `application_schema_migrations`,
-   `rate_limit_buckets` (master design §13); `SchemaVersion` bumped.
+   `rate_limit_buckets` (master design §13); track DB versions separately from input schema changes.
 2. **Persistence layer** — `src/Infrastructure/Persistence/` PDO repositories
    (prepared statements only), transaction handling, connection config outside
    the web root.
 3. **Recovery IDs** — `random_bytes(32)` → base64url displayed once; only an
-   HMAC-SHA-256 digest stored server-side; recovery screen; "Close Session"
-   revokes the ID (§54–§55).
+   HMAC-SHA-256 digest stored server-side; recovery screen; Close Session ends browser access only. Deletion revokes the ID and all grants (§54–§55).
 4. **Application-level encryption** — snapshot encryption before storage:
    sodium `XChaCha20-Poly1305` preferred, openssl `AES-256-GCM` fallback;
    keys in `config/` outside the web root (master design §13); key lifecycle
@@ -175,7 +217,7 @@ tested in M9).
    (conflict → reload/merge, never silent overwrite), restore-as-new,
    side-by-side compare with **original vs recalculated results labelled
    distinctly** (§56).
-7. **Export/import foundation** — JSON export; JSON import with full
+7. **Export/import foundation** — session and version JSON exports, validated new-session import by default with full
    validation and limits (§52 foundations; full report formats in M7).
 8. **Rate limiting** — DB-backed buckets per endpoint class with
    `429 + Retry-After` (§60); defaults per gate D-M3.2.
@@ -190,7 +232,7 @@ tested in M9).
 loss consequences); D-M3.2 rate-limit defaults per endpoint class;
 D-M3.3 session expiry + retention period defaults; D-M3.4 verification that
 the target host provides the required extensions (sodium/openssl/pdo_mysql) —
-checklist item for M9 hosting assessment.
+check extension support in M9 and verify the KAS invocation method before M3 scheduling.
 
 **Verification / acceptance:** integration suite green against local MariaDB;
 migration up/down tested; recovery and concurrency behaviour demonstrated by
@@ -207,7 +249,7 @@ repayments, Bauspar, comparison, collateral).
 
 **Deliverables:**
 
-1. **Offer management** — `src/Domain/Financing/Offer/`: create / duplicate /
+1. **Offer management** — `src/Domain/Offer/`: create / duplicate /
    edit / version / compare / status workflow; required metadata (§17) incl.
    fees and special-repayment terms; "calculated cost" vs "disclosed
    effective rate" kept distinct.
@@ -250,11 +292,11 @@ tests for double-counting; traceability updated.
 Riester/Wohn-Riester, Ruerup, occupational pension, net salary, comparisons,
 retirement affordability).
 
-**Depends on:** M3, M2 simulation; country-specific rule adapters (§35).
+**Depends on:** M3, M4 financing interfaces, M2 simulation and country-specific rule adapters (§35).
 
 **Deliverables:**
 
-1. **Contract model** — `src/Domain/Retirement/`: §24 fields incl.
+1. **Contract model** — `src/Domain/Pension/`: §24 fields incl.
    availability classification (`available_now / restricted /
    retirement_only / conditional / unknown`).
 2. **Strategies** — §25 contribution / suspension / reallocation / withdrawal
@@ -334,7 +376,7 @@ protection, reproducibility).
    APIs.
 3. **Document readiness checklist** — §45 dynamic statuses; no sensitive
    document uploads.
-4. **Report engine** — `src/Report/`: Markdown, CSV, JSON first; then a
+4. **Report engine** — `src/Application/Report/` and `src/Infrastructure/Reporting/`: Markdown, CSV, JSON first; then a
    **zero-dependency XLSX writer** (ZIP + XML, genuine format, numeric types
    preserved, formula-injection protection §51) and a **PDF 1.4 writer**
    (A4, cover, table of contents, page numbers, tables, vector charts,
@@ -374,10 +416,8 @@ limiting, resource limits, privacy, benchmarks, accessibility).
    `429`/`503` behaviour tests (§60).
 4. **Resource-limit enforcement** — request body size, JSON depth, item
    counts, grid dimensions, horizon bounds, execution-time budgets (§61);
-   includes the M2-deferred **upper-bound input validation** (e.g. principal
-   ≤ 2^53 cents) so extreme inputs throw clean `InvalidArgumentException`
-   instead of PHP warnings/TypeError (measured wrap regime recorded in
-   `FINANCIAL_MODEL.md` §10).
+   verify the M2/M3 controls including the checked 0.1.1 monetary range
+   and cumulative work limits. Block release on missing controls.
 5. **Privacy controls** — retention policies, cleanup jobs, no-logging rules
    verified by test (§62).
 6. **Headers/CSP** — verification tests for all security headers.
@@ -454,32 +494,40 @@ Recommendations are planning defaults and can be overridden.
 | D-M3.1 | M3 | Encryption key lifecycle | Yes |
 | D-M3.2 | M3 | Rate-limit defaults per endpoint class | Yes |
 | D-M3.3 | M3 | Session expiry + retention defaults | Yes |
-| D-M3.4 | M3 | Host extension verification checklist | No (M9) |
+| D-M3.4 | M3 | Host capabilities | KAS before scheduling, full evidence M9 |
 | D-M4.1 | M4 | Bauspar tariff rule sourcing/versioning | Yes |
 | D-M4.2 | M4 | IRR methodology verification status | Yes |
+| D-M4.3 | M4 | Offer lifecycle and component schema | Yes |
 | D-M5.1 | M5 | Automated vs manual legal/tax rules | Yes |
 | D-M5.2 | M5 | Official-source verification + dates | Yes |
+| D-M5.3 | M5 | Provider and authority confirmations | Yes |
 | D-M6.1 | M6 | Root-finding policy and tolerances | Yes |
 | D-M6.2 | M6 | Lender-model default assumptions | Yes |
 | D-M6.3 | M6 | Sensitivity grid limits | Yes |
+| D-M6.4 | M6 | Opportunity cost | Yes |
 | D-M7.1 | M7 | **Legacy .xls: implement BIFF8 or record limitation** | Yes |
-| D-M7.2 | M7 | PDF layout scope | No |
-| D-M8.1 | M8 | ASVS L2 mapping scope | No |
+| D-M7.2 | M7 | PDF layout scope | Before PDF work |
+| D-M7.3 | M7 | Formulas and worksheet snapshots | Yes |
+| D-M8.1 | M8 | ASVS L2 mapping scope | Before mapping |
 | D-M8.2 | M8 | Retention period defaults | Yes |
+| D-M8.3 | M8 | Operator maintenance activation | Yes |
 | D-M9.1 | M9 | Hosting-account access authorisation | Yes |
 | D-M9.2 | M9 | External reviewer engagement | Yes |
+| D-M9.3 | M9 | Known limitations and acceptance impact | Yes |
+| D-M9.4 | M9 | Separate release and deployment authority | Before action |
 
 ## Deferred items carried forward (from M1 review and remediation)
 
-Recorded in `docs/project-status.md` open risks; scheduled as noted:
+Track these items in the execution ledger as their owning tasks run.
 
-- Upper-bound input validation (principal ≤ 2^53 cents) → **M8** (resource
-  limits), design noted in `FINANCIAL_MODEL.md` §10.
-- Test-runner hardening (empty discovery → exit 1, assertion-count floor,
-  FAIL-path meta-test) → remediation branch `84fcc34` (pending integration).
+- Checked engine arithmetic and non-finite assertion/empty-run fixes → P01.
+  The remediation does not implement a global assertion-count floor or an
+  isolated FAIL-path meta-test. Before M2 add a deliberately failing isolated
+  case in `tests/unit/Framework/RunnerTest.php` checking FAIL, continued
+  execution and exit 1. Check assertion counts in the evidence procedure.
+- Application input limits and admission controls → M2 T1, rechecked in M8.
 - Negative investment contributions pin-or-guard → M2 simulation workstream.
-- Record sweep grids / commit probe scripts for reproducibility → M2 fixtures
-  workstream.
+- Record sweep grids and commit reproducible probes in the M2 fixtures workstream.
 - Legacy .xls decision → **M7 gate D-M7.1**.
 - ALL-INKL KAS verification checklist → **M9 gate D-M9.1**.
 - Independent final review → **M9**.
@@ -487,7 +535,7 @@ Recorded in `docs/project-status.md` open risks; scheduled as noted:
 ## Next actions
 
 1. Product owner reviews/integrates `fix/m1-audit-remediation` (engine 0.1.1)
-   and reconciles the canonical money API (`Rounding` vs `MonetaryMath`).
+   and verifies P01. MonetaryMath checks amounts and delegates rounding to Rounding.
 2. Product owner confirms or amends the M2 planning baselines **D-M2.1–D-M2.5**
    in `2026-12-31-milestone-2-initial-usable-application.md` and the register above.
 3. Execute the approved M2 plan in an isolated worktree with strict TDD, per-task

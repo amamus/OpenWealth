@@ -14,7 +14,7 @@ production-readiness assessment.
 
 **Architecture:** Verification operates on the integrated M1–M8 release candidate in an
 isolated worktree. Deployment artifacts are assembled from explicit allowlists; operational
-procedures use CLI-only maintenance and operator-controlled configuration. No production
+procedures use CLI maintenance with M3's verified scheduling mechanism and operator-controlled configuration. No production
 deployment occurs under this plan without separate explicit authorisation.
 
 **Tech Stack:** PHP >= 8.3 target syntax, MariaDB, zero runtime dependencies, local test
@@ -50,6 +50,18 @@ dependencies, not silently treated as failures or completed capabilities.
   authorisation. Backup/restore drills use authorised disposable targets and protect secrets.
 - Final documentation is complete in German and English, contains no invented operator
   identities/contact details, and preserves licence/dependency notices.
+
+## Execution checks
+
+Use the master evidence procedure. An audit can finish with blocked items,
+but public release requires verified §73 requirements, independent reviews,
+reader validation of the M7 matrix, and successful authorised host checks.
+Record the PHP 8.3 CLI test run separately from newer PHP linting. Compare web
+and CLI integer width (64-bit required), PHP versions, extensions and effective
+limits. Test the actual MariaDB version, transaction isolation, DDL interruption,
+JSON support, restore, prior-schema reads and recovery after key rotation.
+Recheck M3 scheduling in KAS, including restricted invocation, overlap,
+cleanup failure and retry. Record measurements without user data.
 
 ## Task dependency graph
 

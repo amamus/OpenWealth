@@ -50,6 +50,30 @@ is run against shared production hosting without separate explicit authorisation
   lower-severity findings require an explicit owner-approved limitation and traceability entry.
 - All new/changed notices, errors, maintenance pages, and operational user text are bilingual.
 
+## Execution checks
+
+Use the task dependency order. For each task run its primary target below
+plus any additional cases in the task. These are planned files. Follow the
+master RED/GREEN checks and record manual evidence separately.
+
+| Task | Primary focused command |
+|---|---|
+| 1 | `php bin/test tests/integration/Security/SurfacePolicyTest.php` |
+| 2 | `php bin/test tests/integration/Security/SessionAccessTest.php` |
+| 3 | `php bin/test tests/integration/Security/RateLimiterTest.php` |
+| 4 | `php bin/test tests/integration/Security/ResourceLimitsTest.php` |
+| 5 | `php bin/test tests/integration/Security/RetentionTest.php` |
+| 6 | `php bin/test tests/integration/Security/HeadersTest.php` |
+| 7 | `php bin/test tests/integration/Operations/MaintenanceModeTest.php` |
+
+Re-run M2 workload and session tests, M3 recovery, migration and scheduling
+tests, and the M7 report matrix before tuning. Add one failing case for each
+uncovered boundary to `tests/integration/Security/SurfacePolicyTest.php`.
+Run `php bin/test tests/integration/Security` and the master verification
+procedure. Require each route to have a named owner, limits, rejection tests
+and evidence of no private data in errors. Verify session-lock release,
+stale-request rejection and authenticated scheduler replay handling.
+
 ## Task dependency graph
 
 ```text
@@ -147,9 +171,10 @@ production/load behavior not tested on the host is labelled unverified-on-host.
 - Enforce request body size, JSON depth, properties/components/offers/contracts/scenarios/
   versions per session, simulation horizon, sensitivity dimensions/count, import/report/
   spreadsheet sizes, spreadsheet rows, execution time, and feasible concurrency limits.
-- Add the M1-deferred upper-bound validation so extreme principals (planning baseline:
-  reject values above 2^53 cents before float conversion) throw clean validated exceptions
-  instead of PHP warnings, float-to-int TypeError, or wrapped negative payments.
+- Revalidate M2 application limits and the 0.1.1 monetary envelope at both
+  signs of 2^53 − 1 cents and one cent beyond. Include compounded overflow,
+  oversized intermediates, invalid floats and impossible aggregate workloads.
+  Verify rejection before unsafe casts and before expensive work where possible.
 - Return safe bilingual validation/capacity errors and reject before expensive work; never
   silently clip a requested horizon/grid or partially execute an over-limit workload.
 

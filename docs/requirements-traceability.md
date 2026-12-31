@@ -2,11 +2,15 @@
 
 - **Baseline:** `MasterImplementationPrompt.md` (§ references below)
 - **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
-- **Updated:** 2026-12-31 (UTC), post-cleanup pass (`536c55e`)
+- **Updated:** 2027-01-01, roadmap audit of `1444141`
 
 Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
 artifact and its observed evidence; **planned** means no implementation or verification
-claim is made. M1 implementation is complete (Tasks 1–9 plus the project-state cleanup pass, `536c55e`); M1 itself is pending only the final whole-branch review and the product owner's integration decision.
+claim is made. Main contains the M1 baseline and M2–M9 plans. The 0.1.1
+candidate `0254513` requires separate integration and fresh evidence.
+The [master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md)
+maps P01–P13 to the individual tasks and acceptance checks. Those checks
+are planned until the execution ledger records results.
 
 ## M1 requirement evidence
 
@@ -41,8 +45,8 @@ requirements for the named milestone, not evidence that those tests already exis
 | §2.4 | Controlled execution mode | M1 Tasks 1–9 plus cleanup `536c55e`; `docs/execution-ledger.md` | Task commits and reports summarized in ledger | M1 done; M2–M9 planned |
 | §2.5 | Test-driven development | Engine classes and `tests/unit/` | RED/GREEN evidence in execution ledger; Task 8 characterization explicitly immediate PASS | M1 done; continue M2–M9 |
 | §2.6 | Systematic debugging | Task 1 runner fix; Task 9 known numerical guards | `RunnerTest`; Task 9 RED-first evidence in `docs/execution-ledger.md` (commits `d4dfe0c`, `4d0ab07`, `8cd6e3d`) | M1 examples done; apply as needed M2–M9 |
-| §2.7 | Code review | Complete branch diff; M1 plan amendments and final review record | Interim review outcomes recorded in `docs/architecture-decisions.md` (Review rulings log) and the Task 9 plan; final whole-branch diff review pending | Final M1 whole-branch review and product-owner integration decision pending; independent M9 review planned |
-| §2.8 | Verification before completion | `docs/project-status.md`, `docs/execution-ledger.md` | Observed 44 tests/851 assertions, exit 0 (re-verified at cleanup `536c55e`); acceptance checklist | Tasks 1–9 plus cleanup verified; M1 completion pending only the final whole-branch review and the product owner's integration decision; M9 planned |
+| §2.7 | Independent review | M1 audit F1–F5 and roadmap P01–P13 | Candidate and review records | Verify integrated candidate before M2 |
+| §2.8 | Verification | Master execution checks | Historical 44/851 on 0.1.0 and 55/929 on candidate | P01 integrated run required |
 | §2.9 | Long-running persistent state | Task 8 `docs/` state files | Status, ledger, ADRs, traceability, model and limitations exist | M1 set done; maintain M2–M9 |
 | §3 | Product positioning and non-goals | M2/M9 tasks; UI, translations, user documentation | M2 scope acceptance; M9 claims/content review | Designed in M1; planned M2–M9 |
 | §4 | Fourteen-module product inventory | Module rows below; `src/Domain/`, `src/Application/` | Module-level acceptance tests in each named milestone | M1 foundations only; modules planned M2–M7 |
@@ -77,8 +81,8 @@ requirements for the named milestone, not evidence that those tests already exis
 | §15 | Complete investment model | M2/M6; `src/Domain/Investment/`, shared finance engine | Planned fees/taxes/portfolios/withdrawals/comparison tests | M1 compounding done; remainder planned M2/M6 |
 | §16 | Complete mortgage model | M2/M4; `src/Domain/Finance/Mortgage/` | Planned fixation/refinancing/residual-debt/special-repayment tests | M1 annuity/schedule done; remainder planned M2/M4 |
 | §17 | Financing offer management | M4; `src/Domain/Offer/` | Planned offer CRUD/version/status/comparison tests | planned M4 |
-| §18 | Financing components | M4; `src/Domain/Offer/`, `src/Domain/Finance/Mortgage/` | Planned linked-component and disbursement tests | planned M4 |
-| §19 | Special repayment rights | M4; `src/Domain/Finance/Mortgage/` | Planned eligibility/limits/allocation tests | planned M4 |
+| §18 | Financing components | M4; `src/Domain/Offer/`, `src/Domain/Finance/Financing/` | Planned linked-component and disbursement tests | planned M4 |
+| §19 | Special repayment rights | M4; `src/Domain/Finance/Financing/` | Planned eligibility/limits/allocation tests | planned M4 |
 | §20 | Building society combination financing | M4; `src/Domain/Offer/`, `src/Domain/Finance/` | Planned advance/allocation/settlement invariant tests | planned M4 |
 | §21 | Financing offer comparison | M4/M7; `src/Domain/Offer/`, `src/Infrastructure/Reporting/` | Planned multi-offer references and report tests | planned M4/M7 |
 | §22 | Collateral and securities | M4; `src/Domain/Offer/`, `src/Domain/Property/` | Planned collateral substitution/valuation tests | planned M4 |
@@ -106,13 +110,13 @@ requirements for the named milestone, not evidence that those tests already exis
 | §43 | Comprehensive financing consultation | M7; `src/Application/Advisory/` | Planned guided questionnaire/consultation preparation tests | planned M7 |
 | §44 | Public development financing and grants | M4/M7; country-rule adapters, `src/Application/Advisory/` | Planned eligibility/source/version/limitation tests | planned M4/M7 |
 | §45 | Document readiness checklist | M7; `src/Application/Advisory/` | Planned dynamic checklist/privacy tests | planned M7 |
-| §46 | Dashboard | M2; `src/Application/Reporting/`, `templates/` | Planned dashboard figures/chart-alternative tests | planned M2 |
-| §47 | Professional report formats | M7; `src/Infrastructure/Reporting/` | Planned genuine PDF/Markdown/XLSX/XLS/CSV/JSON validation | planned M7 |
+| §46 | Dashboard | M2/M7; `src/Application/Controller/`, `templates/` | Planned dashboard figures/chart-alternative tests | planned M2/M7 |
+| §47 | Professional report formats | M7; `src/Infrastructure/Reporting/` | M7 T4–T9 matrix of seven products × six genuine formats × two locales | planned M7 |
 | §48 | Report content and reproducibility | M7; `src/Infrastructure/Reporting/` | Planned version/assumption/limitation/credential-exclusion tests | planned M7 |
 | §49 | PDF reports | M7; `src/Infrastructure/Reporting/` | Planned independent PDF structure/readability checks | planned M7 |
 | §50 | Markdown reports | M7; `src/Infrastructure/Reporting/` | Planned content/encoding/link and credential-exclusion tests | planned M7 |
 | §51 | Spreadsheet reports | M7; `src/Infrastructure/Reporting/` | Planned XLSX/XLS reader checks and formula-injection tests | planned M7; legacy XLS decision explicit |
-| §52 | JSON and CSV reports/imports | M3 foundations/M7 reports; `src/Infrastructure/` | Planned round-trip/schema/depth/formula-injection tests | planned M3/M7 |
+| §52 | JSON and CSV reports/imports | M3 foundations/M7 reports; `src/Infrastructure/` | M3 T7 session/version JSON and M7 T5 monthly/annual/comparison CSV tests | planned M3/M7 |
 | §53 | Passwordless persistence core | M3; `src/Infrastructure/Persistence/`, `src/Http/` | Planned anonymous create/save/recover/delete integration tests | planned M3 |
 | §54 | Persistent planning sessions | M3; `src/Infrastructure/Persistence/` | Planned recovery-ID/session/retention/deletion tests | planned M3 |
 | §55 | Session recovery | M3; `src/Infrastructure/Security/`, `src/Http/` | Planned valid/invalid/expiry/fixation/cross-device tests | planned M3; verify M8 |
@@ -132,7 +136,7 @@ requirements for the named milestone, not evidence that those tests already exis
 | §69 | Bilingual ALL-INKL deployment documentation | M9; `DEPLOYMENT.md`, `DEPLOYMENT.de.md` | Planned step-by-step bilingual and target-KAS verification | planned M9 |
 | §70 | Complete project documentation set | M2–M9; root documentation and `docs/` | Planned formula/source/version/security/operations/release/known-limitation reviews | M1 architecture/financial/threat-draft/ADR set done; remainder planned M2–M9 |
 | §71 | Licensing and dependency inventory | M8/M9; `LICENSE`, dependency/licence inventory | Planned licence preservation and dependency review | Existing Apache-2.0 preserved in M1; inventory/review planned M8/M9 |
-| §72 | Milestone delivery and coherent testable states | M2–M9; `docs/superpowers/plans/`, state documents | Future per-milestone acceptance and regression evidence | M1 implementation complete (Tasks 1–9, cleanup `536c55e`); pending only the final whole-branch review and the product owner's integration decision; M2–M9 planned |
+| §72 | Milestone delivery | M1 primitives, M2 integrated simulation proposed under D-M2.1 | M2–M9 task plans and gates | Scope confirmation outstanding |
 | §73 | Final acceptance criteria | M9; complete source/tests/docs and this matrix | Planned criterion-by-criterion evidence with external-verification labels | Not claimed complete; planned M9 |
 | §74 | Final delivery and honest readiness assessment | M9; complete delivery package and documentation | Planned implemented/verified/unverified/blocked/owner-confirmation assessment | M1 artifacts are partial only; final delivery planned M9 |
 | §75 | Start-now instructions and authoritative baseline | M1 initiation; all later milestone plans | M1 skills/repository/design/plan evidence; future baseline-change review | Initiation done; complete delivery planned M2–M9 |
