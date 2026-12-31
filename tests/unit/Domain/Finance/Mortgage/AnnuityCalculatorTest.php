@@ -39,6 +39,13 @@ final class AnnuityCalculatorTest extends TestCase
         }
     }
 
+    public function testPositiveRateCannotUndercutZeroInterestHalfCent(): void
+    {
+        $calculator = new AnnuityCalculator();
+        $this->assertSame(113, $calculator->monthlyPaymentCents(225, 1e-16, 2));
+        $this->assertSame(100002, $calculator->monthlyPaymentCents(1000015, 1e-16, 10));
+    }
+
     public function testSinglePeriodQuoteMatchesSettlementAcrossHalfCent(): void
     {
         $calculator = new AnnuityCalculator();

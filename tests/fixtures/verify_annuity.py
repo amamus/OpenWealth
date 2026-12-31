@@ -45,3 +45,5 @@ with localcontext() as context:
         verify(90_000_000, nominal, 336)
     for amount in (10_000_049, 10_000_050, 10_000_051):
         verify(amount, '0.04', 1)
+    verify(225, '1e-16', 2)
+    verify(1_000_015, '1e-16', 10)

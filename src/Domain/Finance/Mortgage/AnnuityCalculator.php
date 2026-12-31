@@ -40,7 +40,9 @@ final class AnnuityCalculator
         }
         $denominator = -expm1(-$numberOfPayments * log1p($r));
         $payment = $principalCents * $r / $denominator;
-        return MonetaryMath::post($payment);
+        // Each discounted instalment is worth no more than its face value.
+        // This bound protects exact half-cent ties as r approaches zero.
+        return MonetaryMath::post(max($principalCents / $numberOfPayments, $payment));
     }
 
     public function monthlyPaymentZeroInterestCents(int $principalCents, int $numberOfPayments): int
