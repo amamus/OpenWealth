@@ -5,11 +5,31 @@ namespace OpenWealth\Tests\Framework;
 
 final class Runner
 {
+    /**
+     * Default discovery target: the tests/ root, so `php bin/test` always runs
+     * the FULL suite (tests/unit + tests/integration + any future *Test.php
+     * under tests/). Focused runs pass an explicit file/dir as argv[1].
+     * (Amended per SDD ruling 6: the original default tests/unit silently
+     * excluded tests/integration.)
+     */
+    public static function defaultTarget(): string
+    {
+        return dirname(__DIR__);
+    }
+
     /** @param array<int, string> $argv */
     public function run(array $argv): int
     {
-        $target = $argv[1] ?? dirname(__DIR__) . '/unit';
-        $files = $this->discover($target);
+        $target = $argv[1] ?? self::defaultTarget();
+
+        try {
+            $files = $this->discover($target);
+        } catch (\Throwable $e) {
+            // Amendment per SDD ruling 7: a bad target exits 1 with an ERROR
+            // line instead of an uncaught fatal (exit 255).
+            echo "ERROR {$e->getMessage()}\n";
+            return 1;
+        }
         sort($files);
 
         $tests = 0;
@@ -20,35 +40,38 @@ final class Runner
         foreach ($files as $file) {
             try {
                 $class = $this->classForFile($file);
-            } catch (\Throwable $e) {
-                $errors++;
-                echo "ERROR {$file}: {$e->getMessage()}\n";
-                continue;
-            }
-            if (!class_exists($class)) {
-                $errors++;
-                echo "ERROR {$file}: class {$class} not found\n";
-                continue;
-            }
-            foreach (get_class_methods($class) as $method) {
-                if (!str_starts_with($method, 'test')) {
+                if (!class_exists($class)) {
+                    $errors++;
+                    echo "ERROR {$file}: class {$class} not found\n";
                     continue;
                 }
-                $tests++;
-                $instance = new $class();
-                try {
-                    $instance->$method();
-                    $assertions += $instance->getAssertionCount();
-                    echo "PASS {$class}::{$method}\n";
-                } catch (AssertionFailedException $e) {
-                    $assertions += $instance->getAssertionCount();
-                    $failures++;
-                    echo "FAIL {$class}::{$method}: {$e->getMessage()}\n";
-                } catch (\Throwable $e) {
-                    $assertions += $instance->getAssertionCount();
-                    $errors++;
-                    echo "ERROR {$class}::{$method}: " . get_class($e) . ': ' . $e->getMessage() . "\n";
+                foreach (get_class_methods($class) as $method) {
+                    if (!str_starts_with($method, 'test')) {
+                        continue;
+                    }
+                    $tests++;
+                    $instance = null;
+                    try {
+                        $instance = new $class();
+                        $instance->$method();
+                        $assertions += $instance->getAssertionCount();
+                        echo "PASS {$class}::{$method}\n";
+                    } catch (AssertionFailedException $e) {
+                        $assertions += $instance?->getAssertionCount() ?? 0;
+                        $failures++;
+                        echo "FAIL {$class}::{$method}: {$e->getMessage()}\n";
+                    } catch (\Throwable $e) {
+                        $assertions += $instance?->getAssertionCount() ?? 0;
+                        $errors++;
+                        echo "ERROR {$class}::{$method}: " . get_class($e) . ': ' . $e->getMessage() . "\n";
+                    }
                 }
+            } catch (\Throwable $e) {
+                // Amendment per SDD ruling 7: load/parse errors in one file
+                // (e.g. a ParseError from the autoloader's require) are reported
+                // as a per-file ERROR and never abort the whole run.
+                $errors++;
+                echo "ERROR {$file}: " . get_class($e) . ': ' . $e->getMessage() . "\n";
             }
         }
 
