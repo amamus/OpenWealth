@@ -14,6 +14,12 @@ final class InflationAdjuster
 {
     public function realReturn(float $nominalReturn, float $inflation): float
     {
+        if (!is_finite($nominalReturn)) {
+            throw new \InvalidArgumentException('nominalReturn must be finite');
+        }
+        if (!is_finite($inflation)) {
+            throw new \InvalidArgumentException('inflation must be finite');
+        }
         if ($nominalReturn <= -1.0) {
             throw new \InvalidArgumentException('nominalReturn must be > -1.0');
         }
@@ -25,6 +31,12 @@ final class InflationAdjuster
 
     public function realValueCents(int $nominalCents, float $annualInflation, float $years): int
     {
+        if (!is_finite($annualInflation)) {
+            throw new \InvalidArgumentException('annualInflation must be finite');
+        }
+        if (!is_finite($years)) {
+            throw new \InvalidArgumentException('years must be finite');
+        }
         if ($annualInflation <= -1.0) {
             throw new \InvalidArgumentException('annualInflation must be > -1.0');
         }

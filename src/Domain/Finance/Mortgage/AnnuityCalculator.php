@@ -14,6 +14,9 @@ final class AnnuityCalculator
 {
     public function monthlyPaymentCents(int $principalCents, float $annualNominalRate, int $numberOfPayments): int
     {
+        if (!is_finite($annualNominalRate)) {
+            throw new \InvalidArgumentException('annualNominalRate must be finite');
+        }
         if ($principalCents <= 0) {
             throw new \InvalidArgumentException('principalCents must be > 0');
         }

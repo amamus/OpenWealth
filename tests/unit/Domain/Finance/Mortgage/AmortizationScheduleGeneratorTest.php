@@ -101,4 +101,52 @@ final class AmortizationScheduleGeneratorTest extends TestCase
         $this->assertThrows(static fn() => $generator->generateWithPayment(90000000, 0.048, 0, 12), \InvalidArgumentException::class);
         $this->assertThrows(static fn() => $generator->generateWithPayment(90000000, 0.048, 487475, 0), \InvalidArgumentException::class);
     }
+
+    public function testNonFiniteAnnualNominalRateIsRejected(): void
+    {
+        // Both public methods validate the rate via assertValidPrincipalAndRate();
+        // non-finite rates must throw InvalidArgumentException before any calculation.
+        $generator = new AmortizationScheduleGenerator();
+        foreach ([NAN, INF, -INF] as $rate) {
+            $this->assertThrows(
+                static fn() => $generator->generate(90000000, $rate, 336),
+                \InvalidArgumentException::class
+            );
+            $this->assertThrows(
+                static fn() => $generator->generateWithPayment(90000000, $rate, 487475, 12),
+                \InvalidArgumentException::class
+            );
+        }
+    }
+
+    public function testGenerateEarlyPayoffFiresBeforeRequestedFinalMonth(): void
+    {
+        // Characterization of generate()'s early-payoff disjunct: the zero-interest
+        // payment is halfUpToCents(3/5) = halfUpToCents(0.6) = 1, so at month 3 the
+        // payment (1) reaches balance (1) + interest (0) and the final adjusted
+        // payment fires BEFORE month === numberOfPayments (5). The schedule ends
+        // early with exactly 3 entries.
+        $generator = new AmortizationScheduleGenerator();
+        $entries = $generator->generate(3, 0.0, 5);
+
+        $this->assertCount(3, $entries);
+
+        $this->assertSame(1, $entries[0]->month);
+        $this->assertSame(1, $entries[0]->paymentCents);
+        $this->assertSame(0, $entries[0]->interestCents);
+        $this->assertSame(1, $entries[0]->principalCents);
+        $this->assertSame(2, $entries[0]->remainingBalanceCents);
+
+        $this->assertSame(2, $entries[1]->month);
+        $this->assertSame(1, $entries[1]->paymentCents);
+        $this->assertSame(0, $entries[1]->interestCents);
+        $this->assertSame(1, $entries[1]->principalCents);
+        $this->assertSame(1, $entries[1]->remainingBalanceCents);
+
+        $this->assertSame(3, $entries[2]->month);
+        $this->assertSame(1, $entries[2]->paymentCents);
+        $this->assertSame(0, $entries[2]->interestCents);
+        $this->assertSame(1, $entries[2]->principalCents);
+        $this->assertSame(0, $entries[2]->remainingBalanceCents);
+    }
 }

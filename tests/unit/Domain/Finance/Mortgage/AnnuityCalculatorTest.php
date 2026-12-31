@@ -53,4 +53,17 @@ final class AnnuityCalculatorTest extends TestCase
             \InvalidArgumentException::class
         );
     }
+
+    public function testNonFiniteAnnualNominalRateIsRejected(): void
+    {
+        // NAN comparisons are false, so range guards alone let NAN/INF through
+        // silently; every non-finite rate must throw InvalidArgumentException.
+        $calculator = new AnnuityCalculator();
+        foreach ([NAN, INF, -INF] as $rate) {
+            $this->assertThrows(
+                static fn() => $calculator->monthlyPaymentCents(90000000, $rate, 336),
+                \InvalidArgumentException::class
+            );
+        }
+    }
 }

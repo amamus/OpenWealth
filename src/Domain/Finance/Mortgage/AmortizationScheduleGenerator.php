@@ -18,6 +18,31 @@ use OpenWealth\Domain\Finance\Rounding;
  * - generateWithPayment() supports existing loans with a known payment and
  *   reports residual debt after $maxMonths; it throws NegativeAmortizationException
  *   when the payment does not cover interest.
+ * - Non-finite rates (NAN, INF, -INF) are rejected with InvalidArgumentException
+ *   before any calculation (uniform contract; see FINANCIAL_MODEL.md section 10).
+ *
+ * DUPLICATED POSTING LOOPS - DELIBERATE (Task 9, R3 decision: retain and document).
+ * generate() and generateWithPayment() intentionally keep separate posting loops
+ * because their branch ordering differs semantically and the ordering is part of
+ * each method's contract. A shared stepping helper would have to parameterize the
+ * ordering (a flag), which hides the difference inside a boolean and invites future
+ * misuse; in a cent-exact financial engine that extraction risk outweighs the small
+ * duplication, so the loops remain separate and this warning documents why.
+ *
+ * GUARD-ORDERING WARNING - never reorder these branches or merge the loops without
+ * re-proving behavior against the pinned test suite (the pre-existing tests are the
+ * behavior net):
+ * - generate(): the final-payment branch (including the month === numberOfPayments
+ *   disjunct) MUST stay BEFORE the negative-amortisation guard, so the requested
+ *   final month always clears the balance with an adjusted payment. The guard is
+ *   defense-in-depth: annuity-derived payments always cover interest, so it is
+ *   unreachable via monthlyPaymentCents()/monthlyPaymentZeroInterestCents().
+ * - generateWithPayment(): the negative-amortisation guard MUST stay BEFORE the
+ *   final-payment branch. Under the validated invariants (balance > 0 at loop
+ *   start, rate >= 0, payment > 0) the two conditions are mutually exclusive, so
+ *   swapping them changes no current behavior (verified by a 2016-combination
+ *   differential probe with zero mismatches); the order is nevertheless fixed by
+ *   contract and must be preserved exactly in any future refactor.
  */
 final class AmortizationScheduleGenerator
 {
@@ -98,6 +123,9 @@ final class AmortizationScheduleGenerator
 
     private function assertValidPrincipalAndRate(int $principalCents, float $annualNominalRate): void
     {
+        if (!is_finite($annualNominalRate)) {
+            throw new \InvalidArgumentException('annualNominalRate must be finite');
+        }
         if ($principalCents <= 0) {
             throw new \InvalidArgumentException('principalCents must be > 0');
         }

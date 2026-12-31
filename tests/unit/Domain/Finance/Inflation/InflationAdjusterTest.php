@@ -37,4 +37,17 @@ final class InflationAdjusterTest extends TestCase
         $this->assertThrows(static fn() => $adjuster->realValueCents(10000000, -1.0, 10.0), \InvalidArgumentException::class);
         $this->assertThrows(static fn() => $adjuster->realValueCents(10000000, 0.02, -1.0), \InvalidArgumentException::class);
     }
+
+    public function testNonFiniteInputsAreRejected(): void
+    {
+        // All float inputs (nominalReturn, inflation, annualInflation, and the
+        // float years) must throw InvalidArgumentException when non-finite.
+        $adjuster = new InflationAdjuster();
+        foreach ([NAN, INF, -INF] as $value) {
+            $this->assertThrows(static fn() => $adjuster->realReturn($value, 0.02), \InvalidArgumentException::class);
+            $this->assertThrows(static fn() => $adjuster->realReturn(0.05, $value), \InvalidArgumentException::class);
+            $this->assertThrows(static fn() => $adjuster->realValueCents(10000000, $value, 10.0), \InvalidArgumentException::class);
+            $this->assertThrows(static fn() => $adjuster->realValueCents(10000000, 0.02, $value), \InvalidArgumentException::class);
+        }
+    }
 }

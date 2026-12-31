@@ -73,4 +73,21 @@ final class InvestmentProjectorTest extends TestCase
         $this->assertThrows(static fn() => $projector->projectMonthly(1000000, 0, 0.05, -1), \InvalidArgumentException::class);
         $this->assertSame([], $projector->projectMonthly(1000000, 0, 0.05, 0));
     }
+
+    public function testNonFiniteEffectiveAnnualReturnIsRejected(): void
+    {
+        // NAN comparisons are false, so the <= -1.0 range guard alone let NAN/INF
+        // through silently; projectMonthly inherits the guard via its monthlyRate() call.
+        $projector = new InvestmentProjector();
+        foreach ([NAN, INF, -INF] as $return) {
+            $this->assertThrows(
+                static fn() => $projector->monthlyRate($return),
+                \InvalidArgumentException::class
+            );
+            $this->assertThrows(
+                static fn() => $projector->projectMonthly(1000000, 50000, $return, 12),
+                \InvalidArgumentException::class
+            );
+        }
+    }
 }

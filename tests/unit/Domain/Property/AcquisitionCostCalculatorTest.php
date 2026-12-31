@@ -45,4 +45,21 @@ final class AcquisitionCostCalculatorTest extends TestCase
         $this->assertThrows(static fn() => $calculator->totalBudgetFromPrice(0, 0.08), \InvalidArgumentException::class);
         $this->assertThrows(static fn() => $calculator->totalBudgetFromPrice(92592593, -0.01), \InvalidArgumentException::class);
     }
+
+    public function testNonFiniteCostRateIsRejected(): void
+    {
+        // Before the finite guards, a NAN costRate yielded a silent priceCents of 0
+        // and INF a silent 0 as well. Both directions must throw InvalidArgumentException.
+        $calculator = new AcquisitionCostCalculator();
+        foreach ([NAN, INF, -INF] as $rate) {
+            $this->assertThrows(
+                static fn() => $calculator->priceFromTotalBudget(100000000, $rate),
+                \InvalidArgumentException::class
+            );
+            $this->assertThrows(
+                static fn() => $calculator->totalBudgetFromPrice(92592593, $rate),
+                \InvalidArgumentException::class
+            );
+        }
+    }
 }

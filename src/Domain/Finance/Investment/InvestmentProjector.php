@@ -20,6 +20,9 @@ final class InvestmentProjector
 {
     public function monthlyRate(float $effectiveAnnualReturn): float
     {
+        if (!is_finite($effectiveAnnualReturn)) {
+            throw new \InvalidArgumentException('effectiveAnnualReturn must be finite');
+        }
         if ($effectiveAnnualReturn <= -1.0) {
             throw new \InvalidArgumentException('effectiveAnnualReturn must be > -1.0');
         }

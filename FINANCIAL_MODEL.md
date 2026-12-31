@@ -87,8 +87,9 @@ to the selected month or early payoff. The last entry's remaining balance is the
 debt. It checks for negative amortisation before its early-payoff branch and throws
 `NegativeAmortizationException` when payment <= interest. `generate()` makes its
 final-payment decision first; on non-final branches, payment <= interest throws the same
-exception. This ordering difference is real but not yet documented in the class; Task 9
-will either extract a shared helper or document why the duplication remains (see §10).
+exception. This ordering difference is deliberate and is documented in the
+`AmortizationScheduleGenerator` class docblock with an explicit guard-ordering warning;
+Task 9 (R3) retained the duplication rather than extracting a shared helper (see §10).
 Negative remaining balances are not allowed.
 
 ## 5. Investment compounding
@@ -176,20 +177,46 @@ residual debt, positive/negative investment returns, and inflation-adjusted valu
 `ReferenceFixtureTest` consumes the shared file so the engine and fixtures cannot drift
 silently. The tolerances in section 2 apply; exact invariants remain exact.
 
-## 10. Known limitations and scheduled hardening
+## 10. Known limitations and hardening decisions
 
 - M1 is not the complete monthly cash-flow simulation; household, property, pension,
   tax, scenario, and later accounting flows remain assigned to M2–M6.
-- Non-finite float inputs (`NAN`, `INF`, `-INF`) do not yet have a unified explicit
-  rejection contract. Task 9 is scheduled to add and test `is_finite()` guards in all
-  five classes with float inputs; this document does not claim those guards exist yet.
-- Very small positive nominal rates can lose precision through cancellation in the
-  annuity denominator. No minimum-rate guard exists in M1; Task 9 will document the
-  analyzed threshold and behaviour.
-- `generate()` and `generateWithPayment()` currently contain separate posting loops with
-  semantically different guard ordering. Task 9 must either extract a safe shared helper
-  or document why duplication remains; no refactor is claimed here.
-- Early payoff can return fewer entries than requested. The -5% investment reference is
-  `950001` cents rather than the unrounded identity target `950000`, a documented +1-cent
-  monthly-rounding drift. Cross-language `pow()` differences are handled only by the
-  stated test tolerances, not by claiming bit-identical arithmetic.
+- Non-finite float inputs (`NAN`, `INF`, `-INF`) are rejected by a unified contract
+  (Task 9, R1): every class with float inputs — `AnnuityCalculator`,
+  `AmortizationScheduleGenerator`, `InvestmentProjector`, `InflationAdjuster`,
+  `AcquisitionCostCalculator` — guards every float parameter with `is_finite()` at the
+  top of validation and throws `InvalidArgumentException` before any calculation.
+  `BalanceSheet` takes integers only and has no float exposure. `projectMonthly()`
+  inherits the guard via its `monthlyRate()` call. This matters because NAN comparisons
+  are false: before the guards, the existing range checks passed NAN/INF silently and
+  produced wrong results (a NAN `costRate` yielded a silent `priceCents` of 0; a NAN
+  schedule rate produced a `NegativeAmortizationException` or a silent zero-interest
+  schedule). `-INF` was already rejected by the pre-existing range guards; the new
+  guards close the NAN/INF holes and make the contract explicit and uniform.
+- The `generate()` negative-amortisation guard is defense-in-depth: annuity-derived
+  payments and the zero-interest path always cover interest, so the guard is
+  unreachable via `monthlyPaymentCents()` / `monthlyPaymentZeroInterestCents()`
+  (Task 4 review proof). The branch ordering around it is nevertheless pinned: the
+  final-payment branch (including the `month === numberOfPayments` disjunct) stays
+  before the guard — see the `AmortizationScheduleGenerator` class docblock.
+- `generate()` and `generateWithPayment()` intentionally retain separate posting loops
+  (Task 9, R3 decision: document, do not extract). Their branch ordering differs; a
+  shared stepping helper would need an ordering flag that hides the difference inside
+  a boolean. The class docblock carries an explicit guard-ordering warning, and the
+  pre-existing test suite is the behavior net for any future refactor.
+- Extremely small positive nominal rates degrade through float cancellation in the
+  annuity denominator `1 - (1 + r)^(-n)` with `r = a/12` (measured on PHP 8.6 IEEE-754
+  doubles): the payment's relative deviation from the zero-rate limit `P/n` reaches
+  ~8e-4 at `a = 1e-12`, ~1.2e-2 at `1e-13`, and ~6e-2 at `1e-14`; at or below
+  `a ≈ 1.33e-15` nominal, `1 + r` rounds to exactly `1.0` and the denominator cancels
+  to exactly `0.0`, so the payment formula's division by zero throws
+  `DivisionByZeroError` (verified on PHP 8.6; it is not an `InvalidArgumentException`).
+  All of these rates are far
+  outside any realistic domain (`1.33e-15` nominal ≈ `1.3e-13` percent per year). No
+  minimum-rate guard exists and none is claimed.
+- Early payoff can return fewer entries than requested; the Task 9 characterization
+  test pins `generate(3, 0.0, 5)` to exactly 3 entries, proving the early-payoff
+  disjunct fires before `month === numberOfPayments`. The -5% investment reference is
+  `950001` cents rather than the unrounded identity target `950000`, a documented
+  +1-cent monthly-rounding drift. Cross-language `pow()` differences are handled only
+  by the stated test tolerances, not by claiming bit-identical arithmetic.

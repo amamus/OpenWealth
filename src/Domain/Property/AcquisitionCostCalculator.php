@@ -15,6 +15,9 @@ final class AcquisitionCostCalculator
     /** @return array{priceCents: int, costsCents: int} */
     public function priceFromTotalBudget(int $totalBudgetCents, float $costRate): array
     {
+        if (!is_finite($costRate)) {
+            throw new \InvalidArgumentException('costRate must be finite');
+        }
         if ($totalBudgetCents <= 0) {
             throw new \InvalidArgumentException('totalBudgetCents must be > 0');
         }
@@ -31,6 +34,9 @@ final class AcquisitionCostCalculator
 
     public function totalBudgetFromPrice(int $priceCents, float $costRate): int
     {
+        if (!is_finite($costRate)) {
+            throw new \InvalidArgumentException('costRate must be finite');
+        }
         if ($priceCents <= 0) {
             throw new \InvalidArgumentException('priceCents must be > 0');
         }
