@@ -1,16 +1,16 @@
 # Milestones 2–9 — Master Implementation Plan (Roadmap)
 
 **Date:** 2026-12-31
-**Status:** Milestone-level master plan. This is NOT yet a set of bite-sized TDD
-implementation plans. Per the approved master design (§15, per-milestone cycle),
-each milestone receives its detailed `writing-plans` plan (exact files, code,
-verification commands) only after that milestone's **decision gate** is passed.
-This document decomposes all remaining work so that no requirement is lost and
-every detailed plan can be produced without re-deriving scope.
+**Status:** Master roadmap plus eight task-oriented milestone implementation plans.
+These plans are not implementation evidence. Unresolved product-owner decisions are
+recorded as concrete **planning baselines requiring confirmation**, not as approved
+decisions. Before executing a milestone, confirm or amend its baselines and refine any
+task that needs a detailed spec; implementation still follows the approved §15 cycle,
+strict TDD, isolated worktrees, and independent review.
 
-**Goal:** Decompose `MasterImplementationPrompt.md` milestones M2–M9 into
-planned workstreams, dependencies, deliverables, decision gates, and
-verification criteria.
+**Goal:** Decompose `MasterImplementationPrompt.md` milestones M2–M9 into planned
+workstreams, dependencies, deliverables, decision gates, verification criteria, and
+individual task-oriented implementation plans so no requirement is lost.
 
 **Spec references (authoritative):**
 - `MasterImplementationPrompt.md` — authoritative requirements baseline (§73 acceptance criteria, §74 claim honesty).
@@ -18,10 +18,25 @@ verification criteria.
 - `docs/superpowers/plans/2026-12-31-milestone-1-foundation.md` — M1 plan (completed, merged).
 - `docs/requirements-traceability.md` — live status matrix (updated every milestone).
 
+## Individual milestone plans
+
+1. [M2 — Initial usable application](2026-12-31-milestone-2-initial-usable-application.md)
+2. [M3 — Persistent planning sessions](2026-12-31-milestone-3-persistent-sessions.md)
+3. [M4 — Advanced financing](2026-12-31-milestone-4-advanced-financing.md)
+4. [M5 — Retirement planning](2026-12-31-milestone-5-retirement-planning.md)
+5. [M6 — Decision analysis](2026-12-31-milestone-6-decision-analysis.md)
+6. [M7 — Advisory preparation and reports](2026-12-31-milestone-7-advisory-preparation-and-reports.md)
+7. [M8 — Security and production hardening](2026-12-31-milestone-8-security-and-production-hardening.md)
+8. [M9 — Final verification and delivery](2026-12-31-milestone-9-final-verification-and-delivery.md)
+
+Each individual plan contains its entry conditions, planning baselines, global
+constraints, task dependency graph, concrete file targets, TDD steps, verification
+commands, and milestone definition of done.
+
 **Verified current state (2026-12-31):**
 - `main` @ `0d371d5`: M1 integrated; engine `0.1.0`; suite **44 tests / 851 assertions, exit 0**.
 - Branch `fix/m1-audit-remediation` @ `0254513` (local, unpushed): engine `0.1.1`, schema `1`; suite **55 tests / 929 assertions, exit 0** (locally verified). Adds `src/Domain/Finance/MonetaryMath.php` (checked cent arithmetic), test-runner hardening, mortgage edge-case fixes, docs reconciliation.
-- **Prerequisite for M2 detailed planning:** product-owner review/integration of the remediation branch, and reconciliation of the rounding/arithmetic API (`Rounding::halfUpToCents` vs new `MonetaryMath`) so M2 code has exactly one canonical money API.
+- **Prerequisite for M2 implementation:** product-owner review/integration of the remediation branch, and reconciliation of the rounding/arithmetic API (`Rounding::halfUpToCents` vs new `MonetaryMath`) so M2 code has exactly one canonical money API.
 
 ---
 
@@ -425,8 +440,9 @@ final assessment document reviewed by the product owner.
 
 ## Consolidated decision register
 
-Product-owner input required; "blocking" = blocks that milestone's detailed
-plan. Recommendations are the planning default and can be overridden.
+Product-owner input required; "blocking" = blocks implementation of the affected
+milestone until the baseline is confirmed or the individual plan is amended.
+Recommendations are planning defaults and can be overridden.
 
 | ID | Milestone | Decision | Blocking |
 |----|-----------|----------|----------|
@@ -472,8 +488,11 @@ Recorded in `docs/project-status.md` open risks; scheduled as noted:
 
 1. Product owner reviews/integrates `fix/m1-audit-remediation` (engine 0.1.1)
    and reconciles the canonical money API (`Rounding` vs `MonetaryMath`).
-2. Product owner answers gate **D-M2.1–D-M2.5** (see decision register).
-3. Detailed M2 TDD plan written with the `writing-plans` skill → product-owner
-   approval → M2 implementation cycle in an isolated worktree.
-4. Repeat per milestone: gate decisions → detailed plan → approval →
-   implementation → milestone-end review → traceability/status/ledger update.
+2. Product owner confirms or amends the M2 planning baselines **D-M2.1–D-M2.5**
+   in `2026-12-31-milestone-2-initial-usable-application.md` and the register above.
+3. Execute the approved M2 plan in an isolated worktree with strict TDD, per-task
+   review, full regression, and milestone-end independent review.
+4. Repeat per milestone: confirm/amend baselines → refine detailed spec where needed
+   → implement the individual plan → review/verify → update traceability/status/ledger.
+5. M9 external reviews, hosting access, backup/restore drills, and release/deployment
+   remain explicit product-owner/external gates; plan publication is not delivery evidence.
