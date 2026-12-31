@@ -64,6 +64,24 @@ reference values using IEEE-754 doubles and decimal `ROUND_HALF_UP`; PHP tests c
 reduce the risk of the engine merely confirming its own formulas. Python is development-
 only and adds no production dependency.
 
+## ADR-0007 — Audit remediation in 0.1.1
+
+This decision supersedes ruling 14's deferral. A principal cap alone cannot
+prevent compounded growth from overflowing. Validate input money, intermediate
+postings, signed additions and final values using the limits in
+`FINANCIAL_MODEL.md` §10. Reject unrepresentable results before casting.
+Use stable annuity evaluation and the same one-period settlement as the schedule.
+Retain the guard from rulings 12–13. The original measurements and ruling 15
+describe the earlier formula and do not prove accuracy for every binary input.
+
+Rulings 6–7 now include a failure on zero executable tests unless explicitly
+allowed. Invalid float comparisons fail. Python decimal discounted cash flows
+supplement ADR-0006. The original numbered rulings below remain historical.
+
+The audited baseline on main was `0d371d5`. M1 provides monthly financial
+primitives. Integrated monthly simulation remains open against §72. The
+repository does not establish historical approval of that scope split.
+
 ## Review rulings log
 
 M1 was executed task-by-task under review; review and dispatch decisions were recorded

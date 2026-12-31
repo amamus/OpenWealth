@@ -11,6 +11,12 @@ final class Rounding
 {
     public static function halfUpToCents(float $value): int
     {
+        if (!is_finite($value)) {
+            throw new \InvalidArgumentException('Rounding requires a finite value');
+        }
+        if (abs($value) > MonetaryMath::MAX_CENTS) {
+            throw new \OverflowException('Amount outside supported cent range');
+        }
         return (int) round($value, 0, PHP_ROUND_HALF_UP);
     }
 }

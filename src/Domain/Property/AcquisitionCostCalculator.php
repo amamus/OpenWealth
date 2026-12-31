@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Domain\Property;
 
-use OpenWealth\Domain\Finance\Rounding;
+use OpenWealth\Domain\Finance\MonetaryMath;
 
 /**
  * Property acquisition costs. Transaction costs are never part of the market
@@ -18,13 +18,14 @@ final class AcquisitionCostCalculator
         if (!is_finite($costRate)) {
             throw new \InvalidArgumentException('costRate must be finite');
         }
+        MonetaryMath::validate($totalBudgetCents);
         if ($totalBudgetCents <= 0) {
             throw new \InvalidArgumentException('totalBudgetCents must be > 0');
         }
         if ($costRate < 0.0) {
             throw new \InvalidArgumentException('costRate must be >= 0');
         }
-        $priceCents = Rounding::halfUpToCents($totalBudgetCents / (1 + $costRate));
+        $priceCents = MonetaryMath::post($totalBudgetCents / (1 + $costRate));
         return [
             'priceCents' => $priceCents,
             // Costs derive from the budget so price + costs always equal the budget exactly.
@@ -37,12 +38,13 @@ final class AcquisitionCostCalculator
         if (!is_finite($costRate)) {
             throw new \InvalidArgumentException('costRate must be finite');
         }
+        MonetaryMath::validate($priceCents);
         if ($priceCents <= 0) {
             throw new \InvalidArgumentException('priceCents must be > 0');
         }
         if ($costRate < 0.0) {
             throw new \InvalidArgumentException('costRate must be >= 0');
         }
-        return Rounding::halfUpToCents($priceCents * (1 + $costRate));
+        return MonetaryMath::post($priceCents * (1 + $costRate));
     }
 }

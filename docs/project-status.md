@@ -1,15 +1,35 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01
-- **Audited main:** `1444141` includes the nine historical M1 tasks and M2–M9 plans.
-- **Engine:** 0.1.0 on the audited baseline. The independent audit identified
-  F1–F5. Candidate `0254513` on `fix/m1-audit-remediation` contains 0.1.1.
-  Integration and verification of that candidate remain separate from plan publication.
+- **Updated:** 2026-12-31 (UTC), P01 release candidate locally verified
+- **Reviewed baseline:** `c739290` (roadmap audit of `1444141`) includes the nine
+  historical M1 tasks and the audited M2–M9 plans.
+- **Engine:** 0.1.0 on reviewed main until authorised publication. The P01 branch
+  `fix/p01-engine-0-1-1-integration` contains engine 0.1.1 at release candidate
+  `13eeb3a`; whole-branch review and publication are the next gates at this evidence commit.
 
 M1 delivered monthly financial primitives. The §72 integrated household
 simulation and scope reconciliation are proposed for M2. Historical approval
 of this change is unverified. The roadmap and milestone plans are planning
 documents, with no M2 implementation claim.
+
+## M1 audit remediation
+
+- F3–F4, `84fcc34` — assertion and test-discovery safeguards.
+- F1, `057fb65` — checked monetary arithmetic and finite results.
+- F2, `df7da12` and `013eb55` — stable annuities and near-zero half-cent regressions.
+- F5 — project-state, decision-history, and requirement-mapping reconciliation.
+- Historical candidate evidence at `013eb55`: 55 tests/929 assertions and nine
+  80-digit decimal schedules covering 1,359 postings. This is not integrated-SHA evidence.
+- Integrated merge `42be3af`: 55 tests/929 assertions, exit 0; `verify_annuity.py`
+  exit 0 with nine schedules/1,359 postings; empty fixture target exit 1 and
+  explicit `--allow-empty` exit 0.
+- Release candidate `13eeb3a`: 56 tests/934 assertions, exit 0; the same decimal
+  and runner-exit checks pass. The isolated FAIL-path meta-test reports the exact
+  inner result `Tests: 2, Assertions: 2, Failures: 1, Errors: 0`, exit 1, with
+  sibling continuation and guarded setup cleanup.
+- Task review is clean after fix round 1/5. The controller independently reproduced
+  focused RunnerTest 6 tests/39 assertions and fixture cleanup at `602fc60` and
+  `13eeb3a`. One Minor line-anchoring observation is deferred to whole-branch triage.
 
 ## Commit history (Task 8 onward)
 
@@ -76,10 +96,23 @@ target-host verification.
 
 ## Next action
 
-Apply P01 in the [master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md).
-Before M2 obtain authorisation for the engine changes, verify the integrated
-commit and record owner decisions D-M2.1 through D-M2.5. Keep the historical
-results above separate from candidate and integrated verification.
+At this release-candidate evidence commit, complete the whole-branch review in the
+[master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md), triage the
+deferred Minor observation, and then use the existing owner authorisation for verified
+publication. Later git history records those outcomes. Before M2, record row-specific
+owner decisions D-M2.1 through D-M2.5, including the short-lived private-session exception.
+
+### M2 entry requirements
+
+Before starting integrated simulation, explicitly reconcile §72 scope with the
+product owner and define monthly posting order, transfer identities, residual
+debt, early payoff and withdrawal shortfalls. Keep a single authoritative model.
+Before accepting untrusted application input, enforce server-side amount, rate,
+term and item limits. Bound cumulative workloads across scenarios and loans,
+including the 1–50 year planning horizon. Test rejection before large allocations.
+Map calculation failures to safe localised errors, suppress public diagnostics,
+keep financial data out of logs, and implement the applicable `THREAT_MODEL.md`
+controls when each surface is introduced.
 
 ## Open risks and verification items
 

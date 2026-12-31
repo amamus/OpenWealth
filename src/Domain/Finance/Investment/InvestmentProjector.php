@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Domain\Finance\Investment;
 
-use OpenWealth\Domain\Finance\Rounding;
+use OpenWealth\Domain\Finance\MonetaryMath;
 
 /**
  * Investment compounding with effective annual returns converted to monthly
@@ -32,6 +32,7 @@ final class InvestmentProjector
     /** @return list<int> monthly balances in cents */
     public function projectMonthly(int $initialBalanceCents, int $monthlyContributionCents, float $effectiveAnnualReturn, int $months): array
     {
+        MonetaryMath::validate($initialBalanceCents, $monthlyContributionCents);
         if ($initialBalanceCents < 0) {
             throw new \InvalidArgumentException('initialBalanceCents must be >= 0');
         }
@@ -44,7 +45,8 @@ final class InvestmentProjector
         $balances = [];
 
         for ($month = 0; $month < $months; $month++) {
-            $balance = Rounding::halfUpToCents($balance * (1 + $rm)) + $monthlyContributionCents;
+            $grown = MonetaryMath::post($balance * (1 + $rm));
+            $balance = MonetaryMath::add($grown, $monthlyContributionCents);
             $balances[] = $balance;
         }
 

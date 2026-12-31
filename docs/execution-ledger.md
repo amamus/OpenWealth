@@ -3,7 +3,7 @@
 - **Historical M1 branch:** `feat/milestone-1-foundation`
 - **Pre-Task-8 BASE:** `a716ac3ab640744b4f74cbbcf594e4d2fa27aee6`
 - **HEAD before cleanup commit `536c55ea1c91d48a4fb4607544a2bb276e5f8610`:** `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf`
-- **Updated:** 2027-01-01
+- **Updated:** 2026-12-31 (UTC), including the P01 release-candidate evidence below
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
@@ -52,3 +52,70 @@ Failures: 0, Errors: 0, exit 0**.
 | P01–P13 | [Roadmap audit mapping](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md) | Collect actual implementation evidence per task |
 
 No plan or historical test result substitutes for verification of the integrated engine.
+
+## P01 — engine 0.1.1 integration and runner evidence (2026-12-31 UTC)
+
+### Authority and scope
+
+- **Base:** reviewed `origin/main` `c739290b6581ea63e91bf56bd0f9c15c3deb8aa9`.
+- **Owner evidence:** the product-owner message received at controller time
+  `2026-12-31T23:25:24Z` states: “review of all plans are done and pushed upstream.
+  you can now implement now all plans and push it upstream into main in a hands-off
+  session so I can go to bed and can review your work tomorrow.”
+- **Ruling:** that message is separate authorisation for P01 integration and for pushing
+  verified authorised increments to `origin/main`. Cost if wrong: remediation reaches
+  shared main earlier than intended; the history remains reviewable and reversible.
+- **Merge:** `42be3af0aadcb173ba434753c9b90b494a496af7`, parents `c739290` and `0254513`.
+- **Follow-up:** `602fc60e8bd9dff8a9fdd8f1c0a18e2ad0d811fa` adds the isolated FAIL-path
+  meta-test; `13eeb3ac2bd45ae2a02663e3cdd8b9548476dd28` guards its setup cleanup.
+- **M2 remains gated:** D-M2.1–D-M2.5 and the short-lived private-session exception
+  require row-specific owner confirmation before M2 Task 1. P01 does not confirm them.
+
+### Verification evidence
+
+| SHA / check | Observed result |
+|---|---|
+| Reviewed base `c739290` — `php bin/test` | 44 tests, 851 assertions, 0 failures/errors, exit 0 |
+| Merge `42be3af` — `php bin/test` | 55 tests, 929 assertions, 0 failures/errors, exit 0 |
+| Merge `42be3af` — `/usr/bin/python3 tests/fixtures/verify_annuity.py` | Exit 0; nine 80-digit decimal schedules and 1,359 postings matched |
+| Merge `42be3af` — `php bin/test tests/fixtures` | `ERROR No executable tests discovered`; 0 tests/0 assertions/1 error; exit 1 |
+| Merge `42be3af` — `php bin/test tests/fixtures --allow-empty` | 0 tests/0 assertions/0 errors; explicit empty run exit 0 |
+| Candidate `13eeb3a` — `php bin/test` | 56 tests, 934 assertions, 0 failures/errors, exit 0; no warnings observed |
+| Candidate `13eeb3a` — `verify_annuity.py` and both empty-target commands | Same nine schedules/1,359 postings; empty target exit 1; explicit opt-in exit 0 |
+| Candidate `13eeb3a` — controller focused `php bin/test tests/unit/Framework/RunnerTest.php` | 6 tests, 39 assertions, exit 0; temporary fixture directory absent afterward; clean tree |
+
+Count reconciliation: reviewed base 44/851 → merge 55/929 (+11 tests/+78 assertions)
+from the remediated runner, monetary-safety, and mortgage regressions; merge 55/929 →
+candidate 56/934 (+1 test/+5 assertions) from the isolated meta-test and its five outer
+assertions. No unexpected omission or warning was observed.
+
+The inner FAIL-path fixture independently produced `FAIL` for the deliberate assertion,
+`PASS` for its sibling, exact `Tests: 2, Assertions: 2, Failures: 1, Errors: 0`, and exit 1.
+It is immediate-pass characterization of existing Runner behavior, not claimed RED→GREEN.
+The implementer supplied reverted mutation and real-binary sensitivity evidence; the
+controller independently reproduced the focused result and cleanup at `602fc60` and `13eeb3a`.
+
+### Review and rulings preserved for hand-off
+
+- Independent task review at `602fc60` found an Important setup-cleanup gap. Fix round
+  1/5 at `13eeb3a` pre-registers one guarded cleanup closure and encloses all setup in
+  `try/finally`; scoped re-review returned **ADDRESSED** with no new Critical/Important
+  breakage. Task quality is clean after that round.
+- **Deferred Minor:** the exact inner summary assertion is not line-anchored. The whole-
+  branch reviewer must triage it before publication; it is not silently discarded.
+- **Conflict ruling:** preserve the reviewed P01–P13 roadmap/status/matrix as the base
+  and add remediation evidence separately. Cost if wrong: newer audit gates or older
+  remediation evidence could be lost; the merge diff makes the resolution reviewable.
+- **Money-contract ruling:** `MonetaryMath::post` validates and delegates to canonical
+  `Rounding::halfUpToCents`; `MonetaryMath::add` checks additions; envelope ±(2^53−1).
+- **Runner-scope ruling:** no global assertion-count floor was added in the meta-test
+  slice; counts are inspected in this evidence. Cost if wrong: a separate hardening
+  task may still be needed for zero-assertion tests.
+- **Platform limitation:** `agents.spawn` exposes no model parameter, so the skill's
+  model-tier selection/escalation cannot be represented through this harness. Fresh
+  generic implementers and read-only `explore` reviewers were used instead.
+- **Time-qualified gate:** at this evidence commit, whole-branch review and authorised
+  publication are next. Later git history records their outcome; this paragraph is not
+  a claim that those gates have already passed.
+- **External gates:** M9 independent external reviews and ALL-INKL hosting evidence are
+  not supplied by this local P01 work and remain explicitly unverified/blocked.
