@@ -62,8 +62,26 @@ final class ValidTest extends TestCase
     public function testFailPathReportsFailAndContinuesWithExitOne(): void
     {
         $dir = __DIR__ . '/TemporaryFail';
-        mkdir($dir);
-        $deliberateFailure = <<<'PHP'
+        // One guarded cleanup closure, registered before anything is created
+        // and also invoked from finally, so no setup throwable or partial
+        // write can leave discoverable *Test.php fixtures behind to poison a
+        // later full-suite discovery. The is_file/is_dir guards make calling
+        // it twice (finally + shutdown backstop) safe.
+        $cleanup = static function () use ($dir): void {
+            foreach (['DeliberateFailureTest.php', 'PassingSiblingTest.php'] as $f) {
+                if (is_file($dir . '/' . $f)) {
+                    unlink($dir . '/' . $f);
+                }
+            }
+            if (is_dir($dir)) {
+                rmdir($dir);
+            }
+        };
+        register_shutdown_function($cleanup);
+
+        try {
+            mkdir($dir);
+            $deliberateFailure = <<<'PHP'
 <?php
 declare(strict_types=1);
 
@@ -79,7 +97,7 @@ final class DeliberateFailureTest extends TestCase
     }
 }
 PHP;
-        $passingSibling = <<<'PHP'
+            $passingSibling = <<<'PHP'
 <?php
 declare(strict_types=1);
 
@@ -95,22 +113,9 @@ final class PassingSiblingTest extends TestCase
     }
 }
 PHP;
-        file_put_contents($dir . '/DeliberateFailureTest.php', $deliberateFailure);
-        file_put_contents($dir . '/PassingSiblingTest.php', $passingSibling);
-        // Cleanup even if the test fatals mid-way, so leftover fixture files
-        // can never poison a later full-suite discovery.
-        register_shutdown_function(static function () use ($dir): void {
-            foreach (['DeliberateFailureTest.php', 'PassingSiblingTest.php'] as $f) {
-                if (is_file($dir . '/' . $f)) {
-                    unlink($dir . '/' . $f);
-                }
-            }
-            if (is_dir($dir)) {
-                rmdir($dir);
-            }
-        });
+            file_put_contents($dir . '/DeliberateFailureTest.php', $deliberateFailure);
+            file_put_contents($dir . '/PassingSiblingTest.php', $passingSibling);
 
-        try {
             [$exitCode, $output] = $this->runRunner(['bin/test', $dir]);
             $this->assertSame(1, $exitCode);
             $this->assertTrue(
@@ -130,9 +135,7 @@ PHP;
                 'isolated fixture summary must report the exact counts'
             );
         } finally {
-            unlink($dir . '/DeliberateFailureTest.php');
-            unlink($dir . '/PassingSiblingTest.php');
-            rmdir($dir);
+            $cleanup();
         }
     }
 
