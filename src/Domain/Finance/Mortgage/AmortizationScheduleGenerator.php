@@ -35,8 +35,13 @@ use OpenWealth\Domain\Finance\Rounding;
  * - generate(): the final-payment branch (including the month === numberOfPayments
  *   disjunct) MUST stay BEFORE the negative-amortisation guard, so the requested
  *   final month always clears the balance with an adjusted payment. The guard is
- *   defense-in-depth: annuity-derived payments always cover interest, so it is
- *   unreachable via monthlyPaymentCents()/monthlyPaymentZeroInterestCents().
+ *   REACHABLE and load-bearing, not dead code: the unrounded derived payment always
+ *   exceeds the unrounded interest, but half-up cent rounding can collapse them to
+ *   the same cent value for tiny principals (measured on committed code:
+ *   generate(1, 0.0, 3), generate(2, 0.0, 5), generate(1, 0.05, 336) and
+ *   generate(100, 0.072, 116) all throw NegativeAmortizationException from this
+ *   guard). Deleting it would allow silent zero-principal entries; it must not be
+ *   removed as dead code.
  * - generateWithPayment(): the negative-amortisation guard MUST stay BEFORE the
  *   final-payment branch. Under the validated invariants (balance > 0 at loop
  *   start, rate >= 0, payment > 0) the two conditions are mutually exclusive, so

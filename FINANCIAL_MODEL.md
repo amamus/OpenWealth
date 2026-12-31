@@ -193,12 +193,16 @@ silently. The tolerances in section 2 apply; exact invariants remain exact.
   schedule rate produced a `NegativeAmortizationException` or a silent zero-interest
   schedule). `-INF` was already rejected by the pre-existing range guards; the new
   guards close the NAN/INF holes and make the contract explicit and uniform.
-- The `generate()` negative-amortisation guard is defense-in-depth: annuity-derived
-  payments and the zero-interest path always cover interest, so the guard is
-  unreachable via `monthlyPaymentCents()` / `monthlyPaymentZeroInterestCents()`
-  (Task 4 review proof). The branch ordering around it is nevertheless pinned: the
-  final-payment branch (including the `month === numberOfPayments` disjunct) stays
-  before the guard — see the `AmortizationScheduleGenerator` class docblock.
+- The `generate()` negative-amortisation guard is reachable and load-bearing, not dead
+  code: the unrounded derived payment always exceeds the unrounded interest, but
+  half-up cent rounding can collapse them to the same cent value for tiny principals
+  (measured on committed code: `generate(1, 0.0, 3)`, `generate(2, 0.0, 5)`,
+  `generate(1, 0.05, 336)` and `generate(100, 0.072, 116)` all throw
+  `NegativeAmortizationException` from this guard; deleting it would allow silent
+  zero-principal entries, which the product spec forbids). The branch ordering around
+  it is pinned: the final-payment branch (including the `month === numberOfPayments`
+  disjunct) stays before the guard — see the `AmortizationScheduleGenerator` class
+  docblock.
 - `generate()` and `generateWithPayment()` intentionally retain separate posting loops
   (Task 9, R3 decision: document, do not extract). Their branch ordering differs; a
   shared stepping helper would need an ordering flag that hides the difference inside
