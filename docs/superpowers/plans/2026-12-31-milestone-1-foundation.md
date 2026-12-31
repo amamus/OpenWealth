@@ -66,14 +66,20 @@ Task 1 (skeleton + test framework)
 - [ ] **Step 1: Create the directory skeleton and `.gitignore`**
 
 ```bash
-cd /Users/dw/git/amamus/OpenWealth
+# Run from the worktree root (your repository root).
 mkdir -p public/assets src/Application src/Domain src/Infrastructure src/Http templates translations/de translations/en config migrations storage tests/unit tests/integration tests/fixtures bin
 touch public/.gitkeep public/assets/.gitkeep src/Application/.gitkeep src/Infrastructure/.gitkeep src/Http/.gitkeep templates/.gitkeep translations/de/.gitkeep translations/en/.gitkeep config/.gitkeep migrations/.gitkeep storage/.gitkeep tests/integration/.gitkeep
 ```
 
-Create `.gitignore`:
+`.gitignore` already exists at the repository root (created during workspace
+setup). Verify every entry below is present and merge any that are missing —
+do not remove the existing `/.worktrees/` and `/.superpowers/` workspace entries:
 
 ```
+# Workspace isolation (git worktrees, SDD artifacts)
+/.worktrees/
+/.superpowers/
+
 # Secrets and local configuration (never commit)
 /config/secrets.php
 /config/*.local.php
@@ -1867,7 +1873,7 @@ final class ReferenceFixtureTest extends TestCase
 {
     public function testEngineMatchesSharedReferenceFixtures(): void
     {
-        $fixtures = require dirname(__DIR__, 3) . '/fixtures/reference_values.php';
+        $fixtures = require dirname(__DIR__, 2) . '/fixtures/reference_values.php';
 
         $a = $fixtures['fixture_A'];
         $calculator = new AnnuityCalculator();

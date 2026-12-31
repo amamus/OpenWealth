@@ -1,0 +1,17 @@
+# Workspace isolation (git worktrees, SDD artifacts)
+/.worktrees/
+/.superpowers/
+
+# Secrets and local configuration (never commit)
+/config/secrets.php
+/config/*.local.php
+
+# Runtime storage
+/storage/*
+!/storage/.gitkeep
+
+# Logs
+*.log
+
+# OS/editor noise
+.DS_Store
