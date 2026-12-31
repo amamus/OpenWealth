@@ -1,0 +1,42 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Domain\Property;
+
+use OpenWealth\Domain\Finance\Rounding;
+
+/**
+ * Property acquisition costs. Transaction costs are never part of the market
+ * value of the acquired property (MasterImplementationPrompt.md section 14).
+ * All amounts are integer cents.
+ */
+final class AcquisitionCostCalculator
+{
+    /** @return array{priceCents: int, costsCents: int} */
+    public function priceFromTotalBudget(int $totalBudgetCents, float $costRate): array
+    {
+        if ($totalBudgetCents <= 0) {
+            throw new \InvalidArgumentException('totalBudgetCents must be > 0');
+        }
+        if ($costRate < 0.0) {
+            throw new \InvalidArgumentException('costRate must be >= 0');
+        }
+        $priceCents = Rounding::halfUpToCents($totalBudgetCents / (1 + $costRate));
+        return [
+            'priceCents' => $priceCents,
+            // Costs derive from the budget so price + costs always equal the budget exactly.
+            'costsCents' => $totalBudgetCents - $priceCents,
+        ];
+    }
+
+    public function totalBudgetFromPrice(int $priceCents, float $costRate): int
+    {
+        if ($priceCents <= 0) {
+            throw new \InvalidArgumentException('priceCents must be > 0');
+        }
+        if ($costRate < 0.0) {
+            throw new \InvalidArgumentException('costRate must be >= 0');
+        }
+        return Rounding::halfUpToCents($priceCents * (1 + $costRate));
+    }
+}
