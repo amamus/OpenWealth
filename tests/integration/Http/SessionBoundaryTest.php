@@ -1,0 +1,446 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Integration\Http;
+
+use OpenWealth\Tests\Framework\TestCase;
+
+/**
+ * Session boundary integration tests (M2 Task 1, slice 1A).
+ *
+ * These tests drive the ACTUAL native PHP file save handler and actual
+ * session files through isolated PHP subprocesses (see Fixtures/
+ * session_harness.php); session storage is never mocked. Two isolated
+ * cookie jars are simulated by adopting session ids before session start,
+ * which is exactly what the strict cookie-only configuration validates.
+ * All project roots are temporary directories outside the repository.
+ */
+final class SessionBoundaryTest extends TestCase
+{
+    private const IDLE_SECONDS = 1800;
+    private const ABSOLUTE_SECONDS = 28800;
+    private const CLEANUP_BATCH = 100;
+
+    public function testUnsafeSessionConfigurationFailsClosedBeforeStart(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        try {
+            // Storage inside the public web root must be rejected.
+            mkdir($root . '/public/sessions', 0700, true);
+            $out = $this->runHarness($this->job($root, $this->validConfig($root . '/public/sessions'), ['action' => 'apply_only']));
+            $this->assertTrue($out['threw'] !== null, 'storage inside public/ must throw: ' . json_encode($out));
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status'], 'no session may start for storage inside public/');
+            $this->assertSame([], $this->sessionFiles($root), 'no session files may be created for unsafe config');
+
+            // Missing storage directory must be rejected (no silent fallback).
+            $out = $this->runHarness($this->job($root, $this->validConfig($root . '/storage/missing'), ['action' => 'apply_only']));
+            $this->assertTrue($out['threw'] !== null, 'missing storage dir must throw');
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status'], 'no session may start for missing storage');
+            $this->assertSame([], $this->sessionFiles($root), 'no session files may be created for missing storage');
+
+            // Unwritable storage directory must be rejected.
+            chmod($storage, 0500);
+            clearstatcache();
+            $out = $this->runHarness($this->job($root, $this->validConfig($storage), ['action' => 'apply_only']));
+            $this->assertTrue($out['threw'] !== null, 'unwritable storage dir must throw');
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status'], 'no session may start for unwritable storage');
+            chmod($storage, 0700);
+            clearstatcache();
+
+            // World-writable storage directory is unsafe and must be rejected.
+            chmod($storage, 0777);
+            clearstatcache();
+            $out = $this->runHarness($this->job($root, $this->validConfig($storage), ['action' => 'apply_only']));
+            $this->assertTrue($out['threw'] !== null, 'world-writable storage dir must throw');
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status'], 'no session may start for world-writable storage');
+            chmod($storage, 0700);
+            clearstatcache();
+
+            // A regular file is not a storage directory.
+            $filePath = $root . '/storage/notadir';
+            file_put_contents($filePath, 'x');
+            $out = $this->runHarness($this->job($root, $this->validConfig($filePath), ['action' => 'apply_only']));
+            $this->assertTrue($out['threw'] !== null, 'non-directory storage path must throw');
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status'], 'no session may start for non-directory storage');
+
+            // Invalid scalar values are rejected by fromArray before any start.
+            $base = $this->validConfig($storage);
+            $cases = [
+                'idle_seconds zero' => ['idle_seconds' => 0],
+                'idle_seconds negative' => ['idle_seconds' => -5],
+                'idle_seconds wrong type' => ['idle_seconds' => '1800'],
+                'absolute below idle' => ['absolute_seconds' => 100],
+                'absolute wrong type' => ['absolute_seconds' => 28800.5],
+                'cleanup_batch zero' => ['cleanup_batch' => 0],
+                'samesite invalid' => ['cookie_samesite' => 'Bogus'],
+                'samesite None without Secure' => ['cookie_samesite' => 'None', 'cookie_secure' => false],
+                'storage_path empty' => ['storage_path' => ''],
+            ];
+            foreach ($cases as $label => $override) {
+                $config = ['session' => array_merge($base['session'], $override)];
+                $out = $this->runHarness($this->job($root, $config, ['action' => 'apply_only']));
+                $this->assertSame('fromArray', $out['threw_at'], "expected fromArray rejection for {$label}: " . json_encode($out));
+                $this->assertSame(PHP_SESSION_NONE, $out['session_status'], "no session may start for {$label}");
+            }
+            $this->assertSame([], $this->sessionFiles($root), 'no session files may be created by any rejected config');
+        } finally {
+            @chmod($storage, 0700);
+            $this->removeTree($root);
+        }
+    }
+
+    public function testStrictCookieOnlyParametersAndPrivateStorageAreEnforced(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        try {
+            $out = $this->runHarness($this->job($root, $this->validConfig($storage)));
+            $this->assertNull($out['threw'], 'valid config must not throw: ' . json_encode($out['threw']));
+            $this->assertSame(PHP_SESSION_ACTIVE, $out['session_status'], 'session must be active after apply()');
+            $this->assertSame('files', $out['module'], 'the actual native file save handler must be used');
+            $this->assertSame(realpath($storage), realpath((string)$out['save_path']), 'save path must be the private storage dir');
+
+            $params = $out['cookie_params'];
+            $this->assertSame(0, $params['lifetime'], 'session cookie must expire with the browser session');
+            $this->assertSame('/', $params['path']);
+            $this->assertTrue($params['secure'], 'Secure cookie flag must be enforced');
+            $this->assertTrue($params['httponly'], 'HttpOnly cookie flag must be enforced');
+            $this->assertSame('Strict', $params['samesite'], 'SameSite=Strict must be enforced');
+
+            $this->assertSame('1', $out['ini']['use_strict_mode'], 'strict mode must be enabled');
+            $this->assertSame('1', $out['ini']['use_only_cookies'], 'cookie-only sessions must be enforced');
+            $this->assertSame('0', $out['ini']['use_trans_sid'], 'URL session ids must be disabled');
+            $this->assertSame('1', $out['ini']['use_cookies'], 'cookies must be enabled');
+            $this->assertSame('0', $out['ini']['cookie_lifetime'], 'cookie lifetime must be a browser-session cookie');
+
+            // Private storage lives outside the web root but inside the project.
+            $this->assertTrue(str_starts_with(realpath($storage), realpath($root) . DIRECTORY_SEPARATOR));
+            $this->assertFalse(str_starts_with(realpath($storage), realpath($root . '/public') . DIRECTORY_SEPARATOR));
+
+            // The native handler actually created exactly one session file.
+            $files = glob($storage . '/sess_*') ?: [];
+            $this->assertCount(1, $files, 'native handler must create the session file in private storage');
+            $this->assertSame('sess_' . $out['session_id'], basename($files[0]));
+
+            // The middleware passed the request through untouched and returned
+            // the downstream response, stamping fresh session timestamps.
+            $this->assertSame(['method' => 'GET', 'path' => '/'], $out['request_seen']);
+            $this->assertSame(200, $out['response']['status']);
+            $this->assertSame('ok', $out['response']['body']);
+            $this->assertTrue(isset($out['session_data']['created_at']), 'created_at must be stamped');
+            $this->assertTrue(isset($out['session_data']['last_activity']), 'last_activity must be stamped');
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    public function testIdleAndAbsoluteExpiryAreEnforced(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            // Establish session A with a marker.
+            $a = $this->runHarness($this->job($root, $config, ['marker' => 'IDLE-MARKER']));
+            $this->assertNull($a['threw'], 'setup must not throw: ' . json_encode($a['threw']));
+            $idA = $a['session_id'];
+            $this->assertSame('IDLE-MARKER', $a['session_data']['marker'] ?? null);
+            $this->assertTrue(is_file($storage . '/sess_' . $idA), 'session file must exist');
+
+            // Returning request whose last activity is beyond the idle limit:
+            // data must be discarded, the id regenerated and the old file removed.
+            $stale = time() - self::IDLE_SECONDS - 10;
+            $b = $this->runHarness($this->job($root, $config, [
+                'session_id' => $idA,
+                'poke' => ['last_activity' => $stale],
+            ]));
+            $this->assertNull($b['threw'], 'idle-expired request must not throw: ' . json_encode($b['threw']));
+            $this->assertFalse(isset($b['session_data']['marker']), 'idle-expired session data must be discarded');
+            $this->assertTrue($b['session_id'] !== $idA, 'idle expiry must regenerate the session id');
+            $this->assertFalse(is_file($storage . '/sess_' . $idA), 'old session file must be deleted on regeneration');
+            $this->assertTrue(is_file($storage . '/sess_' . $b['session_id']), 'regenerated session file must exist');
+            $this->assertTrue(isset($b['session_data']['created_at'], $b['session_data']['last_activity']));
+
+            // Establish session C, then return with an ancient created_at but
+            // fresh idle time: the absolute limit must still expire it.
+            $c = $this->runHarness($this->job($root, $config, ['marker' => 'ABS-MARKER']));
+            $this->assertNull($c['threw']);
+            $idC = $c['session_id'];
+            $ancient = time() - self::ABSOLUTE_SECONDS - 10;
+            $d = $this->runHarness($this->job($root, $config, [
+                'session_id' => $idC,
+                'poke' => ['created_at' => $ancient],
+                'marker' => 'CONTROL-MARKER',
+            ]));
+            $this->assertNull($d['threw'], 'absolute-expired request must not throw: ' . json_encode($d['threw']));
+            $this->assertFalse(isset($d['session_data']['marker']) && $d['session_data']['marker'] === 'ABS-MARKER', 'absolute-expired data must be discarded');
+            $this->assertTrue($d['session_id'] !== $idC, 'absolute expiry must regenerate the session id');
+            $this->assertFalse(is_file($storage . '/sess_' . $idC), 'old session file must be deleted on absolute expiry');
+
+            // Control: a fresh returning request keeps its data and its id.
+            $e = $this->runHarness($this->job($root, $config, ['session_id' => $d['session_id']]));
+            $this->assertNull($e['threw']);
+            $this->assertSame($d['session_id'], $e['session_id'], 'non-expired session must keep its id');
+            $this->assertSame('CONTROL-MARKER', $e['session_data']['marker'] ?? null, 'non-expired session data must survive');
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    public function testTwoCookieJarsAreIsolatedAndLogoutDestroysServerState(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            $markerA = 'ALPHA-' . bin2hex(random_bytes(4));
+            $markerB = 'BETA-' . bin2hex(random_bytes(4));
+
+            // Two isolated cookie jars (two independent clients).
+            $a = $this->runHarness($this->job($root, $config, ['marker' => $markerA]));
+            $b = $this->runHarness($this->job($root, $config, ['marker' => $markerB]));
+            $this->assertNull($a['threw']);
+            $this->assertNull($b['threw']);
+            $idA = $a['session_id'];
+            $idB = $b['session_id'];
+            $this->assertTrue($idA !== $idB, 'independent clients must receive distinct session ids');
+            $this->assertSame($markerA, $a['session_data']['marker'] ?? null);
+            $this->assertSame($markerB, $b['session_data']['marker'] ?? null);
+
+            // Each jar only ever sees its own server-side state.
+            $a2 = $this->runHarness($this->job($root, $config, ['session_id' => $idA]));
+            $this->assertSame($idA, $a2['session_id']);
+            $this->assertSame($markerA, $a2['session_data']['marker'] ?? null, 'jar A must see only its own data');
+            $b2 = $this->runHarness($this->job($root, $config, ['session_id' => $idB]));
+            $this->assertSame($idB, $b2['session_id']);
+            $this->assertSame($markerB, $b2['session_data']['marker'] ?? null, 'jar B must see only its own data');
+
+            // File-level isolation proof on the actual save-handler files.
+            $contentA = (string)file_get_contents($storage . '/sess_' . $idA);
+            $contentB = (string)file_get_contents($storage . '/sess_' . $idB);
+            $this->assertTrue(str_contains($contentA, $markerA));
+            $this->assertFalse(str_contains($contentA, $markerB), 'jar A file must not contain jar B data');
+            $this->assertTrue(str_contains($contentB, $markerB));
+            $this->assertFalse(str_contains($contentB, $markerA), 'jar B file must not contain jar A data');
+
+            // Logout destroys the server-side state of jar A only.
+            $destroyed = $this->runHarness($this->job($root, $config, ['session_id' => $idA, 'action' => 'destroy']));
+            $this->assertNull($destroyed['threw'], 'logout must not throw: ' . json_encode($destroyed['threw']));
+            $this->assertFalse(is_file($storage . '/sess_' . $idA), 'logout must delete the server-side session file');
+            $this->assertTrue(is_file($storage . '/sess_' . $idB), 'logout of jar A must not touch jar B');
+
+            // Reusing the destroyed id: strict mode rejects it and no data returns.
+            $a3 = $this->runHarness($this->job($root, $config, ['session_id' => $idA]));
+            $this->assertNull($a3['threw']);
+            $this->assertTrue($a3['session_id'] !== $idA, 'strict mode must reject the destroyed session id');
+            $this->assertFalse(isset($a3['session_data']['marker']), 'destroyed server state must not reappear');
+            $this->assertFalse(is_file($storage . '/sess_' . $idA), 'destroyed session file must stay deleted');
+
+            // Jar B is fully intact afterwards.
+            $b3 = $this->runHarness($this->job($root, $config, ['session_id' => $idB]));
+            $this->assertSame($markerB, $b3['session_data']['marker'] ?? null, 'jar B state must survive jar A logout');
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    public function testCleanupIsBoundedAndNoCopyExistsOutsideApprovedStore(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            $now = time();
+            $old = $now - self::ABSOLUTE_SECONDS - 3600;
+            // 250 long-expired session files (mtime beyond the absolute lifetime).
+            for ($i = 0; $i < 250; $i++) {
+                $file = $storage . '/sess_0expired' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
+                file_put_contents($file, 'expired');
+                touch($file, $old);
+            }
+            // 3 fresh files that must survive cleanup.
+            for ($i = 0; $i < 3; $i++) {
+                $file = $storage . '/sess_9fresh' . $i;
+                file_put_contents($file, 'fresh');
+                touch($file, $now);
+            }
+            clearstatcache();
+
+            $marker = 'OW-MARKER-' . bin2hex(random_bytes(8));
+            $r1 = $this->runHarness($this->job($root, $config, ['marker' => $marker]));
+            $this->assertNull($r1['threw'], 'cleanup run must not throw: ' . json_encode($r1['threw']));
+            $this->assertSame(150, count(glob($storage . '/sess_0expired*') ?: []), 'one cleanup call must remove at most cleanup_batch expired files');
+            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), 'fresh files must survive cleanup');
+
+            $r2 = $this->runHarness($this->job($root, $config));
+            $this->assertNull($r2['threw']);
+            $this->assertSame(50, count(glob($storage . '/sess_0expired*') ?: []), 'second cleanup call removes the next bounded batch');
+
+            $r3 = $this->runHarness($this->job($root, $config));
+            $this->assertNull($r3['threw']);
+            $this->assertSame(0, count(glob($storage . '/sess_0expired*') ?: []), 'remaining expired files are removed by later bounded calls');
+            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), 'fresh files must always survive cleanup');
+
+            // No copy of session data may exist outside the approved store.
+            $matches = $this->filesContaining($root, $marker);
+            $this->assertTrue(count($matches) >= 1, 'the marker must exist inside the approved store');
+            foreach ($matches as $match) {
+                $this->assertTrue(
+                    str_starts_with($match, $storage . DIRECTORY_SEPARATOR),
+                    "session data copy outside approved store: {$match}"
+                );
+            }
+            foreach ($this->sessionFiles($root) as $file) {
+                $this->assertTrue(
+                    str_starts_with($file, $storage . DIRECTORY_SEPARATOR),
+                    "session file outside approved store: {$file}"
+                );
+            }
+            // The approved store holds only native session files (no logs,
+            // backups or second copies).
+            foreach (glob($storage . '/*') ?: [] as $file) {
+                $this->assertTrue(
+                    str_starts_with(basename($file), 'sess_'),
+                    'unexpected non-session file in the approved store: ' . basename($file)
+                );
+            }
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    /** @return array{session: array<string, mixed>} */
+    private function validConfig(string $storagePath): array
+    {
+        return [
+            'session' => [
+                'storage_path' => $storagePath,
+                'idle_seconds' => self::IDLE_SECONDS,
+                'absolute_seconds' => self::ABSOLUTE_SECONDS,
+                'cleanup_batch' => self::CLEANUP_BATCH,
+                'cookie_secure' => true,
+                'cookie_httponly' => true,
+                'cookie_samesite' => 'Strict',
+            ],
+        ];
+    }
+
+    /** @param array<string, mixed> $config @param array<string, mixed> $overrides @return array<string, mixed> */
+    private function job(string $root, array $config, array $overrides = []): array
+    {
+        return array_merge([
+            'project_root' => $root,
+            'config' => $config,
+            'session_id' => null,
+            'action' => 'handle',
+            'poke' => null,
+            'marker' => null,
+            'request' => ['method' => 'GET', 'uri' => '/', 'remote_addr' => '127.0.0.1'],
+        ], $overrides);
+    }
+
+    /** @param array<string, mixed> $job @return array<string, mixed> */
+    private function runHarness(array $job): array
+    {
+        $jobFile = tempnam(sys_get_temp_dir(), 'ow_job_');
+        if ($jobFile === false) {
+            $this->fail('could not create harness job file');
+        }
+        file_put_contents($jobFile, (string)json_encode($job));
+        $command = [PHP_BINARY, $this->harnessPath(), $jobFile, $this->repoRoot()];
+        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $process = proc_open($command, $descriptors, $pipes);
+        if (!is_resource($process)) {
+            @unlink($jobFile);
+            $this->fail('could not start harness process');
+        }
+        fclose($pipes[0]);
+        $stdout = (string)stream_get_contents($pipes[1]);
+        $stderr = (string)stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exit = proc_close($process);
+        @unlink($jobFile);
+        $out = json_decode($stdout, true);
+        if (!is_array($out)) {
+            $this->fail("harness did not return JSON (exit {$exit})\nstdout: {$stdout}\nstderr: {$stderr}");
+        }
+        if ($exit !== 0) {
+            $this->fail("harness exited with code {$exit}\nstdout: {$stdout}\nstderr: {$stderr}");
+        }
+        return $out;
+    }
+
+    private function harnessPath(): string
+    {
+        return __DIR__ . '/Fixtures/session_harness.php';
+    }
+
+    private function repoRoot(): string
+    {
+        return dirname(__DIR__, 3);
+    }
+
+    private function makeProjectRoot(): string
+    {
+        $root = sys_get_temp_dir() . '/ow_sess_' . bin2hex(random_bytes(6));
+        mkdir($root . '/public', 0700, true);
+        mkdir($root . '/storage/sessions', 0700, true);
+        return $root;
+    }
+
+    /** @return list<string> */
+    private function sessionFiles(string $root): array
+    {
+        $files = [];
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($iterator as $file) {
+            if ($file->isFile() && str_starts_with($file->getFilename(), 'sess_')) {
+                $files[] = $file->getPathname();
+            }
+        }
+        sort($files);
+        return $files;
+    }
+
+    /** @return list<string> */
+    private function filesContaining(string $root, string $needle): array
+    {
+        $matches = [];
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)
+        );
+        foreach ($iterator as $file) {
+            if (!$file->isFile()) {
+                continue;
+            }
+            $contents = @file_get_contents($file->getPathname());
+            if (is_string($contents) && str_contains($contents, $needle)) {
+                $matches[] = $file->getPathname();
+            }
+        }
+        return $matches;
+    }
+
+    private function removeTree(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($iterator as $file) {
+            if ($file->isDir()) {
+                @rmdir($file->getPathname());
+            } else {
+                @unlink($file->getPathname());
+            }
+        }
+        @rmdir($dir);
+    }
+}
