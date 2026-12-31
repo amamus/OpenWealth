@@ -1,0 +1,104 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Unit\Domain\Finance\Mortgage;
+
+use OpenWealth\Domain\Finance\Mortgage\AmortizationScheduleGenerator;
+use OpenWealth\Domain\Finance\Mortgage\NegativeAmortizationException;
+use OpenWealth\Tests\Framework\TestCase;
+
+final class AmortizationScheduleGeneratorTest extends TestCase
+{
+    public function testFixtureAFullScheduleReconciles(): void
+    {
+        $generator = new AmortizationScheduleGenerator();
+        $entries = $generator->generate(90000000, 0.048, 336);
+
+        $this->assertCount(336, $entries);
+
+        $first = $entries[0];
+        $this->assertSame(1, $first->month);
+        $this->assertIntNear(487475, $first->paymentCents, 1);
+        $this->assertSame(360000, $first->interestCents); // 900000.00 * 0.004 exactly
+        $this->assertSame($first->paymentCents - $first->interestCents, $first->principalCents);
+        $this->assertIntNear(89872525, $first->remainingBalanceCents, 2);
+
+        // Accounting invariants across the whole schedule.
+        $sumPrincipal = 0;
+        $sumInterest = 0;
+        foreach ($entries as $entry) {
+            $this->assertSame($entry->paymentCents, $entry->interestCents + $entry->principalCents);
+            $this->assertTrue($entry->remainingBalanceCents >= 0, 'negative loan balance is not allowed');
+            $sumPrincipal += $entry->principalCents;
+            $sumInterest += $entry->interestCents;
+        }
+        $this->assertSame(90000000, $sumPrincipal, 'total principal repaid must equal initial principal');
+        $this->assertSame(0, $entries[335]->remainingBalanceCents, 'final outstanding principal must be zero');
+
+        // Final payment is adjusted (independently derived reference: 487433).
+        $this->assertIntNear(487433, $entries[335]->paymentCents, 2);
+        // Total interest reference: 73791558 cents (tolerance absorbs cross-language pow ulp drift).
+        $this->assertIntNear(73791558, $sumInterest, 100);
+    }
+
+    public function testZeroInterestScheduleWithFinalAdjustment(): void
+    {
+        $generator = new AmortizationScheduleGenerator();
+        $entries = $generator->generate(10000000, 0.0, 3);
+
+        $this->assertCount(3, $entries);
+        $this->assertSame(3333333, $entries[0]->paymentCents);
+        $this->assertSame(0, $entries[0]->interestCents);
+        $this->assertSame(6666667, $entries[0]->remainingBalanceCents);
+        $this->assertSame(3333333, $entries[1]->paymentCents);
+        $this->assertSame(3333334, $entries[1]->remainingBalanceCents);
+        // Final payment adjusted so the schedule sums exactly to the principal.
+        $this->assertSame(3333334, $entries[2]->paymentCents);
+        $this->assertSame(0, $entries[2]->remainingBalanceCents);
+        $this->assertSame(10000000, $entries[0]->principalCents + $entries[1]->principalCents + $entries[2]->principalCents);
+    }
+
+    public function testGenerateWithPaymentDetectsNegativeAmortisation(): void
+    {
+        $generator = new AmortizationScheduleGenerator();
+        // EUR 100,000 at 12% nominal: month-1 interest is EUR 1,000; a EUR 500
+        // payment does not cover interest -> negative amortisation must be detected.
+        $this->assertThrows(
+            static fn() => $generator->generateWithPayment(10000000, 0.12, 50000, 360),
+            NegativeAmortizationException::class
+        );
+    }
+
+    public function testGenerateWithPaymentReportsResidualDebtAtSelectedDate(): void
+    {
+        $generator = new AmortizationScheduleGenerator();
+        $entries = $generator->generateWithPayment(90000000, 0.048, 487475, 12);
+
+        $this->assertCount(12, $entries);
+        // Independently derived reference: residual debt after 12 months is 88436194 cents.
+        $this->assertIntNear(88436194, $entries[11]->remainingBalanceCents, 12);
+        $this->assertTrue($entries[11]->remainingBalanceCents > 0);
+    }
+
+    public function testGenerateWithPaymentAdjustsFinalPaymentOnEarlyPayoff(): void
+    {
+        $generator = new AmortizationScheduleGenerator();
+        $entries = $generator->generateWithPayment(100000, 0.0, 60000, 12);
+
+        $this->assertCount(2, $entries);
+        $this->assertSame(60000, $entries[0]->paymentCents);
+        $this->assertSame(40000, $entries[0]->remainingBalanceCents);
+        $this->assertSame(40000, $entries[1]->paymentCents, 'final payment is capped at balance + interest');
+        $this->assertSame(0, $entries[1]->remainingBalanceCents);
+    }
+
+    public function testInvalidInputsAreRejected(): void
+    {
+        $generator = new AmortizationScheduleGenerator();
+        $this->assertThrows(static fn() => $generator->generate(0, 0.048, 336), \InvalidArgumentException::class);
+        $this->assertThrows(static fn() => $generator->generate(90000000, -0.01, 336), \InvalidArgumentException::class);
+        $this->assertThrows(static fn() => $generator->generate(90000000, 0.048, 0), \InvalidArgumentException::class);
+        $this->assertThrows(static fn() => $generator->generateWithPayment(90000000, 0.048, 0, 12), \InvalidArgumentException::class);
+        $this->assertThrows(static fn() => $generator->generateWithPayment(90000000, 0.048, 487475, 0), \InvalidArgumentException::class);
+    }
+}
