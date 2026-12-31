@@ -2,29 +2,30 @@
 
 - **Baseline:** `MasterImplementationPrompt.md` (§ references below)
 - **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
-- **Updated:** 2026-12-31 (UTC), P01 integration branch based on `c739290`
+- **Updated:** 2026-12-31 (UTC), P01 release candidate `13eeb3a` based on `c739290`
 
 Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
 artifact and its observed evidence; **planned** means no implementation or verification
-claim is made. Reviewed main contains the M1 0.1.0 baseline and M2–M9 plans. The P01
-branch merges the 0.1.1 candidate `0254513`; integrated-SHA evidence and independent
-review are pending. Historical candidate evidence is not integrated proof.
+claim is made. Reviewed main contains the M1 0.1.0 baseline and M2–M9 plans until
+authorised publication. The P01 branch contains engine 0.1.1 and local integrated-SHA
+evidence at `42be3af` and `13eeb3a`; whole-branch review and publication are the next
+gates at this evidence commit. Historical candidate evidence is not integrated proof.
 The [master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md)
-maps P01–P13 to the individual tasks and acceptance checks. Those checks
-are planned until the execution ledger records results.
+maps P01–P13 to the individual tasks and acceptance checks. Later rows remain planned
+until the execution ledger records their actual results.
 
 | Finding | Requirement and integrated-candidate evidence |
 |---|---|
 | F1 | §§33, 57 — `MonetarySafetyTest` covers checked money, growth, settlement, and inflation failure paths. |
 | F2 | §§33, 64 — `AnnuityCalculatorTest` and `verify_annuity.py` cover near-zero rates, half-cent ties, and full postings. |
-| F3–F4 | §63 — `RunnerTest` covers non-finite comparisons, invalid tolerances, and explicit empty-run opt-in. |
+| F3–F4 | §63 — `RunnerTest` covers non-finite comparisons, invalid tolerances, explicit empty-run opt-in, and the isolated FAIL-path/continuation meta-test at `13eeb3a`. |
 | F5 | §§2.9, 72 — ADR-0007 and project status distinguish delivered calculations from the outstanding integrated simulation. Historical design approval remains unverified. |
 
 ## M1 requirement evidence
 
 | Prompt section | Requirement | Task / files | Tests / verification evidence | Status |
 |---|---|---|---|---|
-| §6 | Deterministic, testable, versioned engine, no DB in loops | Tasks 2–7; `src/Domain/Finance/*`, `src/Domain/Property/AcquisitionCostCalculator.php` | All engine tests; local full suite 44 tests/851 assertions, exit 0 (re-verified at cleanup `536c55e`) | Done (M1 foundation); full application architecture planned M2–M7 |
+| §6 | Deterministic, testable, versioned engine, no DB in loops | Tasks 2–7; `src/Domain/Finance/*`, `src/Domain/Property/AcquisitionCostCalculator.php` | Reviewed main 44/851 at `536c55e`; P01 candidate 56/934 at `13eeb3a`, exit 0 | M1 foundation done; P01 0.1.1 candidate locally verified; full application architecture planned M2–M7 |
 | §33 | Annuity formula, zero-interest path, final payment adjustment, negative-amortisation detection | Tasks 3–4; `AnnuityCalculator.php`, `AmortizationScheduleGenerator.php` | `AnnuityCalculatorTest`, `AmortizationScheduleGeneratorTest`, `ReferenceFixtureTest` | Done (M1 scope) |
 | §33 | Investment compounding `(1+a)^(1/12)-1`, end-of-month contributions | Task 5; `InvestmentProjector.php` | `InvestmentProjectorTest`, `ReferenceFixtureTest` | Done (M1 scope); full portfolios/fees/taxes planned M2 |
 | §33 | Inflation adjustment formulas | Task 6; `InflationAdjuster.php` | `InflationAdjusterTest`, `ReferenceFixtureTest` | Done (M1 scope) |
@@ -53,8 +54,8 @@ requirements for the named milestone, not evidence that those tests already exis
 | §2.4 | Controlled execution mode | M1 Tasks 1–9 plus cleanup `536c55e`; `docs/execution-ledger.md` | Task commits and reports summarized in ledger | M1 done; M2–M9 planned |
 | §2.5 | Test-driven development | Engine classes and `tests/unit/` | RED/GREEN evidence in execution ledger; Task 8 characterization explicitly immediate PASS | M1 done; continue M2–M9 |
 | §2.6 | Systematic debugging | Task 1 runner fix; Task 9 known numerical guards | `RunnerTest`; Task 9 RED-first evidence in `docs/execution-ledger.md` (commits `d4dfe0c`, `4d0ab07`, `8cd6e3d`) | M1 examples done; apply as needed M2–M9 |
-| §2.7 | Independent review | M1 audit F1–F5 and roadmap P01–P13 | Candidate and review records | Verify integrated candidate before M2 |
-| §2.8 | Verification | Master execution checks | Historical 44/851 on 0.1.0 and 55/929 on candidate | P01 integrated run required |
+| §2.7 | Independent review | M1 audit F1–F5 and roadmap P01–P13 | P01 task review clean after fix round 1/5 at `13eeb3a`; one Minor observation deferred | Task gate passed; whole-branch gate pending at this evidence commit |
+| §2.8 | Verification | Master execution checks | `42be3af` 55/929; `13eeb3a` 56/934 plus nine decimal schedules/1,359 postings and empty-target exit checks | Local P01 candidate verified; publication and target-host verification pending |
 | §2.9 | Long-running persistent state | Task 8 `docs/` state files | Status, ledger, ADRs, traceability, model and limitations exist | M1 set done; maintain M2–M9 |
 | §3 | Product positioning and non-goals | M2/M9 tasks; UI, translations, user documentation | M2 scope acceptance; M9 claims/content review | Designed in M1; planned M2–M9 |
 | §4 | Fourteen-module product inventory | Module rows below; `src/Domain/`, `src/Application/` | Module-level acceptance tests in each named milestone | M1 foundations only; modules planned M2–M7 |

@@ -1,11 +1,11 @@
 # OpenWealth Project Status
 
-- **Updated:** 2026-12-31 (UTC), P01 integration in progress
+- **Updated:** 2026-12-31 (UTC), P01 release candidate locally verified
 - **Reviewed baseline:** `c739290` (roadmap audit of `1444141`) includes the nine
   historical M1 tasks and the audited M2–M9 plans.
-- **Engine:** 0.1.0 on the reviewed baseline. The P01 branch
-  `fix/p01-engine-0-1-1-integration` merges candidate `0254513` and engine 0.1.1.
-  Integrated-SHA verification and independent review remain required before publication.
+- **Engine:** 0.1.0 on reviewed main until authorised publication. The P01 branch
+  `fix/p01-engine-0-1-1-integration` contains engine 0.1.1 at release candidate
+  `13eeb3a`; whole-branch review and publication are the next gates at this evidence commit.
 
 M1 delivered monthly financial primitives. The §72 integrated household
 simulation and scope reconciliation are proposed for M2. Historical approval
@@ -20,10 +20,16 @@ documents, with no M2 implementation claim.
 - F5 — project-state, decision-history, and requirement-mapping reconciliation.
 - Historical candidate evidence at `013eb55`: 55 tests/929 assertions and nine
   80-digit decimal schedules covering 1,359 postings. This is not integrated-SHA evidence.
-- Merged working-tree check before the P01 merge commit: 55 tests/929 assertions,
-  exit 0; `verify_annuity.py` exit 0 with nine schedules/1,359 postings; empty
-  fixture target exit 1 and explicit `--allow-empty` exit 0. Fresh checks on the
-  integrated SHA are still required.
+- Integrated merge `42be3af`: 55 tests/929 assertions, exit 0; `verify_annuity.py`
+  exit 0 with nine schedules/1,359 postings; empty fixture target exit 1 and
+  explicit `--allow-empty` exit 0.
+- Release candidate `13eeb3a`: 56 tests/934 assertions, exit 0; the same decimal
+  and runner-exit checks pass. The isolated FAIL-path meta-test reports the exact
+  inner result `Tests: 2, Assertions: 2, Failures: 1, Errors: 0`, exit 1, with
+  sibling continuation and guarded setup cleanup.
+- Task review is clean after fix round 1/5. The controller independently reproduced
+  focused RunnerTest 6 tests/39 assertions and fixture cleanup at `602fc60` and
+  `13eeb3a`. One Minor line-anchoring observation is deferred to whole-branch triage.
 
 ## Commit history (Task 8 onward)
 
@@ -90,11 +96,11 @@ target-host verification.
 
 ## Next action
 
-Complete the P01 integrated-SHA checks and independent review in the
-[master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md) before
-publication. Keep historical, candidate, working-tree, and integrated-SHA results
-distinct. Before M2, record row-specific owner decisions D-M2.1 through D-M2.5,
-including the short-lived private-session exception.
+At this release-candidate evidence commit, complete the whole-branch review in the
+[master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md), triage the
+deferred Minor observation, and then use the existing owner authorisation for verified
+publication. Later git history records those outcomes. Before M2, record row-specific
+owner decisions D-M2.1 through D-M2.5, including the short-lived private-session exception.
 
 ### M2 entry requirements
 
