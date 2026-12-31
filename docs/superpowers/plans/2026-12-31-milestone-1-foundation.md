@@ -2105,6 +2105,40 @@ git commit -m "docs: independent reference fixtures, financial model doc, threat
 
 ---
 
+### Task 9: Amortisation engine hardening (scheduled after Task 8, before the final review)
+
+**Origin:** Task 4 review Important finding (plan-mandated duplicated posting loop with load-bearing branch ordering) plus related minors — SDD ledger ruling 9. Bundles: non-finite rate guards, early-payoff branch coverage, dedup-or-document decision, known-limitations documentation.
+
+**Files:**
+- Modify: `src/Domain/Finance/Mortgage/AmortizationScheduleGenerator.php`
+- Modify: `src/Domain/Finance/Mortgage/AnnuityCalculator.php`
+- Modify: `tests/unit/Domain/Finance/Mortgage/AmortizationScheduleGeneratorTest.php` (ADD tests only — never modify existing test methods)
+- Modify: `tests/unit/Domain/Finance/Mortgage/AnnuityCalculatorTest.php` (ADD tests only)
+- Modify: `FINANCIAL_MODEL.md` (known-limitations section; created in Task 8)
+
+**Interfaces:**
+- Consumes: everything from Tasks 2–4, unchanged. Public signatures of `AnnuityCalculator` and `AmortizationScheduleGenerator` must NOT change (later milestones consume them).
+- Produces: hardened validation and documented behavior; no new public API (a private helper is allowed).
+
+**Requirements (acceptance criteria):**
+- **R1 (non-finite rates):** any non-finite `annualNominalRate` (NAN, INF, -INF) passed to `AnnuityCalculator::monthlyPaymentCents`, `AmortizationScheduleGenerator::generate`, or `generateWithPayment` must throw `\InvalidArgumentException` (guard with `is_finite()`) BEFORE any calculation. Today these inputs silently produce wrong results (NAN/INF pass all `<= 0.0` / `< 0.0` comparisons because NAN comparisons are false). Out of scope but to be recorded in known limitations: `InvestmentProjector` and `InflationAdjuster` have the same exposure (deferred to M2 hardening).
+- **R2 (early-payoff branch coverage):** add a characterization test pinning `generate()`'s early-payoff disjunct, exactly: `generate(3, 0.0, 5)` → 3 entries: (month 1, payment 1, interest 0, principal 1, balance 2), (month 2, payment 1, interest 0, principal 1, balance 1), (month 3, payment 1, interest 0, principal 1, balance 0). Hand-trace: zero-interest payment = halfUpToCents(3/5) = halfUpToCents(0.6) = 1; the final branch fires at month 3 because payment (1) >= balance (1) + interest (0), before month numberOfPayments (5). Assert count 3 and every field.
+- **R3 (duplication resolution):** EITHER extract a shared private schedule-stepping helper used by both `generate()` and `generateWithPayment()`, preserving the load-bearing branch ordering EXACTLY (`generateWithPayment`: negative-amortisation guard BEFORE the final-payment branch; `generate`: final-payment branch BEFORE the guard, including the `month === numberOfPayments` disjunct) — OR retain the duplication and document in the class docblock why (the ordering differs semantically between the two methods, so naive extraction is risky) including an explicit guard-ordering warning. ALL pre-existing tests must pass UNMODIFIED — they are the behavior net. State the decision and rationale in the report. No public signature may change.
+- **R4 (documentation):** `FINANCIAL_MODEL.md` known-limitations section must record: non-finite-rate handling (post-R1); the `generate()` negative-amortisation guard being defense-in-depth that is unreachable via annuity-derived payments (Task 4 review proof); float behavior for extremely small positive rates (denominator cancellation below ~1.3e-15 nominal — outside any realistic domain); and the `InvestmentProjector`/`InflationAdjuster` non-finite input exposure deferred to M2.
+- **R5 (TDD):** new tests are written FIRST and verified RED against the pre-task code where behavior changes (R1 tests fail today: NAN/INF currently yield silent wrong results or wrong exception types). The R2 characterization test may pass immediately on current code — acceptable, but the report must say so explicitly.
+
+**Steps:**
+1. Append the R1 and R2 tests to the two existing test files (new test methods only). Run the focused tests; verify R1 is RED (wrong or missing exception) and note R2's status.
+2. Implement the R1 `is_finite()` guards at the top of the validation in all three methods. Run focused tests; verify GREEN.
+3. Decide and implement R3 (extract or document). Run the FULL suite: every pre-existing test unmodified and green.
+4. Update `FINANCIAL_MODEL.md` per R4.
+5. Run the full suite and focused runs; capture all evidence.
+6. Commit: `refactor: amortisation engine hardening (finite-rate guards, branch coverage, posting-logic dedup decision)` with the standard trailer.
+
+**Verification:** full suite exit 0 with zero modifications to pre-existing tests; new tests green; reviewer confirms branch ordering preserved by reading plus the pinned suite.
+
+---
+
 ## Plan Self-Review (completed during planning)
 
 1. **Spec coverage:** master design sections 3 (structure), 4 (model versioning), 5 (engine, formulas, rounding, invariants, fixtures), 13 (test strategy), 15 (M1 scope, project state) each map to tasks above. Prompt §64 fixtures A/B/C and the M1-testable invariants are covered; invariants requiring property-sale/pension/Bauspar flows are explicitly marked as arriving in M2–M6 in the traceability matrix (Task 8, Step 10) rather than faked in M1.
