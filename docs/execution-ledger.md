@@ -151,3 +151,23 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   for final-review triage; unrelated runner code is not changed without an M2 requirement.
 - **Next task:** Task 1 HTTP/session/security kernel, then Task 2 i18n. No M2 production
   task is marked complete by this gate commit.
+
+## Standing hands-off rule (2026-12-31T23:49:47.596Z UTC)
+
+- **Owner instruction:** “do not ask again, go allways with your recommanded option”.
+- **Ruling:** do not ask further gate questions. At each remaining decision point choose
+  the reviewed plan's recommended/first-recommended option, record the ruling and evidence
+  in the ADR and this ledger before dependent work, and continue hands-off. ADR-0009 is
+  the persistent record for compaction and hand-off.
+- **Limits:** existing authorisation covers only verified, reviewed increments pushed to
+  `origin/main`. Stop rather than guess for irreversible/destructive actions outside that
+  scope, new security-sensitive actions not covered by a reviewed recommendation, or a
+  plan defect where every path is a guess. External reviews, official-source verification,
+  and ALL-INKL access remain blockers rather than inferred evidence.
+- **Task 1 translation ruling:** Task 1 may create the minimal `Translator` and de/en
+  dictionaries required by its own route/error text; Task 2 extends them instead of
+  duplicating the API. Cost if wrong: the early translator contract may need refactoring.
+- **Task 1 technical defaults:** the addendum records configurable session, request,
+  workload, throttle, and storage defaults because the plan requires numeric limits but
+  supplies no values. These are reversible technical abuse-prevention defaults, not
+  financial-policy claims; boundary tests and later configuration changes remain required.

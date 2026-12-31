@@ -112,6 +112,23 @@ plans to be pushed to `origin/main` after their own reviews. The master design r
 a draft; these M2 decisions are not represented as master-design approval. Later
 milestone decisions and M9 external review/hosting gates remain separate.
 
+## ADR-0009 — Standing hands-off decision rule
+
+**Status:** Accepted at `2026-12-31T23:49:47.596Z` (UTC).
+**Source:** product-owner message: “do not ask again, go allways with your recommanded option”.
+
+For every remaining plan or structured decision gate, do not ask again. Select the
+reviewed plan's recommended option (the first recommended option when several are
+presented), record the ruling and its evidence in the ADR/execution ledger before
+dependent work, and continue the authorised hands-off implementation. Existing
+authorisation covers only verified, reviewed increments pushed to `origin/main`.
+
+Stop rather than guess only for an irreversible or destructive action outside that
+authorisation, a new security-sensitive action not covered by the reviewed recommendation,
+or a plan defect for which every path forward is a guess. External evidence requirements
+— independent external reviews, official-source verification, and ALL-INKL hosting
+access — remain explicit blockers and must never be manufactured or inferred.
+
 ## Review rulings log
 
 M1 was executed task-by-task under review; review and dispatch decisions were recorded
