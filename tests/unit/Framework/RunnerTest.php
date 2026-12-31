@@ -61,7 +61,8 @@ final class ValidTest extends TestCase
 
     public function testDefaultTargetIsTestsRoot(): void
     {
-        // Guards ruling 6: `php bin/test` with no argument must discover the
+        // Guards review ruling 6 (see docs/architecture-decisions.md, "Review
+        // rulings log"): `php bin/test` with no argument must discover the
         // whole tests/ tree (unit + integration), never just tests/unit.
         $this->assertSame(realpath(dirname(__DIR__, 2)), realpath(Runner::defaultTarget()));
         $this->assertSame('tests', basename(Runner::defaultTarget()));

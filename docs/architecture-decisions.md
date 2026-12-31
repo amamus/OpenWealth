@@ -63,3 +63,26 @@ reference values using IEEE-754 doubles and decimal `ROUND_HALF_UP`; PHP tests c
 `tests/fixtures/reference_values.php`. **Rationale:** independently calculated references
 reduce the risk of the engine merely confirming its own formulas. Python is development-
 only and adds no production dependency.
+
+## Review rulings log
+
+M1 was executed task-by-task under review; review and dispatch decisions were recorded
+as numbered rulings. This section is the committed, self-contained record of those
+rulings — what was decided, why, and the evidence. Other documents refer to them as
+"review ruling N — see docs/architecture-decisions.md, Review rulings log". (The rulings
+were originally tracked in git-ignored working notes; this log is the resolvable
+in-repo record.)
+
+1. **Ruling 1 (pre-flight, plan Task 8):** the plan's Task 8 fixture-loading snippet used `dirname(__DIR__, 3)` (the repository root) where `dirname(__DIR__, 2)` (`tests/`) was correct. Corrected in the plan before execution; the committed plan and `tests/unit/Fixtures/ReferenceFixtureTest.php` use `dirname(__DIR__, 2)`.
+2. **Ruling 2 (pre-flight, plan Task 1):** the plan's Task 1 step hardcoded the main-checkout path; corrected to run from the worktree root. No absolute machine-local paths remain in committed files.
+3. **Ruling 3 (workspace safety):** the root `.gitignore` was pre-created during workspace setup with the workspace-isolation entries (the git-worktrees directory and the local agent-artifacts directory — see the top of `.gitignore`), so Task 1's `.gitignore` step became verify/merge rather than create.
+4. **Ruling 4 (process):** tasks executed sequentially — the subagent-driven-development skill forbids parallel implementers — even though the plan notes Tasks 5–7 are file-disjoint.
+5. **Ruling 5 (platform):** the agent platform exposes no per-subagent model selection; all implementer and reviewer roles ran on the session default model.
+6. **Ruling 6 (Task 1 review):** the test runner's default discovery target changed from `tests/unit` to the `tests/` root via `Runner::defaultTarget()`, so `php bin/test` can never silently skip `tests/integration`.
+7. **Ruling 7 (Task 1 review):** runner error isolation — discovery failures print an ERROR line and exit 1; per-file load/parse errors become per-file ERROR lines while the run continues; constructor throwables become per-test ERRORs; the 0/1 exit-code contract holds on all paths. Regression tests added in `tests/unit/Framework/RunnerTest.php`.
+8. **Ruling 8 (Task 4 dispatch):** the dispatch anchors were miscalculated (743 vs the correct 744 total assertions; "4 production files" vs the correct 3 production files + 1 test file); the plan brief was authoritative and correct, and the implementer's NEEDS_CONTEXT was resolved by correcting the anchors, not the brief.
+9. **Ruling 9 (Task 4 review):** the Important finding on the duplicated posting loops (plan-mandated, with load-bearing branch-ordering differences) was scheduled as plan Task 9 (hardening) instead of a mid-milestone hotfix.
+10. **Ruling 10 (Task 6 review):** Task 9's non-finite-input guards were extended from the mortgage classes to all engine classes with float inputs.
+11. **Ruling 11 (Task 7 review):** extended further to `AcquisitionCostCalculator` (`costRate`) — all five M1 float-input classes covered; `BalanceSheet` is int-only.
+12. **Ruling 12 (Task 9 review):** the claim "generate()'s negative-amortisation guard is unreachable via annuity-derived payments" was verified FALSE by measurement — `generate(1, 0.0, 3)`, `generate(2, 0.0, 5)`, `generate(1, 0.05, 336)` and `generate(100, 0.072, 116)` all throw `NegativeAmortizationException` (half-up cent rounding collapses the derived payment to ≤ the rounded interest for tiny principals). The record was corrected in the class docblock and `FINANCIAL_MODEL.md` §10; the guard is documented as reachable and load-bearing, with a characterization test. The original wording was a planning error; the implementer complied faithfully.
+13. **Ruling 13 (Task 9 re-review):** the rewording "unrounded payment always exceeds unrounded interest" was verified FALSE as well (probes: `generate(100, 6.0, 100)`, `generate(100000000, 0.72, 1000)`, `generate(90000000, 6.0, 360)` — the denominator rounds to exactly 1.0 and payment == interest). The record was corrected to the verified truth: the computed payment is never less than the computed interest within the documented precision domain, and equality is reachable via (a) tiny-principal cent-rounding collapse and (b) denominator rounding to exactly 1.0 at extreme rate×term (any principal). An equality-regime characterization case was added. Again a planning wording error, not an implementer deviation.

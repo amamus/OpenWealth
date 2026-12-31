@@ -194,16 +194,38 @@ silently. The tolerances in section 2 apply; exact invariants remain exact.
   schedule). `-INF` was already rejected by the pre-existing range guards; the new
   guards close the NAN/INF holes and make the contract explicit and uniform.
 - The `generate()` negative-amortisation guard is reachable and load-bearing, not dead
-  code. The computed payment is never less than the computed interest, but equality is
-  reachable via two mechanisms: (a) for tiny principals, half-up cent rounding
+  code. **Scope of the "never less than" claim:** it holds within the documented
+  precision domain — amounts within the double exact-integer range (~2^53 cents, per
+  §2's ~15-significant-digit precision); measured on PHP 8.6, a 576-combination sweep
+  over in-domain principals (≤ 2^53 cents), rates 0–6.0 and terms 1–10000 found 0
+  payment < interest cases (205 guard throws, all payment == interest). It is not
+  claimed in the ≥2^63-cent int-cast wrap regime, which lies outside the documented
+  domain: there `Rounding::halfUpToCents`'s `(int)` cast wraps with a PHP warning
+  (measured: `halfUpToCents(2^63)` gives `PHP_INT_MIN`); at `P = PHP_INT_MAX, n = 1`
+  the derived payment wraps below interest while the final-payment branch
+  (`month === numberOfPayments`) pre-empts the guard (observed outcome: int-overflow
+  `TypeError`), and a 288-combination `n ≥ 2` sweep over near-max principals
+  (6 principals ≥ 9e18 cents × 6 rates × 8 terms) found zero payment < interest
+  cases — but other wrap-regime inputs (e.g. `P = 2^62, a = 72, n ≥ 3`) do yield
+  wrapped payment < interest guard throws, so wrap-regime behavior is undocumented and
+  no claim is made there. Within the domain, equality is reachable via (at least)
+  these measured mechanisms: (a) for tiny principals, half-up cent rounding
   collapses the derived payment to the same cent value as the rounded interest
   (measured on committed code: `generate(1, 0.0, 3)`, `generate(2, 0.0, 5)`,
   `generate(1, 0.05, 336)` and `generate(100, 0.072, 116)` all throw
-  `NegativeAmortizationException` from this guard); (b) when `(1+r)^-n` is below half
-  an ulp of 1.0 (or underflows to 0.0), the denominator `1 - (1+r)^-n` rounds to
+  `NegativeAmortizationException` from this guard); (b) when `(1+r)^-n` is at or below
+  2^-54 (≈ 5.55e-17 — half of the 2^-53 gap below 1.0; measured on PHP 8.6:
+  `p ≤ 2^-54` gives denominator === `1.0`, `p` in (2^-54, 2^-53] gives
+  1 − 2^-53) or underflows to 0.0, the denominator `1 - (1+r)^-n` rounds to
   exactly `1.0` and the payment equals the interest at any principal size (measured:
   `generate(100, 6.0, 100)`, `generate(100000000, 0.72, 1000)` and
-  `generate(90000000, 6.0, 360)` all throw from this guard). Deleting the guard would
+  `generate(90000000, 6.0, 360)` all throw from this guard). Equality is also reachable
+  in a transition band at non-tiny principals where the denominator is 1 − 2^-53 (not
+  1.0) and the unrounded payment sits slightly above the unrounded interest, yet both
+  collapse to the same cent value (measured: `generate(10000, 0.6, 760)` throws
+  `NegativeAmortizationException` "Payment 500 does not cover interest 500 in month 1";
+  denominator 0.99999999999999989, unrounded payment 500.0 vs unrounded interest
+  499.99999999999994, both rounding to 500). Deleting the guard would
   allow silent zero-principal or zero-repayment entries, which the product spec
   forbids. The branch ordering around it is pinned: the final-payment branch
   (including the `month === numberOfPayments` disjunct) stays before the guard — see
@@ -215,8 +237,10 @@ silently. The tolerances in section 2 apply; exact invariants remain exact.
   pre-existing test suite is the behavior net for any future refactor.
 - Extremely small positive nominal rates degrade through float cancellation in the
   annuity denominator `1 - (1 + r)^(-n)` with `r = a/12` (measured on PHP 8.6 IEEE-754
-  doubles): the payment's relative deviation from the zero-rate limit `P/n` reaches
-  ~8e-4 at `a = 1e-12`, ~1.2e-2 at `1e-13`, and ~6e-2 at `1e-14`; at or below
+  doubles with principal `P = 90000000` cents (EUR 900,000) and term `n = 336`
+  months): the rounded payment's relative deviation from the zero-rate limit `P/n`
+  reaches 7.984e-4 at `a = 1e-12`, 1.237e-2 at `1e-13`, and 6.175e-2 at `1e-14`
+  (unrounded payment: 7.999e-4 / 1.237e-2 / 6.175e-2); at or below
   `a ≈ 1.33e-15` nominal, `1 + r` rounds to exactly `1.0` and the denominator cancels
   to exactly `0.0`, so the payment formula's division by zero throws
   `DivisionByZeroError` (verified on PHP 8.6; it is not an `InvalidArgumentException`).

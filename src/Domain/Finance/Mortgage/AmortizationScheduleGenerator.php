@@ -35,24 +35,36 @@ use OpenWealth\Domain\Finance\Rounding;
  * - generate(): the final-payment branch (including the month === numberOfPayments
  *   disjunct) MUST stay BEFORE the negative-amortisation guard, so the requested
  *   final month always clears the balance with an adjusted payment. The guard is
- *   REACHABLE and load-bearing, not dead code. The computed payment is never less
- *   than the computed interest, but equality is reachable via two mechanisms:
- *   (a) for tiny principals, half-up cent rounding collapses the derived payment to
- *   the same cent value as the rounded interest (measured on committed code:
- *   generate(1, 0.0, 3), generate(2, 0.0, 5), generate(1, 0.05, 336) and
- *   generate(100, 0.072, 116) all throw NegativeAmortizationException from this
- *   guard); (b) when (1+r)^-n is below half an ulp of 1.0 (or underflows to 0.0),
- *   the denominator 1 - (1+r)^-n rounds to exactly 1.0 and the payment equals the
- *   interest at any principal size (measured: generate(100, 6.0, 100),
- *   generate(100000000, 0.72, 1000) and generate(90000000, 6.0, 360) all throw from
- *   this guard). Deleting the guard would allow silent zero-principal or
- *   zero-repayment entries; it must not be removed as dead code.
+ *   REACHABLE and load-bearing, not dead code. Within the documented precision
+ *   domain (amounts within the double exact-integer range, ~2^53 cents; measured
+ *   scope and the out-of-domain int-cast wrap regime are recorded in
+ *   FINANCIAL_MODEL.md section 10) the computed payment is never less than the
+ *   computed interest, but equality is reachable via (at least) these measured
+ *   mechanisms: (a) for tiny principals, half-up cent rounding collapses the
+ *   derived payment to the same cent value as the rounded interest (measured on
+ *   committed code: generate(1, 0.0, 3), generate(2, 0.0, 5), generate(1, 0.05, 336)
+ *   and generate(100, 0.072, 116) all throw NegativeAmortizationException from this
+ *   guard); (b) when (1+r)^-n is at or below 2^-54 (~5.55e-17, half of the 2^-53
+ *   gap below 1.0; measured: p <= 2^-54 gives denominator === 1.0, p in
+ *   (2^-54, 2^-53] gives 1 - 2^-53) or underflows to 0.0, the denominator
+ *   1 - (1+r)^-n rounds to exactly 1.0 and the payment equals the interest at any
+ *   principal size (measured: generate(100, 6.0, 100), generate(100000000, 0.72, 1000)
+ *   and generate(90000000, 6.0, 360) all throw from this guard). Equality is also
+ *   reachable in a transition band at non-tiny principals where the denominator is
+ *   1 - 2^-53 (not 1.0) and the unrounded payment sits slightly above the unrounded
+ *   interest, yet both collapse to the same cent value (measured: generate(10000,
+ *   0.6, 760) throws "Payment 500 does not cover interest 500 in month 1";
+ *   denominator 0.99999999999999989). Deleting the guard would allow silent
+ *   zero-principal or zero-repayment entries; it must not be removed as dead code.
  * - generateWithPayment(): the negative-amortisation guard MUST stay BEFORE the
  *   final-payment branch. Under the validated invariants (balance > 0 at loop
- *   start, rate >= 0, payment > 0) the two conditions are mutually exclusive, so
- *   swapping them changes no current behavior (verified by a 2016-combination
- *   differential probe with zero mismatches); the order is nevertheless fixed by
- *   contract and must be preserved exactly in any future refactor.
+ *   start, rate >= 0, payment > 0) the two conditions are mutually exclusive
+ *   (analytically: payment <= interest together with payment >= balance + interest
+ *   implies balance <= 0, contradicting the balance > 0 loop invariant, so both
+ *   branches can never fire in the same month), so swapping them changes no current
+ *   behavior (verified by a 2016-combination differential probe with zero
+ *   mismatches); the order is nevertheless fixed by contract and must be preserved
+ *   exactly in any future refactor.
  */
 final class AmortizationScheduleGenerator
 {

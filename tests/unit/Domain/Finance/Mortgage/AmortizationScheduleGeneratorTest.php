@@ -152,17 +152,29 @@ final class AmortizationScheduleGeneratorTest extends TestCase
 
     public function testGenerateGuardIsReachableViaRoundingAndUnderflow(): void
     {
-        // SDD rulings 12-13: generate()'s negative-amortisation guard is reachable,
-        // not dead code. The computed payment is never less than the computed
-        // interest, but equality is reachable via two mechanisms: (a) for tiny
-        // principals, half-up cent rounding collapses the derived payment to the
-        // same cent value as the rounded interest (zero-interest payment
-        // halfUpToCents(1/3) = 0; annuity payment halfUpToCents(1.199...) = 1 while
-        // rounded interest halfUpToCents(0.6) = 1); (b) when (1+r)^-n is below half
-        // an ulp of 1.0 the denominator rounds to exactly 1.0 and payment equals
-        // interest at any principal size (generate(100, 6.0, 100): payment 50 =
-        // interest 50). Deleting the guard would allow silent zero-principal or
-        // zero-repayment entries instead of this exception.
+        // Review rulings 12-13 (see docs/architecture-decisions.md, "Review
+        // rulings log"): generate()'s negative-amortisation guard is reachable,
+        // not dead code. Within the documented precision domain (amounts within
+        // the double exact-integer range, ~2^53 cents; measured scope and the
+        // out-of-domain int-cast wrap regime are recorded in FINANCIAL_MODEL.md
+        // section 10) the computed payment is never less than the computed
+        // interest, but equality is reachable via (at least) these measured
+        // mechanisms: (a) for tiny principals, half-up cent rounding collapses
+        // the derived payment to the same cent value as the rounded interest
+        // (zero-interest payment halfUpToCents(1/3) = 0; annuity payment
+        // halfUpToCents(1.199...) = 1 while rounded interest halfUpToCents(0.6)
+        // = 1); (b) when (1+r)^-n is at or below 2^-54 (~5.55e-17, half of the
+        // 2^-53 gap below 1.0; measured: p <= 2^-54 gives denominator === 1.0,
+        // p in (2^-54, 2^-53] gives 1 - 2^-53) or underflows to 0.0, the
+        // denominator rounds to exactly 1.0 and payment equals interest at any
+        // principal size (generate(100, 6.0, 100): payment 50 = interest 50).
+        // Equality is also reachable in a transition band at non-tiny principals
+        // where the denominator is 1 - 2^-53 (not 1.0) and the unrounded payment
+        // sits slightly above the unrounded interest, yet both collapse to the
+        // same cent value (measured: generate(10000, 0.6, 760) throws "Payment
+        // 500 does not cover interest 500 in month 1"; denominator
+        // 0.99999999999999989). Deleting the guard would allow silent
+        // zero-principal or zero-repayment entries instead of this exception.
         $generator = new AmortizationScheduleGenerator();
         $this->assertThrows(
             static fn() => $generator->generate(1, 0.0, 3),

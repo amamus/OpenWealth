@@ -61,7 +61,7 @@ Task 1 (skeleton + test framework)
 
 **Interfaces:**
 - Consumes: nothing (foundation task).
-- Produces: `OpenWealth\Tests\Framework\TestCase` with `getAssertionCount(): int`, `assertSame(mixed $expected, mixed $actual, string $message = ''): void`, `assertTrue(bool $condition, string $message = ''): void`, `assertFalse(bool $condition, string $message = ''): void`, `assertNull(mixed $actual, string $message = ''): void`, `assertCount(int $expected, array $actual, string $message = ''): void`, `assertIntNear(int $expected, int $actual, int $tolerance, string $message = ''): void`, `assertFloatNear(float $expected, float $actual, float $tolerance, string $message = ''): void`, `assertThrows(callable $fn, string $exceptionClass, string $message = ''): void`, `fail(string $message): void`. `OpenWealth\Tests\Framework\Runner::run(array $argv): int` and `Runner::defaultTarget(): string` (default discovery target = tests/ root, added per SDD ruling 6). Autoloading for `OpenWealth\` → `src/` and the three test prefixes. All later tasks consume these exact signatures.
+- Produces: `OpenWealth\Tests\Framework\TestCase` with `getAssertionCount(): int`, `assertSame(mixed $expected, mixed $actual, string $message = ''): void`, `assertTrue(bool $condition, string $message = ''): void`, `assertFalse(bool $condition, string $message = ''): void`, `assertNull(mixed $actual, string $message = ''): void`, `assertCount(int $expected, array $actual, string $message = ''): void`, `assertIntNear(int $expected, int $actual, int $tolerance, string $message = ''): void`, `assertFloatNear(float $expected, float $actual, float $tolerance, string $message = ''): void`, `assertThrows(callable $fn, string $exceptionClass, string $message = ''): void`, `fail(string $message): void`. `OpenWealth\Tests\Framework\Runner::run(array $argv): int` and `Runner::defaultTarget(): string` (default discovery target = tests/ root, added per review ruling 6 — see docs/architecture-decisions.md, Review rulings log). Autoloading for `OpenWealth\` → `src/` and the three test prefixes. All later tasks consume these exact signatures.
 
 - [ ] **Step 1: Create the directory skeleton and `.gitignore`**
 
@@ -255,7 +255,8 @@ final class Runner
      * Default discovery target: the tests/ root, so `php bin/test` always runs
      * the FULL suite (tests/unit + tests/integration + any future *Test.php
      * under tests/). Focused runs pass an explicit file/dir as argv[1].
-     * (Amended per SDD ruling 6: the original default tests/unit silently
+     * (Amended per review ruling 6 — see docs/architecture-decisions.md,
+     * "Review rulings log": the original default tests/unit silently
      * excluded tests/integration.)
      */
     public static function defaultTarget(): string
@@ -271,7 +272,8 @@ final class Runner
         try {
             $files = $this->discover($target);
         } catch (\Throwable $e) {
-            // Amendment per SDD ruling 7: a bad target exits 1 with an ERROR
+            // Amendment per review ruling 7 (see docs/architecture-decisions.md,
+            // "Review rulings log"): a bad target exits 1 with an ERROR
             // line instead of an uncaught fatal (exit 255).
             echo "ERROR {$e->getMessage()}\n";
             return 1;
@@ -313,7 +315,8 @@ final class Runner
                     }
                 }
             } catch (\Throwable $e) {
-                // Amendment per SDD ruling 7: load/parse errors in one file
+                // Amendment per review ruling 7 (see docs/architecture-decisions.md,
+                // "Review rulings log"): load/parse errors in one file
                 // (e.g. a ParseError from the autoloader's require) are reported
                 // as a per-file ERROR and never abort the whole run.
                 $errors++;
@@ -410,7 +413,7 @@ final class SmokeTest extends TestCase
 }
 ```
 
-- [ ] **Step 8b (added per SDD rulings 6–7): Write the runner regression tests `tests/unit/Framework/RunnerTest.php`**
+- [ ] **Step 8b (added per review rulings 6–7 — see docs/architecture-decisions.md, Review rulings log): Write the runner regression tests `tests/unit/Framework/RunnerTest.php`**
 
 ```php
 <?php
@@ -476,7 +479,8 @@ final class ValidTest extends TestCase
 
     public function testDefaultTargetIsTestsRoot(): void
     {
-        // Guards ruling 6: `php bin/test` with no argument must discover the
+        // Guards review ruling 6 (see docs/architecture-decisions.md, "Review
+        // rulings log"): `php bin/test` with no argument must discover the
         // whole tests/ tree (unit + integration), never just tests/unit.
         $this->assertSame(realpath(dirname(__DIR__, 2)), realpath(Runner::defaultTarget()));
         $this->assertSame('tests', basename(Runner::defaultTarget()));
@@ -2107,7 +2111,7 @@ git commit -m "docs: independent reference fixtures, financial model doc, threat
 
 ### Task 9: Amortisation engine hardening (scheduled after Task 8, before the final review)
 
-**Origin:** Task 4 review Important finding (plan-mandated duplicated posting loop with load-bearing branch ordering) plus related minors — SDD ledger ruling 9. Bundles: non-finite rate guards, early-payoff branch coverage, dedup-or-document decision, known-limitations documentation.
+**Origin:** Task 4 review Important finding (plan-mandated duplicated posting loop with load-bearing branch ordering) plus related minors — review ruling 9 (see docs/architecture-decisions.md, Review rulings log). Bundles: non-finite rate guards, early-payoff branch coverage, dedup-or-document decision, known-limitations documentation.
 
 **Files:**
 - Modify: `src/Domain/Finance/Mortgage/AmortizationScheduleGenerator.php`
@@ -2127,10 +2131,10 @@ git commit -m "docs: independent reference fixtures, financial model doc, threat
 - Produces: hardened validation and documented behavior; no new public API (private helpers are allowed).
 
 **Requirements (acceptance criteria):**
-- **R1 (non-finite inputs — extended per SDD rulings 10–11 to ALL classes with float inputs):** any non-finite float input (NAN, INF, -INF) must throw `\InvalidArgumentException` (guard with `is_finite()`) BEFORE any calculation, in: `AnnuityCalculator::monthlyPaymentCents` (annualNominalRate), `AmortizationScheduleGenerator::generate` and `generateWithPayment` (annualNominalRate, via `assertValidPrincipalAndRate`), `InvestmentProjector::monthlyRate` and `projectMonthly` (effectiveAnnualReturn), `InflationAdjuster::realReturn` (nominalReturn, inflation) and `realValueCents` (annualInflation; years is also a float — guard it too), and `AcquisitionCostCalculator::priceFromTotalBudget` / `totalBudgetFromPrice` (costRate). Today these inputs silently produce wrong results (NAN comparisons are false, so all existing `<`/`<=` guards pass; e.g. a NAN costRate yields a silent priceCents of 0). Add RED-first tests for each class (NAN and INF cases). `BalanceSheet` takes only integers — no float exposure.
+- **R1 (non-finite inputs — extended per review rulings 10–11 (see docs/architecture-decisions.md, Review rulings log) to ALL classes with float inputs):** any non-finite float input (NAN, INF, -INF) must throw `\InvalidArgumentException` (guard with `is_finite()`) BEFORE any calculation, in: `AnnuityCalculator::monthlyPaymentCents` (annualNominalRate), `AmortizationScheduleGenerator::generate` and `generateWithPayment` (annualNominalRate, via `assertValidPrincipalAndRate`), `InvestmentProjector::monthlyRate` and `projectMonthly` (effectiveAnnualReturn), `InflationAdjuster::realReturn` (nominalReturn, inflation) and `realValueCents` (annualInflation; years is also a float — guard it too), and `AcquisitionCostCalculator::priceFromTotalBudget` / `totalBudgetFromPrice` (costRate). Today these inputs silently produce wrong results (NAN comparisons are false, so all existing `<`/`<=` guards pass; e.g. a NAN costRate yields a silent priceCents of 0). Add RED-first tests for each class (NAN and INF cases). `BalanceSheet` takes only integers — no float exposure.
 - **R2 (early-payoff branch coverage):** add a characterization test pinning `generate()`'s early-payoff disjunct, exactly: `generate(3, 0.0, 5)` → 3 entries: (month 1, payment 1, interest 0, principal 1, balance 2), (month 2, payment 1, interest 0, principal 1, balance 1), (month 3, payment 1, interest 0, principal 1, balance 0). Hand-trace: zero-interest payment = halfUpToCents(3/5) = halfUpToCents(0.6) = 1; the final branch fires at month 3 because payment (1) >= balance (1) + interest (0), before month numberOfPayments (5). Assert count 3 and every field.
 - **R3 (duplication resolution):** EITHER extract a shared private schedule-stepping helper used by both `generate()` and `generateWithPayment()`, preserving the load-bearing branch ordering EXACTLY (`generateWithPayment`: negative-amortisation guard BEFORE the final-payment branch; `generate`: final-payment branch BEFORE the guard, including the `month === numberOfPayments` disjunct) — OR retain the duplication and document in the class docblock why (the ordering differs semantically between the two methods, so naive extraction is risky) including an explicit guard-ordering warning. ALL pre-existing tests must pass UNMODIFIED — they are the behavior net. State the decision and rationale in the report. No public signature may change.
-- **R4 (documentation):** `FINANCIAL_MODEL.md` known-limitations section must record: the unified non-finite-input validation contract (post-R1, all five classes with float inputs); the `generate()` negative-amortisation guard being defense-in-depth that is unreachable via annuity-derived payments (Task 4 review proof); and float behavior for extremely small positive rates (denominator cancellation below ~1.3e-15 nominal — outside any realistic domain).
+- **R4 (documentation):** `FINANCIAL_MODEL.md` known-limitations section must record: the unified non-finite-input validation contract (post-R1, all five classes with float inputs); the `generate()` negative-amortisation guard being defense-in-depth that is unreachable via annuity-derived payments (Task 4 review proof) — **[corrected by review rulings 12–13, see docs/architecture-decisions.md, Review rulings log: measurement verified this "unreachable" claim FALSE; the guard is reachable and load-bearing; the corrected record is in `FINANCIAL_MODEL.md` §10 and the `AmortizationScheduleGenerator` class docblock]**; and float behavior for extremely small positive rates (denominator cancellation below ~1.3e-15 nominal — outside any realistic domain).
 - **R5 (TDD):** new tests are written FIRST and verified RED against the pre-task code where behavior changes (R1 tests fail today: NAN/INF currently yield silent wrong results or wrong exception types). The R2 characterization test may pass immediately on current code — acceptable, but the report must say so explicitly.
 
 **Steps:**

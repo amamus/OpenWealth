@@ -9,7 +9,8 @@ final class Runner
      * Default discovery target: the tests/ root, so `php bin/test` always runs
      * the FULL suite (tests/unit + tests/integration + any future *Test.php
      * under tests/). Focused runs pass an explicit file/dir as argv[1].
-     * (Amended per SDD ruling 6: the original default tests/unit silently
+     * (Amended per review ruling 6 — see docs/architecture-decisions.md,
+     * "Review rulings log": the original default tests/unit silently
      * excluded tests/integration.)
      */
     public static function defaultTarget(): string
@@ -25,7 +26,8 @@ final class Runner
         try {
             $files = $this->discover($target);
         } catch (\Throwable $e) {
-            // Amendment per SDD ruling 7: a bad target exits 1 with an ERROR
+            // Amendment per review ruling 7 (see docs/architecture-decisions.md,
+            // "Review rulings log"): a bad target exits 1 with an ERROR
             // line instead of an uncaught fatal (exit 255).
             echo "ERROR {$e->getMessage()}\n";
             return 1;
@@ -67,7 +69,8 @@ final class Runner
                     }
                 }
             } catch (\Throwable $e) {
-                // Amendment per SDD ruling 7: load/parse errors in one file
+                // Amendment per review ruling 7 (see docs/architecture-decisions.md,
+                // "Review rulings log"): load/parse errors in one file
                 // (e.g. a ParseError from the autoloader's require) are reported
                 // as a per-file ERROR and never abort the whole run.
                 $errors++;
