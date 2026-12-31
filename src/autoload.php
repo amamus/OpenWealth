@@ -1,0 +1,13 @@
+<?php
+declare(strict_types=1);
+
+// Zero-dependency PSR-4-style autoloader: OpenWealth\\ -> src/
+spl_autoload_register(static function (string $class): void {
+    $prefix = 'OpenWealth\\';
+    if (str_starts_with($class, $prefix)) {
+        $path = __DIR__ . '/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+        if (is_file($path)) {
+            require $path;
+        }
+    }
+});
