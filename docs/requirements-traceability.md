@@ -2,14 +2,13 @@
 
 - **Baseline:** `MasterImplementationPrompt.md` (§ references below)
 - **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
-- **Updated:** 2026-12-31 (UTC), P01 release candidate `13eeb3a` based on `c739290`
+- **Updated:** 2026-12-31 (UTC), M2 entry gate confirmed on main `5109e60`
 
 Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
 artifact and its observed evidence; **planned** means no implementation or verification
-claim is made. Reviewed main contains the M1 0.1.0 baseline and M2–M9 plans until
-authorised publication. The P01 branch contains engine 0.1.1 and local integrated-SHA
-evidence at `42be3af` and `13eeb3a`; whole-branch review and publication are the next
-gates at this evidence commit. Historical candidate evidence is not integrated proof.
+claim is made. Main `5109e60` contains published P01 engine 0.1.1 and the reviewed
+M2–M9 plans. M2 starts from that SHA with baseline 56/934 and owner-confirmed
+D-M2.1–D-M2.5 at `2026-12-31T23:47:28.988Z`; no M2 production task is complete yet.
 The [master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md)
 maps P01–P13 to the individual tasks and acceptance checks. Later rows remain planned
 until the execution ledger records their actual results.
@@ -145,7 +144,7 @@ requirements for the named milestone, not evidence that those tests already exis
 | §69 | Bilingual ALL-INKL deployment documentation | M9; `DEPLOYMENT.md`, `DEPLOYMENT.de.md` | Planned step-by-step bilingual and target-KAS verification | planned M9 |
 | §70 | Complete project documentation set | M2–M9; root documentation and `docs/` | Planned formula/source/version/security/operations/release/known-limitation reviews | M1 architecture/financial/threat-draft/ADR set done; remainder planned M2–M9 |
 | §71 | Licensing and dependency inventory | M8/M9; `LICENSE`, dependency/licence inventory | Planned licence preservation and dependency review | Existing Apache-2.0 preserved in M1; inventory/review planned M8/M9 |
-| §72 | Milestone delivery | M1 primitives, M2 integrated simulation proposed under D-M2.1 | M2–M9 task plans and gates | Scope confirmation outstanding |
+| §72 | Milestone delivery | M1/P01 primitives; integrated M2 simulation confirmed under D-M2.1 at `2026-12-31T23:47:28.988Z` | M2 branch from `5109e60`; baseline 56/934; ADR-0008 and execution ledger | M2 entry confirmed; production tasks in progress, none complete |
 | §73 | Final acceptance criteria | M9; complete source/tests/docs and this matrix | Planned criterion-by-criterion evidence with external-verification labels | Not claimed complete; planned M9 |
 | §74 | Final delivery and honest readiness assessment | M9; complete delivery package and documentation | Planned implemented/verified/unverified/blocked/owner-confirmation assessment | M1 artifacts are partial only; final delivery planned M9 |
 | §75 | Start-now instructions and authoritative baseline | M1 initiation; all later milestone plans | M1 skills/repository/design/plan evidence; future baseline-change review | Initiation done; complete delivery planned M2–M9 |

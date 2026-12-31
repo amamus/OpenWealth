@@ -82,6 +82,36 @@ The audited baseline on main was `0d371d5`. M1 provides monthly financial
 primitives. Integrated monthly simulation remains open against §72. The
 repository does not establish historical approval of that scope split.
 
+## ADR-0008 — M2 scope, accounting, modes, session privacy, and shortfall gates
+
+**Status:** Accepted for M2 entry at `2026-12-31T23:47:28.988Z` (UTC).
+**Base:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` with engine 0.1.1 and P01 evidence.
+**Source:** product-owner structured answers to D-M2.1–D-M2.5; baseline suite
+56 tests/934 assertions, exit 0.
+
+1. **D-M2.1 — simulation scope:** M2 implements the integrated §32 monthly household
+   simulation on the M1/P01 primitives and records the §72 reconciliation.
+2. **D-M2.2 — posting and transfers:** recurring income, expenses, and contributions
+   post at month end; scheduled events use financially relevant dates; every transfer
+   has a dated ID, source, destination, and cents to prevent double-counting.
+3. **D-M2.3 — modes:** Quick and Expert ship in M2; adaptive Guided arrives in M7.
+   All modes share the canonical snapshot and switches preserve information.
+4. **D-M2.4 — private-session exception:** only short-lived private PHP session files
+   outside `public/` are allowed for anonymous working state, with strict cookie-only
+   sessions, Secure/HttpOnly/SameSite cookies, idle and absolute expiry, bounded
+   cleanup, and cross-client isolation. No durable unsaved planning records, MariaDB,
+   backups, logs, URLs, browser storage, or other copies are permitted. Explicit
+   persistent save arrives in M3. This is a bounded exception, not a privacy-compliance claim.
+5. **D-M2.5 — debt and shortfalls:** report actual closing balance at the requested
+   date; adjust only at contractual maturity or actual payoff; early payoff is an
+   explicit event; funding gaps are visible and scenarios infeasible rather than
+   silently creating negative contributions or unapproved borrowing.
+
+The owner’s implementation message also authorises verified increments of the reviewed
+plans to be pushed to `origin/main` after their own reviews. The master design remains
+a draft; these M2 decisions are not represented as master-design approval. Later
+milestone decisions and M9 external review/hosting gates remain separate.
+
 ## Review rulings log
 
 M1 was executed task-by-task under review; review and dispatch decisions were recorded

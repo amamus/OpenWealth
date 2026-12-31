@@ -2,9 +2,9 @@
 
 > **Status:** Implementation plan, not implementation evidence. Tasks are
 > checkbox-tracked and must be executed with strict TDD in an isolated worktree.
-> The planning baselines below are concrete defaults for unresolved product-owner
-> decisions; they require confirmation before execution and must not be reported
-> as approved decisions.
+> D-M2.1–D-M2.5 were confirmed by the product owner at `2026-12-31T23:47:28.988Z`;
+> evidence is recorded in `docs/execution-ledger.md` and ADR-0008. Checkbox state
+> changes only with actual implementation and verification evidence.
 >
 > **For agentic workers:** Use `superpowers:subagent-driven-development` (recommended)
 > or `superpowers:executing-plans` to implement this plan task-by-task.
@@ -35,14 +35,14 @@ below with the owner. Align AGENTS.md and FINANCIAL_MODEL.md on checked postings
 through MonetaryMath::post, canonical Rounding::halfUpToCents and checked sums
 through MonetaryMath::add. Keep the integer-cent envelope ±(2^53 − 1).
 
-## Planning baselines requiring product-owner confirmation
+## Confirmed planning baselines (owner evidence: `2026-12-31T23:47:28.988Z`)
 
 | ID | Decision | M2 planning baseline |
 |----|----------|----------------------|
 | D-M2.1 | §72 places a monthly simulation engine in M1, while M1 delivered primitives | M2 implements the integrated §32 household simulation on those primitives; record the scope reconciliation in traceability. |
 | D-M2.2 | Posting and transfer accounting | Recurring income, expenses, and contributions post at month end; scheduled events post on their financially relevant date; every transfer has a dated source and destination reference so balances cannot be counted twice. |
 | D-M2.3 | Interaction modes | Quick and Expert modes ship in M2; the adaptive Guided questionnaire is implemented in M7 (§43). All modes use the same canonical snapshot and mode switches preserve input. |
-| D-M2.4 | Anonymous working state | Proposed exception for short-lived private PHP session files only, requiring explicit owner confirmation. No durable unsaved planning records. If declined, stop and respecify the state transport. Explicit save arrives in M3. |
+| D-M2.4 | Anonymous working state | Owner-confirmed exception for short-lived private PHP session files only, outside `public/`, with strict cookie-only sessions, Secure/HttpOnly/SameSite cookies, idle+absolute expiry, bounded cleanup and cross-client isolation. No durable unsaved planning records, MariaDB, backups, logs, URLs, browser storage or other copies. Explicit save arrives in M3. |
 | D-M2.5 | Residual debt, early payoff, and shortfalls | Report the actual closing balance at the requested date. Adjust only at contractual maturity or actual payoff; model early payoff as an explicit event; show any funding gap and mark the scenario infeasible rather than silently creating negative contributions or unapproved borrowing. |
 
 ## Global constraints
@@ -259,7 +259,7 @@ covers §10–§15; provenance and derivation tests pass.
   asset to cash; debt settlement reduces cash and liabilities equally; principal
   repayment is never also counted as wealth creation.
 
-**Posting contract for D-M2.2 (confirm before coding)**
+**Posting contract for D-M2.2 (owner-confirmed `2026-12-31T23:47:28.988Z`)**
 
 1. Copy the same dated opening balance sheet into every scenario before
    scenario-specific transactions. Reconcile each account to its prior close.

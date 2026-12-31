@@ -2,11 +2,12 @@
 
 **Date:** 2026-12-31
 **Status:** Master roadmap plus eight task-oriented milestone implementation plans.
-These plans are not implementation evidence. Unresolved product-owner decisions are
-recorded as concrete **planning baselines requiring confirmation**, not as approved
-decisions. Before executing a milestone, confirm or amend its baselines and refine any
-task that needs a detailed spec; implementation still follows the approved §15 cycle,
-strict TDD, isolated worktrees, and independent review.
+These plans are not implementation evidence. D-M2.1–D-M2.5 were owner-confirmed at
+`2026-12-31T23:47:28.988Z` (ADR-0008); later milestone decisions remain concrete
+**planning baselines requiring confirmation**, not approved decisions. Before executing
+each later milestone, confirm or amend its baselines and refine any task that needs a
+detailed spec; implementation still follows the §15 cycle, strict TDD, isolated
+worktrees, and independent review.
 
 **Goal:** Decompose `MasterImplementationPrompt.md` milestones M2–M9 into planned
 workstreams, dependencies, deliverables, decision gates, verification criteria, and
@@ -482,7 +483,9 @@ final assessment document reviewed by the product owner.
 
 Product-owner input required; "blocking" = blocks implementation of the affected
 milestone until the baseline is confirmed or the individual plan is amended.
-Recommendations are planning defaults and can be overridden.
+D-M2.1–D-M2.5 are confirmed at `2026-12-31T23:47:28.988Z` (ADR-0008) and retained
+here as the historical gate register. Later rows remain pending. Recommendations
+are planning defaults and can be overridden.
 
 | ID | Milestone | Decision | Blocking |
 |----|-----------|----------|----------|
@@ -534,13 +537,14 @@ Track these items in the execution ledger as their owning tasks run.
 
 ## Next actions
 
-1. Product owner reviews/integrates `fix/m1-audit-remediation` (engine 0.1.1)
-   and verifies P01. MonetaryMath checks amounts and delegates rounding to Rounding.
-2. Product owner confirms or amends the M2 planning baselines **D-M2.1–D-M2.5**
-   in `2026-12-31-milestone-2-initial-usable-application.md` and the register above.
-3. Execute the approved M2 plan in an isolated worktree with strict TDD, per-task
-   review, full regression, and milestone-end independent review.
-4. Repeat per milestone: confirm/amend baselines → refine detailed spec where needed
+1. P01 is integrated, reviewed, and published at `5109e60`; MonetaryMath checks
+   amounts and delegates rounding to Rounding. Its publication merge records the evidence.
+2. M2 decisions **D-M2.1–D-M2.5** are owner-confirmed at `2026-12-31T23:47:28.988Z`
+   in ADR-0008 and the execution ledger, including the bounded private-session exception.
+3. Execute the confirmed M2 plan in an isolated worktree with strict TDD, per-task
+   review, full regression, and milestone-end independent review; publish only verified
+   reviewed increments under the owner's existing authorisation.
+4. Repeat per later milestone: confirm/amend baselines → refine detailed spec where needed
    → implement the individual plan → review/verify → update traceability/status/ledger.
 5. M9 external reviews, hosting access, backup/restore drills, and release/deployment
    remain explicit product-owner/external gates; plan publication is not delivery evidence.

@@ -119,3 +119,35 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   a claim that those gates have already passed.
 - **External gates:** M9 independent external reviews and ALL-INKL hosting evidence are
   not supplied by this local P01 work and remain explicitly unverified/blocked.
+
+## M2 entry gate and pre-flight (2026-12-31T23:47:28.988Z UTC)
+
+- **Base and baseline:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` on branch
+  `feat/milestone-2-initial-usable-application`; `php bin/test` passed **56 tests/934
+  assertions, 0 failures/errors, exit 0**. P01 engine 0.1.1 is integrated on this base.
+- **Owner evidence:** structured answers at `2026-12-31T23:47:28.988Z` confirmed
+  D-M2.1 integrated M2 simulation; D-M2.2 month-end recurring flows, financially
+  relevant event dates and dated source/destination transfers; D-M2.3 Quick+Expert in
+  M2 and Guided in M7; D-M2.4 the bounded short-lived private PHP-session exception;
+  and D-M2.5 actual closing debt, maturity/actual-payoff adjustment, explicit early
+  payoff and visible infeasible gaps. ADR-0008 records the exact session boundary.
+- **Publication authority:** the owner’s all-reviewed-plans implementation/push message
+  applies to verified M2 increments after their own independent reviews. No increment
+  is pushed merely because a task or checkbox exists.
+- **Dependency ruling:** execute `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`; the explicit
+  dependency graph overrides numeric order while task IDs remain stable.
+- **File/interface ruling:** checkbox-added classes (`SessionConfig`,
+  `SessionMiddleware`, `WorkloadLimitMiddleware`, `MortgageCapacity`, `Transfer`,
+  `PortfolioFlow`, `TaxFlow`, and simulation fixtures) are authoritative alongside the
+  initial file bullets. Each dispatch brief must name concrete files, interfaces,
+  test methods, and expected outcomes before production code.
+- **Slice ruling:** T5 runs EventProcessor → PortfolioFlow → TaxFlow → SurplusAllocator
+  → MonthlySimulation with independent Decimal derivations first; T4 and T7 split into
+  their listed behavior/module slices with one focused target per invocation.
+- **Spec honesty:** the master design remains draft. M2 owner confirmation is not
+  represented as master-design approval. M3+ decisions and M9 external review/hosting
+  evidence remain separate gates.
+- **Deferred Minor:** P01’s inner-summary line-anchoring observation remains deferred
+  for final-review triage; unrelated runner code is not changed without an M2 requirement.
+- **Next task:** Task 1 HTTP/session/security kernel, then Task 2 i18n. No M2 production
+  task is marked complete by this gate commit.

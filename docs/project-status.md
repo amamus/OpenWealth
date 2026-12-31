@@ -1,16 +1,16 @@
 # OpenWealth Project Status
 
-- **Updated:** 2026-12-31 (UTC), P01 release candidate locally verified
-- **Reviewed baseline:** `c739290` (roadmap audit of `1444141`) includes the nine
-  historical M1 tasks and the audited M2–M9 plans.
-- **Engine:** 0.1.0 on reviewed main until authorised publication. The P01 branch
-  `fix/p01-engine-0-1-1-integration` contains engine 0.1.1 at release candidate
-  `13eeb3a`; whole-branch review and publication are the next gates at this evidence commit.
+- **Updated:** 2026-12-31 (UTC), M2 entry gate confirmed; implementation starting
+- **Current main:** `5109e60` includes the reviewed M2–M9 plans and published P01
+  engine 0.1.1 integration. Local and remote main were verified at this SHA.
+- **M2 branch:** `feat/milestone-2-initial-usable-application` starts from `5109e60`
+  with baseline **56 tests/934 assertions, exit 0**. D-M2.1–D-M2.5 and the bounded
+  private-session exception were owner-confirmed at `2026-12-31T23:47:28.988Z`.
+  No M2 production task is complete yet.
 
-M1 delivered monthly financial primitives. The §72 integrated household
-simulation and scope reconciliation are proposed for M2. Historical approval
-of this change is unverified. The roadmap and milestone plans are planning
-documents, with no M2 implementation claim.
+M1 delivered monthly financial primitives. The §72 integrated household simulation
+is confirmed for M2 under D-M2.1. The master design remains a draft; this decision
+is not represented as master-design approval or as an M2 implementation claim.
 
 ## M1 audit remediation
 
@@ -96,11 +96,11 @@ target-host verification.
 
 ## Next action
 
-At this release-candidate evidence commit, complete the whole-branch review in the
-[master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md), triage the
-deferred Minor observation, and then use the existing owner authorisation for verified
-publication. Later git history records those outcomes. Before M2, record row-specific
-owner decisions D-M2.1 through D-M2.5, including the short-lived private-session exception.
+Execute M2 in the reviewed dependency order `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`
+with strict TDD, one focused target per invocation, full regression, and independent
+task reviews. Publish only verified reviewed increments under the existing owner
+authorisation. P01’s deferred Minor line-anchoring observation remains assigned to
+final-review triage; M3+ decisions and M9 external gates remain separate.
 
 ### M2 entry requirements
 
