@@ -68,6 +68,27 @@ final class ValidTest extends TestCase
         $this->assertSame('tests', basename(Runner::defaultTarget()));
     }
 
+    public function testEmptyDiscoveryRequiresExplicitPermission(): void
+    {
+        $dir = dirname(__DIR__, 2) . '/fixtures';
+        [$exit, $output] = $this->runRunner(['bin/test', $dir]);
+        $this->assertSame(1, $exit);
+        $this->assertTrue(str_contains($output, 'ERROR'));
+        $this->assertSame(0, $this->runRunner(['bin/test', '--allow-empty', $dir])[0]);
+        $this->assertSame(1, $this->runRunner(['bin/test', $dir . '/missing', '--allow-empty'])[0]);
+    }
+
+    public function testFloatNearRejectsInvalidComparisons(): void
+    {
+        foreach ([NAN, INF, -INF] as $bad) {
+            foreach ([[$bad, 1., 0.], [1., $bad, 0.], [1., 1., $bad]] as $args) {
+                $this->assertThrows(fn() => $this->assertFloatNear(...$args), \OpenWealth\Tests\Framework\AssertionFailedException::class);
+            }
+        }
+        $this->assertThrows(fn() => $this->assertFloatNear(1., 1., -1.), \OpenWealth\Tests\Framework\AssertionFailedException::class);
+        $this->assertFloatNear(1., 1., 0.);
+    }
+
     /** @return array{0: int, 1: string} */
     private function runRunner(array $argv): array
     {

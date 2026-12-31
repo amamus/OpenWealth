@@ -13,7 +13,12 @@
 - Namespaces: `OpenWealth\` -> `src/`; `OpenWealth\Tests\Unit\` -> `tests/unit/`;
   `OpenWealth\Tests\Framework\` -> `tests/framework/`; `OpenWealth\Tests\Integration\` -> `tests/integration/`
 - Money is integer cents (`int`) at all public boundaries; floats only inside
-  calculations; ALL rounding via `OpenWealth\Domain\Finance\Rounding::halfUpToCents`.
+  calculations. ALL rounding goes through `OpenWealth\Domain\Finance\Rounding::halfUpToCents`.
+  Monetary postings call `MonetaryMath::post` to validate finite results and the
+  supported envelope before delegating to `Rounding`; checked additions use
+  `MonetaryMath::add`. The integer-cent envelope is ±(2^53 − 1); reject overflow
+  and non-finite results before casting. Bounded integer differences are documented
+  in `FINANCIAL_MODEL.md` §10.
 - Zero dependencies: no Composer, no PHPUnit, no external libraries.
 - Domain classes contain no user-facing text, no HTTP, no database access.
 - Test methods: public, prefixed `test`, no parameters; assertions via

@@ -2,15 +2,23 @@
 
 - **Baseline:** `MasterImplementationPrompt.md` (§ references below)
 - **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
-- **Updated:** 2027-01-01, roadmap audit of `1444141`
+- **Updated:** 2026-12-31 (UTC), P01 integration branch based on `c739290`
 
 Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
 artifact and its observed evidence; **planned** means no implementation or verification
-claim is made. Main contains the M1 baseline and M2–M9 plans. The 0.1.1
-candidate `0254513` requires separate integration and fresh evidence.
+claim is made. Reviewed main contains the M1 0.1.0 baseline and M2–M9 plans. The P01
+branch merges the 0.1.1 candidate `0254513`; integrated-SHA evidence and independent
+review are pending. Historical candidate evidence is not integrated proof.
 The [master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md)
 maps P01–P13 to the individual tasks and acceptance checks. Those checks
 are planned until the execution ledger records results.
+
+| Finding | Requirement and integrated-candidate evidence |
+|---|---|
+| F1 | §§33, 57 — `MonetarySafetyTest` covers checked money, growth, settlement, and inflation failure paths. |
+| F2 | §§33, 64 — `AnnuityCalculatorTest` and `verify_annuity.py` cover near-zero rates, half-cent ties, and full postings. |
+| F3–F4 | §63 — `RunnerTest` covers non-finite comparisons, invalid tolerances, and explicit empty-run opt-in. |
+| F5 | §§2.9, 72 — ADR-0007 and project status distinguish delivered calculations from the outstanding integrated simulation. Historical design approval remains unverified. |
 
 ## M1 requirement evidence
 

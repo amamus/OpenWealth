@@ -21,7 +21,14 @@ final class Runner
     /** @param array<int, string> $argv */
     public function run(array $argv): int
     {
-        $target = $argv[1] ?? self::defaultTarget();
+        $args = array_slice($argv, 1);
+        $allowEmpty = in_array('--allow-empty', $args, true);
+        $targets = array_values(array_diff($args, ['--allow-empty']));
+        if (count($targets) > 1) {
+            echo "ERROR Expected at most one test target\n";
+            return 1;
+        }
+        $target = $targets[0] ?? self::defaultTarget();
 
         try {
             $files = $this->discover($target);
@@ -76,6 +83,11 @@ final class Runner
                 $errors++;
                 echo "ERROR {$file}: " . get_class($e) . ': ' . $e->getMessage() . "\n";
             }
+        }
+
+        if ($tests === 0 && $errors === 0 && !$allowEmpty) {
+            $errors++;
+            echo "ERROR No executable tests discovered\n";
         }
 
         echo "Tests: {$tests}, Assertions: {$assertions}, Failures: {$failures}, Errors: {$errors}\n";

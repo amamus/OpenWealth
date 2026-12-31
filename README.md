@@ -11,7 +11,7 @@ Status: Milestone 1 (financial foundation) — see `docs/project-status.md`.
 
 ## Requirements
 
-- PHP >= 8.3 (developed on PHP 8.6 CLI)
+- 64-bit PHP >= 8.3 (developed on PHP 8.6 CLI)
 - MariaDB (production; integration tests from Milestone 3)
 - No Composer, no npm, no build step
 
@@ -19,7 +19,8 @@ Status: Milestone 1 (financial foundation) — see `docs/project-status.md`.
 
 ```bash
 php bin/test                  # full suite
-php bin/test <file-or-dir>    # focused run
+php bin/test <file-or-dir>    # focused run, fails if no tests execute
+php bin/test --allow-empty <dir>  # permit an empty target, still fail on errors
 ```
 
 ## Independent reference fixtures
@@ -28,6 +29,7 @@ Engine reference values are derived independently of the PHP implementation:
 
 ```bash
 python3 tests/fixtures/derive_reference_values.py
+python3 tests/fixtures/verify_annuity.py
 ```
 
 ## Documentation
