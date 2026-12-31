@@ -57,6 +57,9 @@ abstract class TestCase
     protected function assertFloatNear(float $expected, float $actual, float $tolerance, string $message = ''): void
     {
         $this->assertionCount++;
+        if (!is_finite($expected) || !is_finite($actual) || !is_finite($tolerance) || $tolerance < 0) {
+            $this->fail($message !== '' ? $message : 'Expected finite operands and a finite non-negative tolerance');
+        }
         if (abs($expected - $actual) > $tolerance) {
             $this->fail($message !== '' ? $message : "Failed asserting that {$actual} is within {$tolerance} of {$expected}");
         }
