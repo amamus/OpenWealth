@@ -41,6 +41,15 @@ final class CanonicalCodec
         return ScalarInput::fromArray($value);
     }
 
+    /** @return list<mixed> */
+    public static function list(mixed $value): array
+    {
+        if (!is_array($value) || !array_is_list($value)) {
+            throw new \InvalidArgumentException('Canonical collection must be a list');
+        }
+        return $value;
+    }
+
     public static function knownString(ScalarInput $input): ?string
     {
         if ($input->value === null) {
