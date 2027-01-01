@@ -562,6 +562,14 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   0; the full-suite rerun returned **220 tests / 3972 assertions, exit 0, stderr 0** (log
   `/tmp/openwealth-m2-task1-docs-full.txt`). This is controller verification, not the still
   required independent whole-Task-1/documentation verdict.
+- **Whole-task review turn 3:** at documentation HEAD `d6f5e33`, the independent reviewer
+  returned NEEDS FIXES with 0 Critical, 0 Important, and one Minor (D-1): forward-looking
+  threat-model/traceability wording still assigned existing M2 native-session and
+  file-backed workload-counter foundations to M3. The replacement documentation candidate
+  distinguishes those M2 foundations from M3 persistent recovery/saved-state/database
+  controls, cites `WorkloadLimitTest` evidence in §60, and leaves the historical M1 cells
+  unchanged. Fresh independent review is required; neither `d6f5e33` nor its replacement
+  is approved for publication or Task 2 startup by this entry.
 - **Still open / next gate:** whole-Task-1 documentation and independent review are still
   required before Task 2 is started; no M2 task is marked complete by this entry. PHP 8.3,
   Apache/production SAPI, deployed host limits, real browsers/cookies, ALL-INKL, measured
