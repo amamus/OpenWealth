@@ -157,3 +157,14 @@ assert decimal_price_from_budget(100_000_001) == 92_592_594
 assert decimal_consistent(92_592_594, 100_000_001)
 assert not decimal_consistent(92_592_593, 100_000_001)
 print("reverse-only match and neither-direction conflict references verified")
+
+print()
+print("== Aggregate forward-overflow/reverse-match envelope (exact Decimal) ==")
+envelope = 9_007_199_254_740_991
+envelope_price = 4_503_599_627_370_496
+assert Decimal(envelope_price) * 2 == envelope + 1
+assert int((Decimal(envelope) / 2).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) == envelope_price
+assert envelope - envelope_price == 4_503_599_627_370_495
+print("price", envelope_price, "budget", envelope, "forward", envelope + 1,
+      "reverse_match", True, "costs", envelope - envelope_price)
+print("forward-overflow/reverse-match envelope reference verified")

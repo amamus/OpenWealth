@@ -984,6 +984,11 @@ publication remain outstanding.
    conflicts. At rate `0.08`, price `92592594` and budget `100000001` match in reverse
    although forward gives `100000002`; derived outputs at `99999999`, `100000000`, and
    `100000001` were revalidated and independently checked with exact Decimal arithmetic.
+   Either proven match also succeeds when the other direction overflows: at rate `1.0`,
+   price `4503599627370496` and budget `9007199254740991` match in reverse while forward
+   exceeds the envelope by one cent. If neither direction matches, overflow remains
+   `OverflowException` rather than becoming a conflict; simultaneous overflow rethrows the
+   forward exception deterministically, and invalid arguments are never swallowed.
 4. **Fixation capacity uses proofs, not implied successor rates.** A one-cent probe through
    fixation propagates proven infeasibility by monotonicity. An unlowered natural
    `payment × term` bound cannot be repaid within shorter fixation because actual payments

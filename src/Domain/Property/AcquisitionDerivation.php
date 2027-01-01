@@ -171,12 +171,29 @@ final class AcquisitionDerivation
 
     private function assertAggregateConsistent(int $price, int $budget, float $rate): void
     {
-        if ($this->calculator->totalBudgetFromPrice($price, $rate) === $budget) {
-            return;
+        $forwardOverflow = null;
+        try {
+            if ($this->calculator->totalBudgetFromPrice($price, $rate) === $budget) {
+                return;
+            }
+        } catch (\OverflowException $error) {
+            $forwardOverflow = $error;
         }
-        $reverse = $this->calculator->priceFromTotalBudget($budget, $rate);
-        if ($reverse['priceCents'] === $price) {
-            return;
+
+        try {
+            $reverse = $this->calculator->priceFromTotalBudget($budget, $rate);
+            if ($reverse['priceCents'] === $price) {
+                return;
+            }
+        } catch (\OverflowException $error) {
+            if ($forwardOverflow !== null) {
+                throw $forwardOverflow;
+            }
+            throw $error;
+        }
+
+        if ($forwardOverflow !== null) {
+            throw $forwardOverflow;
         }
         throw new AcquisitionConflictException('Acquisition source values are inconsistent');
     }

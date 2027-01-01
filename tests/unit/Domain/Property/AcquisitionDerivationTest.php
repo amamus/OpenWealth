@@ -173,6 +173,64 @@ final class AcquisitionDerivationTest extends TestCase
         }
     }
 
+    public function testAggregateReverseMatchSurvivesForwardOverflow(): void
+    {
+        $result = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+            'purchasePriceCents' => ['value' => 4503599627370496, 'provenance' => 'confirmed'],
+            'totalBudgetCents' => ['value' => MonetaryMath::MAX_CENTS, 'provenance' => 'confirmed'],
+            'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
+            'transactionCostRate' => ['value' => 1.0, 'provenance' => 'confirmed'],
+        ])));
+
+        $this->assertSame(4503599627370496, $result->purchasePriceCents);
+        $this->assertSame(MonetaryMath::MAX_CENTS, $result->totalBudgetCents);
+        $this->assertSame(4503599627370495, $result->costsCents);
+        $this->assertSame(
+            MonetaryMath::MAX_CENTS,
+            $result->purchasePriceCents + $result->costsCents
+        );
+        $this->assertNull($result->derivedField);
+    }
+
+    public function testAggregateDerivedEnvelopeOutputRevalidates(): void
+    {
+        $derived = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+            'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
+            'totalBudgetCents' => ['value' => MonetaryMath::MAX_CENTS, 'provenance' => 'confirmed'],
+            'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
+            'transactionCostRate' => ['value' => 1.0, 'provenance' => 'confirmed'],
+        ])));
+        $this->assertSame(4503599627370496, $derived->purchasePriceCents);
+        $this->assertSame('purchasePriceCents', $derived->derivedField);
+
+        $revalidated = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+            'purchasePriceCents' => [
+                'value' => $derived->purchasePriceCents,
+                'provenance' => 'confirmed',
+            ],
+            'totalBudgetCents' => ['value' => MonetaryMath::MAX_CENTS, 'provenance' => 'confirmed'],
+            'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
+            'transactionCostRate' => ['value' => 1.0, 'provenance' => 'confirmed'],
+        ])));
+        $this->assertSame($derived->purchasePriceCents, $revalidated->purchasePriceCents);
+        $this->assertSame($derived->totalBudgetCents, $revalidated->totalBudgetCents);
+        $this->assertSame($derived->costsCents, $revalidated->costsCents);
+        $this->assertNull($revalidated->derivedField);
+    }
+
+    public function testAggregateOverflowWinsWhenNeitherDirectionMatches(): void
+    {
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+                'purchasePriceCents' => ['value' => 4503599627370497, 'provenance' => 'confirmed'],
+                'totalBudgetCents' => ['value' => MonetaryMath::MAX_CENTS, 'provenance' => 'confirmed'],
+                'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
+                'transactionCostRate' => ['value' => 1.0, 'provenance' => 'confirmed'],
+            ]))),
+            \OverflowException::class
+        );
+    }
+
     public function testUnknownSourceOrCostIsIncompleteInsteadOfZero(): void
     {
         $this->assertThrows(

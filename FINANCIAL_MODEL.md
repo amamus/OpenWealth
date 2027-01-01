@@ -219,10 +219,16 @@ This direction-independent relation lets derived outputs be revalidated even whe
 opposite rounded direction differs by one cent. For example, price `92592594` and budget
 `100000001` at rate `0.08` match in reverse although the forward result is `100000002`.
 This is not a universal inverse round-trip claim. The exact identity
-`price + costs = budget` is always enforced, and a pair matching neither direction raises
-`AcquisitionConflictException`. Derived results record source direction, derived field,
-cost basis, engine version, and input schema version separately from the original inputs.
-They have no market-value field, so acquisition/transaction costs cannot become market value.
+`price + costs = budget` is always enforced. Either proven match succeeds without
+requiring the other direction to complete, including when that other direction overflows.
+At rate `1.0`, price `4503599627370496` and budget `9007199254740991` match in reverse
+while forward multiplication exceeds the envelope by one cent. If neither direction
+matches, `AcquisitionConflictException` reports the conflict; an overflow instead remains
+`OverflowException` rather than being hidden or reclassified, and the forward exception is
+rethrown deterministically if both directions overflow. Invalid arguments are never
+swallowed. Derived results record source direction, derived field, cost basis, engine
+version, and input schema version separately from the original inputs. They have no
+market-value field, so acquisition/transaction costs cannot become market value.
 
 ## 9. Independent reference fixtures
 
