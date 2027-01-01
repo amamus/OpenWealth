@@ -23,9 +23,13 @@ capability is claimed without independent confirmation.
 ## M2 Task 1 remediation candidate — feature branch only
 
 At code HEAD `1644c0738ddfc8f803b1bbd01c7cb58e0734059c`, independent review returned
-**ACCEPT REMEDIATION** with 0 Critical, 0 Important, and 0 new Minor findings. This is
-not whole-Task-1, whole-M2, M8, M9, or `main` acceptance; six older Minor items remain
-deferred and the whole-Task-1/documentation review is pending.
+**ACCEPT REMEDIATION** with 0 Critical, 0 Important, and 0 new Minor findings. That
+remediation-only verdict was not whole-Task-1 acceptance. The subsequent whole-Task-1/
+documentation review at `b4452dcff6e38b3cc839a0cbb4fc93f4d941733c` returned **ACCEPT
+WHOLE TASK 1 CANDIDATE**, also with 0 Critical, 0 Important, and 0 new Minor findings;
+D-1 was resolved and Task 2 handoff was approved. Six older Minor items remain deferred.
+This is feature-branch candidate acceptance, not whole-M2, M8, M9, `main`, or external/
+hosting acceptance.
 
 Beyond the remediation delta, the Task 1 candidate includes strict cookie-only native
 sessions with expiry and private file storage, session-bound CSRF, security-header and

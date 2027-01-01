@@ -837,8 +837,11 @@ re-review pass; no push, merge or subagent was performed.
 ## ADR-0016 — Checked logout, fail-closed request framing, and proven rollback absence (M2 Task 1 remediation)
 
 **Status:** Remediation candidate accepted by independent review at
-`1644c0738ddfc8f803b1bbd01c7cb58e0734059c` on 2027-01-01. Feature-branch
-publication only; this is not whole-Task-1, M2, or `main` acceptance. **Amends the
+`1644c0738ddfc8f803b1bbd01c7cb58e0734059c` on 2027-01-01. That remediation-only
+verdict was feature-branch publication only, not whole-Task-1, M2, or `main` acceptance.
+Subsequent whole-Task-1/documentation candidate acceptance at
+`b4452dcff6e38b3cc839a0cbb4fc93f4d941733c` and its Task 2 handoff are recorded in
+execution-ledger review turn 4; they remain feature-branch-only. **Amends the
 evidence/publication status of ADR-0013–0015, not their technical contracts.**
 
 **Source:** fresh read-only reviewer `m2-remediation-reviewer`, turn 2:

@@ -560,18 +560,26 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   reconciles README, project status, traceability, and the historical-M1 versus M2-candidate
   threat-model labels. It changes no PHP files. Pre-commit `git diff --check` returned exit
   0; the full-suite rerun returned **220 tests / 3972 assertions, exit 0, stderr 0** (log
-  `/tmp/openwealth-m2-task1-docs-full.txt`). This is controller verification, not the still
-  required independent whole-Task-1/documentation verdict.
+  `/tmp/openwealth-m2-task1-docs-full.txt`). At that pre-review point this was controller
+  verification, not the independent whole-Task-1/documentation verdict later recorded below.
 - **Whole-task review turn 3:** at documentation HEAD `d6f5e33`, the independent reviewer
   returned NEEDS FIXES with 0 Critical, 0 Important, and one Minor (D-1): forward-looking
   threat-model/traceability wording still assigned existing M2 native-session and
   file-backed workload-counter foundations to M3. The replacement documentation candidate
   distinguishes those M2 foundations from M3 persistent recovery/saved-state/database
   controls, cites `WorkloadLimitTest` evidence in §60, and leaves the historical M1 cells
-  unchanged. Fresh independent review is required; neither `d6f5e33` nor its replacement
-  is approved for publication or Task 2 startup by this entry.
-- **Still open / next gate:** whole-Task-1 documentation and independent review are still
-  required before Task 2 is started; no M2 task is marked complete by this entry. PHP 8.3,
+  unchanged. Fresh independent review was required; that verdict blocked publication of
+  `d6f5e33` and Task 2 startup at that time.
+- **Whole-task review turn 4 and accepted publication:** exact HEAD
+  `b4452dcff6e38b3cc839a0cbb4fc93f4d941733c` received **ACCEPT WHOLE TASK 1 CANDIDATE**
+  with 0 Critical, 0 Important, and 0 new Minor findings. D-1 was resolved; feature-branch
+  publication and Task 2 handoff were both YES. The controller verified the clean exact
+  HEAD, pushed it over SSH, and queried live refs: the feature branch was `b4452dc` and
+  `main` remained `5109e60f3161a3ef1ad8be0257e1894a54e048df`. This verdict is recorded
+  here and in project status before Task 2. Any later documentation HEAD requires separate
+  exact-HEAD publication review; this is not `main`, whole-M2, M4, or external acceptance.
+- **Still open / next gate:** Task 2 is next under the turn-4 handoff, with exact-HEAD
+  review required for publication of any newer documentation HEAD. PHP 8.3,
   Apache/production SAPI, deployed host limits, real browsers/cookies, ALL-INKL, measured
   memory/pre-SAPI allocation and host-wide exhaustion, genuine omitted/false/duplicate/
   conflicting lengths and streamed chunks, native admission/header behavior, simultaneous
