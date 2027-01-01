@@ -5,7 +5,7 @@ namespace OpenWealth\Infrastructure\Session;
 
 /**
  * ONE shared end-to-end operation budget for post-admission pre-session work
- * (M2 Task 1 fix round 4, Risk C / ADR-0014).
+ * (M2 Task 1 fix rounds 4–5 / ADR-0014 and ADR-0015).
  *
  * Work units are a conservative accounting model, not a claim of universal
  * hardware-level measurement. Every storage/iterator/coordination/ini
@@ -21,18 +21,28 @@ namespace OpenWealth\Infrastructure\Session;
  *     unlock, chmod, flock)
  *   apply/start = 104 (revalidation 11 + session_status 1 + ini/read-back 28
  *     + native session_start reserve 64)
- *   online fixed = 121; CLI fixed (no apply/start) = 17.
+ *   presented/post-start/rollback identity maximum = 20
+ *   native rollback maximum = 19 (session_abort reserve 16 + headers_sent +
+ *     setcookie + unlink)
+ *   single-attempt rollback coordination lock = 6
+ *   online fixed = 166; CLI fixed (no apply/start/identity/rollback) = 17.
  *
  * Reserves deduct unavailable work BEFORE side effects. consumeReserved()
  * spends an earmarked operation without charging it twice; refundUnused()
  * returns only operations that were never attempted. Telemetry is captured
  * at the saturation/completion decision before any outer unused-reserve
  * refund, so remaining_work truthfully describes the decision point.
+ * ADR-0015 enlarges the online reserve for identity classification and
+ * preservation-aware rollback; CLI never starts a session and is unchanged.
  */
 final class SessionOperationBudget
 {
     public const WORK_UNITS_PER_BATCH = 16;
     public const SESSION_START_RESERVE = 64;
+    public const SESSION_ABORT_RESERVE = 16;
+    public const PACKAGE_IDENTITY = 'identity';
+    public const PACKAGE_ROLLBACK = 'rollback';
+    public const PACKAGE_ROLLBACK_LOCK = 'rollback_lock';
 
     private const OPERATION_COSTS = [
         'iterator_construct' => 1,
@@ -50,14 +60,22 @@ final class SessionOperationBudget
         'realpath' => 1,
         'is_link' => 1,
         'is_dir' => 1,
+        'is_file' => 1,
         'fileperms' => 1,
         'runtime_uid' => 1,
         'fileowner' => 1,
         'is_writable' => 1,
+        'hash_file' => 1,
         'ini_get' => 1,
         'ini_set' => 1,
         'session_status' => 1,
+        'session_id' => 1,
+        'session_name' => 1,
+        'session_get_cookie_params' => 1,
         'session_start_reserve' => self::SESSION_START_RESERVE,
+        'session_abort_reserve' => self::SESSION_ABORT_RESERVE,
+        'headers_sent' => 1,
+        'setcookie' => 1,
         'lock_attempt' => 1,
         'chmod' => 1,
         'flock' => 1,
@@ -229,9 +247,62 @@ final class SessionOperationBudget
         );
     }
 
+    /**
+     * Maximum presented + post-start + rollback identity operations. The
+     * list deliberately reserves the maximum package before any side effect;
+     * unused operations are refunded only after decision-point telemetry.
+     *
+     * @return list<string>
+     */
+    public static function identityOperations(): array
+    {
+        return [
+            // Presented identity, before cleanup/apply/start.
+            'session_id',
+            'session_name',
+            'is_file',
+            'clearstatcache',
+            'stat',
+            'hash_file',
+            // Actual post-start identity and cookie parameters.
+            'session_status',
+            'session_id',
+            'session_name',
+            'session_get_cookie_params',
+            'clearstatcache',
+            'stat',
+            'hash_file',
+            // Post-abort identity verification and post-unlink absence.
+            'session_status',
+            'session_id',
+            'is_file',
+            'clearstatcache',
+            'stat',
+            'hash_file',
+            'is_file',
+        ];
+    }
+
+    /** @return list<string> */
+    public static function rollbackOperations(): array
+    {
+        return ['session_abort_reserve', 'headers_sent', 'setcookie', 'unlink'];
+    }
+
     public static function validationCost(): int
     {
         return self::costOf(self::validationOperations());
+    }
+
+    public static function identityReserve(): int
+    {
+        return self::costOf(self::identityOperations());
+    }
+
+    /** Native rollback plus its single-attempt coordination lock package. */
+    public static function rollbackReserve(): int
+    {
+        return self::costOf(self::rollbackOperations()) + self::costOf(self::lockOperations());
     }
 
     public static function applyStartReserve(): int
@@ -241,7 +312,11 @@ final class SessionOperationBudget
 
     public static function onlineFixedReserve(): int
     {
-        return self::validationCost() + self::costOf(self::lockOperations()) + self::applyStartReserve();
+        return self::validationCost()
+            + self::costOf(self::lockOperations())
+            + self::applyStartReserve()
+            + self::identityReserve()
+            + self::rollbackReserve();
     }
 
     public static function cliFixedReserve(): int

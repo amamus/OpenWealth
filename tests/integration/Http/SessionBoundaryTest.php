@@ -940,21 +940,21 @@ final class SessionBoundaryTest extends TestCase
     }
 
     /**
-     * Fix round 4 (Risk C): one end-to-end operation budget C defaults to
-     * 121 fixed online units + cleanup_batch × 16, with checked arithmetic.
-     * The optional operation_budget override selects that same C; it never
-     * creates separate validation, lock, cleanup, or deletion budgets.
+     * Fix round 5 (ADR-0015): one end-to-end operation budget C defaults to
+     * 166 fixed online units + cleanup_batch × 16, with checked arithmetic.
+     * The 45-unit increase reserves presented/post-start identity checks and
+     * the maximum classification-aware rollback package before side effects.
+     * The optional override selects that same C, never separate budgets.
      */
     public function testOperationBudgetArithmeticIsChecked(): void
     {
         $root = $this->makeProjectRoot();
         $storage = $root . '/storage/sessions';
         try {
-            // Independent literal cost model: 121 fixed online units plus 16
-            // headroom units per cleanup-batch unit. The optional override is
-            // the SAME end-to-end C, not a second validation/lock budget.
+            // Independent literal cost model: previous fixed 121 + identity
+            // 20 + native rollback 19 + rollback coordination lock 6 = 166.
             $units = 16;
-            $fixed = 121;
+            $fixed = 166;
             $maxSafe = intdiv(PHP_INT_MAX - $fixed, $units);
 
             $config = $this->validConfig($storage);
@@ -970,15 +970,15 @@ final class SessionBoundaryTest extends TestCase
             );
 
             $default = \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($this->validConfig($storage), $root, $root . '/public');
-            $this->assertSame(1721, $default->operationBudget(), 'default C = 121 + 100×16');
+            $this->assertSame(1766, $default->operationBudget(), 'default C = 166 + 100×16');
             $this->assertSame(self::CLEANUP_BATCH, $default->cleanupBatch(), 'the deletion cap remains independent of C');
 
             $override = $this->validConfig($storage);
-            $override['session']['operation_budget'] = 133;
+            $override['session']['operation_budget'] = 178;
             $configured = \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($override, $root, $root . '/public');
-            $this->assertSame(133, $configured->operationBudget(), 'the optional override selects the same single end-to-end C');
+            $this->assertSame(178, $configured->operationBudget(), 'the optional override selects the same single end-to-end C');
             $this->assertSame(self::CLEANUP_BATCH, $configured->cleanupBatch(), 'override does not create a separate deletion budget');
-            foreach ([0, -1, '133'] as $invalid) {
+            foreach ([0, -1, '178'] as $invalid) {
                 $override['session']['operation_budget'] = $invalid;
                 $this->assertThrows(
                     static fn() => \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($override, $root, $root . '/public'),

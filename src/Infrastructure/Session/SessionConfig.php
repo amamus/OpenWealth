@@ -26,8 +26,9 @@ namespace OpenWealth\Infrastructure\Session;
  *
  * Admitted online/CLI callers pass ONE shared SessionOperationBudget. apply()
  * spends the pre-reserved apply_start package (revalidation, ini read-back and
- * conservative native start reserve); operationBudget() defaults to 121 fixed
- * online units + cleanup_batch × 16, or the optional same-C override (ADR-0014).
+ * conservative native start reserve); operationBudget() defaults to 166 fixed
+ * online units + cleanup_batch × 16, or the optional same-C override
+ * (ADR-0014/0015). The increase reserves identity and maximum rollback work.
  * Composition-only validation without a budget remains the pre-admission prefix.
  *
  * Missing keys fall back to the documented technical defaults below; these
@@ -81,10 +82,10 @@ final class SessionConfig
             throw new \InvalidArgumentException('session.absolute_seconds must be >= session.idle_seconds');
         }
         $cleanupBatch = self::positiveInt($section['cleanup_batch'] ?? self::DEFAULT_CLEANUP_BATCH, 'session.cleanup_batch');
-        // Fix round 4 (Risk C / ADR-0014): ONE end-to-end post-admission
+        // Fix rounds 4–5 (ADR-0014/0015): ONE end-to-end post-admission
         // budget C. The default is fixed online validation/coordination/
-        // apply-start reserves plus cleanup_batch × shared headroom units.
-        // The optional override selects this same C, never a second budget.
+        // apply-start/identity/rollback reserves plus cleanup_batch × shared
+        // headroom units. The override selects this same C, never a second budget.
         $fixedBudget = SessionOperationBudget::onlineFixedReserve();
         $unitsPerBatch = SessionOperationBudget::WORK_UNITS_PER_BATCH;
         if ($cleanupBatch > intdiv(PHP_INT_MAX - $fixedBudget, $unitsPerBatch)) {

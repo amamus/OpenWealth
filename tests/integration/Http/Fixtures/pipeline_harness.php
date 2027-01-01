@@ -51,8 +51,10 @@ if (!is_array($job) || $repoRoot === '') {
 
 if (isset($job['fault']) && is_string($job['fault']) && $job['fault'] !== '') {
     putenv('OW_SESSION_FAULT=' . $job['fault']);
-    require $repoRoot . '/tests/fixtures/session_operation_faults.php';
 }
+// Always load the portable operation boundary so every pipeline run has a
+// native session_start spy; selected faults still wrap the real operations.
+require $repoRoot . '/tests/fixtures/session_operation_faults.php';
 
 $out = [
     'threw' => null,
@@ -64,6 +66,7 @@ $out = [
     'spy_calls' => 0,
     'session_active' => false,
     'session_ini_unchanged' => null,
+    'session_start_calls' => 0,
 ];
 
 $bootstrap = $repoRoot . '/src/bootstrap.php';
@@ -234,4 +237,5 @@ try {
     $out['spy_calls'] = $spyCalls ?? 0;
 }
 
+$out['session_start_calls'] = \OpenWealth\Infrastructure\Session\ow_session_event_count('session_start');
 echo json_encode($out);

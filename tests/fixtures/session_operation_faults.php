@@ -10,6 +10,24 @@ declare(strict_types=1);
  */
 
 namespace OpenWealth\Infrastructure\Session {
+    function ow_session_record_event(string $event): void
+    {
+        $GLOBALS['OW_SESSION_EVENTS'] ??= [];
+        $GLOBALS['OW_SESSION_EVENTS'][] = $event;
+    }
+
+    function ow_session_event_count(string $event): int
+    {
+        $events = $GLOBALS['OW_SESSION_EVENTS'] ?? [];
+        return is_array($events) ? count(array_keys($events, $event, true)) : 0;
+    }
+
+    function ow_session_events(): array
+    {
+        $events = $GLOBALS['OW_SESSION_EVENTS'] ?? [];
+        return is_array($events) ? array_values($events) : [];
+    }
+
     function ow_session_fault(string $operation): bool
     {
         return getenv('OW_SESSION_FAULT') === $operation;
@@ -163,6 +181,7 @@ namespace OpenWealth\Infrastructure\Session {
 
     function session_start(): bool
     {
+        ow_session_record_event('session_start');
         if (ow_session_fault('session_start')) {
             return false;
         }

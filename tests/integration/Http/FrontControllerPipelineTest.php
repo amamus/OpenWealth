@@ -668,9 +668,9 @@ final class FrontControllerPipelineTest extends TestCase
             $sessionStorage = $this->tempDir();
             $workloadStorage = $this->tempDir();
             $override = $this->override($sessionStorage, $workloadStorage);
-            // Default C = 121 fixed + 1×16 = 137. This store needs 121 fixed
-            // + 42 cleanup = 163, so END is unreachable. After foreign-file
-            // removal the lock-only store needs 133 and fits the same C.
+            // Default C = 166 fixed + 1×16 = 182. This store needs 166 fixed
+            // + 42 cleanup = 208, so END is unreachable. After foreign-file
+            // removal the lock-only store needs 178 and fits the same C.
             $override['session']['cleanup_batch'] = 1;
             for ($i = 0; $i < 10; $i++) {
                 file_put_contents($sessionStorage . '/foreign_' . $i, 'x');
@@ -696,6 +696,7 @@ final class FrontControllerPipelineTest extends TestCase
             $this->assertSecurityHeaders($out['headers']);
             $this->assertSame(0, $out['spy_calls'], 'saturation must prevent any controller call');
             $this->assertFalse($out['session_active'], 'saturation must prevent session_start');
+            $this->assertSame(0, $out['session_start_calls'], 'saturation must be detected before the native session_start spy');
             $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], 'saturation must create no session file');
 
             // Recovery: removing the foreign entries lets the same bounded
@@ -709,6 +710,7 @@ final class FrontControllerPipelineTest extends TestCase
             $this->assertNull($out['threw']);
             $this->assertSame(200, $out['status'], 'once the store fits the budget the pipeline recovers');
             $this->assertSame(1, $out['spy_calls']);
+            $this->assertSame(1, $out['session_start_calls'], 'the recovered request crosses the native start boundary exactly once');
             $this->assertCount(1, glob($sessionStorage . '/sess_*') ?: [], 'the recovered request starts its session');
         } finally {
             $this->cleanupTempDirs();
@@ -754,6 +756,7 @@ final class FrontControllerPipelineTest extends TestCase
             $this->assertSecurityHeaders($out['headers']);
             $this->assertSame(0, $out['spy_calls']);
             $this->assertFalse($out['session_active']);
+            $this->assertSame(0, $out['session_start_calls'], 'lock acquisition saturation must precede the native start spy');
             $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], 'lock saturation must prevent session_start');
 
             // Release: the next request acquires the lock, completes the
@@ -765,6 +768,7 @@ final class FrontControllerPipelineTest extends TestCase
             $this->assertNull($out['threw']);
             $this->assertSame(200, $out['status'], 'the pipeline recovers once the coordination lock is free');
             $this->assertSame(1, $out['spy_calls']);
+            $this->assertSame(1, $out['session_start_calls']);
             $this->assertCount(1, glob($sessionStorage . '/sess_*') ?: []);
         } finally {
             if (is_resource($lockHandle)) {
@@ -788,7 +792,7 @@ final class FrontControllerPipelineTest extends TestCase
             $sessionStorage = $this->tempDir();
             $workloadStorage = $this->tempDir();
             $override = $this->override($sessionStorage, $workloadStorage);
-            $override['session']['cleanup_batch'] = 1; // C=16: this store saturates cleanup
+            $override['session']['cleanup_batch'] = 1; // C=182: this store needs 208 and saturates cleanup
             $override['workload']['client_limit'] = 1; // one admission per window
             $override['workload']['window_seconds'] = 3600;
             for ($i = 0; $i < 10; $i++) {
@@ -1009,6 +1013,7 @@ final class FrontControllerPipelineTest extends TestCase
                 $this->assertSecurityHeaders($out['headers']);
                 $this->assertSame(0, $out['spy_calls'], "{$fault} must prevent controller execution");
                 $this->assertFalse($out['session_active'], "{$fault} must prevent an admitted active session");
+                $this->assertSame(0, $out['session_start_calls'], "{$fault} must be detected before the native session_start spy");
                 $remainingSessions = array_values(array_diff(glob($sessionStorage . '/sess_*') ?: [], [$expired]));
                 $this->assertSame([], $remainingSessions, "{$fault} must leave no newly created session file");
             }
@@ -1044,6 +1049,8 @@ final class FrontControllerPipelineTest extends TestCase
                 $this->assertSame($reason, $out['headers']['X-Session-Cleanup-Reason'] ?? null);
                 $this->assertSecurityHeaders($out['headers']);
                 $this->assertSame(0, $out['spy_calls']);
+                $expectedStarts = in_array($fault, ['lock_unlock', 'lock_close'], true) ? 1 : 0;
+                $this->assertSame($expectedStarts, $out['session_start_calls'], "{$fault}: acquisition faults precede start; release faults follow it");
                 $this->assertFalse($out['session_active'], "{$fault} must not leave an active session");
                 $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], "{$fault} must leave no session file");
             }
@@ -1055,27 +1062,31 @@ final class FrontControllerPipelineTest extends TestCase
     public function testEndToEndOperationBudgetBoundariesAndReservesOnline(): void
     {
         try {
-            // Hand-derived successful-path cost table (work units):
-            // validation 11; coordination acquire+release reserves 6;
-            // apply/start reserve 104 = revalidation 11 + status 1 + ini 28
-            // + conservative native session_start reserve 64. Fixed online
-            // work is therefore 121. Cleanup of the lock-only store costs 12
-            // (including the charged final read), so exact COMPLETE C = 133.
+            // Hand-derived ADR-0015 cost table (work units): previous fixed
+            // 121 + identity maximum 20 + native rollback maximum 19 +
+            // single-attempt rollback coordination lock 6 = fixed 166.
+            // Reserves total 149 before validation; validation brings this to
+            // 160 and initial coordination to 166. Lock-only cleanup costs 12,
+            // so exact COMPLETE C = 178. Every pre-start case also proves the
+            // actual native session_start spy was never called.
             $cases = [
-                // 121 - 1: after validation + apply reserve, 5 remains; the
-                // 6-unit lock/release package cannot begin, so no lock file.
-                ['budget' => 120, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => 'false', 'remaining' => 5, 'lock' => false, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'fresh' => true],
-                // Exact fixed 121: lock/release is reserved and the lock file
-                // is created, but cleanup cannot construct its iterator.
-                ['budget' => 121, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => 'false', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'fresh' => false],
-                // C-1 = 132: the lock entry is examined; the final END read
-                // is unaffordable. Release still succeeds (next case reuses
-                // the same store), and no ini setting/session is applied.
-                ['budget' => 132, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 1, 'end' => 'false', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'fresh' => false],
-                // C = 133: exact end-to-end COMPLETE, remaining zero.
-                ['budget' => 133, 'status' => 200, 'cleanup' => 'COMPLETE', 'reason' => null, 'examined' => 1, 'end' => 'true', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => false, 'sessions' => 1, 'spy' => 1, 'active' => true, 'fresh' => false],
-                // C+1 = 134 on a fresh lock-only store: one unit remains.
-                ['budget' => 134, 'status' => 200, 'cleanup' => 'COMPLETE', 'reason' => null, 'examined' => 1, 'end' => 'true', 'remaining' => 1, 'lock' => true, 'ini_unchanged' => false, 'sessions' => 1, 'spy' => 1, 'active' => true, 'fresh' => true],
+                // 148: apply 104 + identity 20 + rollback 19 leave 5; the
+                // 6-unit rollback lock cannot be reserved before validation.
+                ['budget' => 148, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => 'false', 'remaining' => 5, 'lock' => false, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'start' => 0, 'fresh' => true],
+                // 149: all new reserves fit exactly; validation cannot begin.
+                ['budget' => 149, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => 'false', 'remaining' => 0, 'lock' => false, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'start' => 0, 'fresh' => false],
+                // 160: reserves + validation fit; initial lock cannot begin.
+                ['budget' => 160, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => 'false', 'remaining' => 0, 'lock' => false, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'start' => 0, 'fresh' => false],
+                // 166: initial coordination fits and creates the lock file,
+                // but cleanup cannot construct its iterator.
+                ['budget' => 166, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => 'false', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'start' => 0, 'fresh' => false],
+                // C-1 = 177: the lock entry is examined; the final END read
+                // is unaffordable and no ini setting/session is applied.
+                ['budget' => 177, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 1, 'end' => 'false', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'start' => 0, 'fresh' => false],
+                // C = 178: exact end-to-end COMPLETE, remaining zero.
+                ['budget' => 178, 'status' => 200, 'cleanup' => 'COMPLETE', 'reason' => null, 'examined' => 1, 'end' => 'true', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => false, 'sessions' => 1, 'spy' => 1, 'active' => true, 'start' => 1, 'fresh' => false],
+                // C+1 = 179 on a fresh lock-only store: one unit remains.
+                ['budget' => 179, 'status' => 200, 'cleanup' => 'COMPLETE', 'reason' => null, 'examined' => 1, 'end' => 'true', 'remaining' => 1, 'lock' => true, 'ini_unchanged' => false, 'sessions' => 1, 'spy' => 1, 'active' => true, 'start' => 1, 'fresh' => true],
             ];
             $sessionStorage = null;
             $workloadStorage = null;
@@ -1105,6 +1116,7 @@ final class FrontControllerPipelineTest extends TestCase
                 $this->assertSecurityHeaders($out['headers']);
                 $this->assertSame($case['spy'], $out['spy_calls'], $label);
                 $this->assertSame($case['active'], $out['session_active'], $label);
+                $this->assertSame($case['start'], $out['session_start_calls'], $label . ': native session_start spy boundary');
                 $this->assertSame($case['ini_unchanged'], $out['session_ini_unchanged'], $label . ': budget exhaustion must not partially apply ini settings');
                 $this->assertCount($case['sessions'], glob($sessionStorage . '/sess_*') ?: [], $label);
                 $this->assertSame($case['lock'], is_file($sessionStorage . '/.cleanup.lock'), $label . ': lock side effect/reserve boundary');

@@ -33,8 +33,9 @@ return [
         'absolute_seconds' => 28800,
         'cleanup_batch' => 100,
         // Optional positive integer selecting the ONE end-to-end post-admission
-        // operation budget C. Null derives 121 fixed online units + batch × 16.
-        // This is not a separate validation/lock/cleanup budget (ADR-0014).
+        // operation budget C. Null derives 166 fixed online units + batch × 16,
+        // including identity/maximum-rollback reserves (ADR-0014/0015). This is
+        // not a separate validation/lock/cleanup/rollback budget.
         'operation_budget' => null,
         'cookie_secure' => true,
         'cookie_httponly' => true,

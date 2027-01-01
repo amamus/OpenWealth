@@ -20,8 +20,9 @@ use OpenWealth\Infrastructure\Session\SessionOperationException;
  * ONE SessionOperationBudget C begins immediately AFTER counter admission and
  * covers request-time validation, coordination acquire/attempts/sleeps/
  * releases, cleanup, apply revalidation/ini read-back, the conservative
- * session_start reserve, and every release. The entire apply/start package is
- * reserved before lock/cleanup side effects; lock release is reserved before
+ * session_start reserve, presented/post-start identity checks, the maximum
+ * rollback package, and every release. Those fixed packages are reserved
+ * before validation/lock/cleanup side effects; lock release is reserved before
  * fopen(). Budget exhaustion therefore cannot partially apply ini settings or
  * start a session. SATURATED and required I/O failures return a contained
  * localized 503 before the controller, with safe decision-point telemetry.
@@ -48,15 +49,39 @@ final class SessionBoundaryMiddleware
     {
         $budget = new SessionOperationBudget($this->config->operationBudget());
         try {
+            return $this->handleWithBudget($request, $next, $budget);
+        } finally {
+            // Response telemetry is captured at the decision point before
+            // these unused reserves are returned (ADR-0014/0015).
+            $budget->refundUnused('apply_start');
+            $budget->refundUnused(SessionOperationBudget::PACKAGE_IDENTITY);
+            $budget->refundUnused(SessionOperationBudget::PACKAGE_ROLLBACK);
+            $budget->refundUnused(SessionOperationBudget::PACKAGE_ROLLBACK_LOCK);
+        }
+    }
+
+    private function handleWithBudget(Request $request, callable $next, SessionOperationBudget $budget): Response
+    {
+        // Reserve the ENTIRE apply/start, identity and maximum rollback
+        // packages BEFORE validation, lock or cleanup side effects. Budget
+        // exhaustion is therefore detectable before apply/session_start.
+        if (!$budget->reserve('apply_start', SessionOperationBudget::applyStartOperations())) {
+            return $this->saturated('budget', $this->telemetry($budget, 'budget'));
+        }
+        if (!$budget->reserve(SessionOperationBudget::PACKAGE_IDENTITY, SessionOperationBudget::identityOperations())) {
+            return $this->saturated('budget', $this->telemetry($budget, 'budget'));
+        }
+        if (!$budget->reserve(SessionOperationBudget::PACKAGE_ROLLBACK, SessionOperationBudget::rollbackOperations())) {
+            return $this->saturated('budget', $this->telemetry($budget, 'budget'));
+        }
+        if (!$budget->reserve(SessionOperationBudget::PACKAGE_ROLLBACK_LOCK, SessionOperationBudget::lockOperations())) {
+            return $this->saturated('budget', $this->telemetry($budget, 'budget'));
+        }
+
+        try {
             $this->config->validateStorage($budget);
         } catch (SessionOperationException $e) {
             return $this->saturated($e->reason(), $this->telemetry($budget, $e->reason()));
-        }
-
-        // Reserve the ENTIRE apply/start package before lock or cleanup side
-        // effects. Telemetry is captured before the outer unused-reserve refund.
-        if (!$budget->reserve('apply_start', SessionOperationBudget::applyStartOperations())) {
-            return $this->saturated('budget', $this->telemetry($budget, 'budget'));
         }
 
         $lock = null;
@@ -129,9 +154,8 @@ final class SessionBoundaryMiddleware
             if (is_resource($lock) && !$released && is_string($releasePackage)) {
                 SessionCleanupLock::release($lock, $budget, $releasePackage);
             }
-            // Return response telemetry was already captured at the decision
-            // point. Only reserves never attempted are refunded here.
-            $budget->refundUnused('apply_start');
+            // The public wrapper refunds every unused reserve only after the
+            // response's decision-point telemetry has been captured.
         }
     }
 
