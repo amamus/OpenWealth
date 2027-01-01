@@ -44,6 +44,9 @@ return [
     'session.logout_failed' => 'Die Abmeldung konnte nicht sicher abgeschlossen werden. Bitte versuchen Sie es erneut.',
     'navigation.language' => 'Sprache',
     'navigation.language_switch' => 'Sprache wechseln',
+    // Slice 3C1: semantic layout labels (skip link + primary navigation).
+    'navigation.skip_to_content' => 'Zum Inhalt springen',
+    'navigation.primary' => 'Hauptnavigation',
     'locale.de-DE' => 'Deutsch',
     'locale.en-GB' => 'Englisch',
     'validation.locale_invalid' => 'Bitte wählen Sie eine unterstützte Sprache.',

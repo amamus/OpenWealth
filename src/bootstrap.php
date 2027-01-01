@@ -25,6 +25,7 @@ use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
 use OpenWealth\Http\RouteWorkload;
 use OpenWealth\Http\Router;
+use OpenWealth\Http\ViewRenderer;
 use OpenWealth\Infrastructure\I18n\LocaleNegotiator;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Input\JsonSnapshotCodec;
@@ -391,7 +392,9 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     $locales = new LocaleNegotiator($locale);
     $translator = new Translator($locales, $projectRoot . '/translations');
     $errorTemplate = $projectRoot . '/templates/error.php';
-    $pageTemplate = $projectRoot . '/templates/page.php';
+    // One shared contained renderer for the existing Translator graph (slice
+    // 3C1): home/logout pages and every error document render through it.
+    $renderer = new ViewRenderer($projectRoot . '/templates', $translator);
 
     $sessionMiddleware = new SessionMiddleware($sessionConfig);
     $csrfTokens = new CsrfTokenProvider();
@@ -442,27 +445,23 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         $workingStateBoundaryGuard
     );
 
-    $renderPage = static function (string $template, array $vars): string {
-        extract($vars, EXTR_SKIP);
-        ob_start();
-        require $template;
-        return (string)ob_get_clean();
-    };
-
-    $router = new Router(new NotFoundHandler($translator, $errorTemplate), $translator);
+    $router = new Router(new NotFoundHandler($translator, $errorTemplate, $renderer), $translator);
     // Fix round 2 (ADR-0011): routes declare explicit matched-route workload
     // metadata. Task 1 ships no calculation route; Tasks 4/8 declare
     // RouteWorkload::calculation($extractor) on every calculation method.
-    $router->add('GET', '/', static function (Request $request) use ($translator, $pageTemplate, $renderPage, $csrfTokens): Response {
-        $body = $renderPage($pageTemplate, [
+    $router->add('GET', '/', static function (Request $request) use ($translator, $renderer, $csrfTokens): Response {
+        $body = $renderer->render('layout.php', [
             'title' => $translator->trans('route.home.title'),
             'heading' => $translator->trans('route.home.heading'),
-            'locale' => $translator->locale(),
-            'csrfToken' => $csrfTokens->token(),
-            'languageLabel' => $translator->trans('navigation.language'),
-            'languageSwitchLabel' => $translator->trans('navigation.language_switch'),
-            'localeDeLabel' => $translator->trans('locale.de-DE'),
-            'localeEnLabel' => $translator->trans('locale.en-GB'),
+            'contentTemplate' => 'page.php',
+            'contentVariables' => [
+                'csrfToken' => $csrfTokens->token(),
+                'languageLabel' => $translator->trans('navigation.language'),
+                'languageSwitchLabel' => $translator->trans('navigation.language_switch'),
+                'localeDeLabel' => $translator->trans('locale.de-DE'),
+                'localeEnLabel' => $translator->trans('locale.en-GB'),
+                'locale' => $translator->locale(),
+            ],
         ]);
         return new Response(200, ['Content-Type' => 'text/html; charset=UTF-8'], $body);
     }, RouteWorkload::nonCalculation());
@@ -478,12 +477,15 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         }
         return new Response(303, ['Location' => '/'], '');
     }, RouteWorkload::nonCalculation());
-    $router->add('POST', '/logout', static function (Request $request) use ($sessionMiddleware, $translator, $pageTemplate, $renderPage): Response {
+    $router->add('POST', '/logout', static function (Request $request) use ($sessionMiddleware, $translator, $renderer): Response {
         $sessionMiddleware->destroyCurrentSession();
-        $body = $renderPage($pageTemplate, [
+        // Logout omits every form/token variable: no fresh token is issued
+        // after session destruction and no locale form is rendered.
+        $body = $renderer->render('layout.php', [
             'title' => $translator->trans('route.home.title'),
             'heading' => $translator->trans('route.logout.confirmation'),
-            'locale' => $translator->locale(),
+            'contentTemplate' => 'page.php',
+            'contentVariables' => [],
         ]);
         return new Response(200, ['Content-Type' => 'text/html; charset=UTF-8'], $body);
     }, RouteWorkload::nonCalculation());
@@ -512,7 +514,7 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         new WorkloadDescriptorValidator($kernelConfig, $translator),
         $router,
         new CsrfMiddleware($translator, $csrfTokens),
-        new ErrorController($translator, 500, $errorTemplate),
+        new ErrorController($translator, 500, $errorTemplate, $renderer),
         $csrfTokens,
         $translator
     );
@@ -592,7 +594,10 @@ function run(array $server, array $query, array $post, ?string $rawBody, string 
  * Never discloses the underlying throwable: no paths, class names, SQL,
  * secrets or stack traces. Every branch decorates the response with the
  * mandatory security/no-store headers; the last-resort branch needs no
- * configuration, dictionary or template at all.
+ * configuration, dictionary or template at all. When the shared ViewRenderer
+ * is safely available, error documents render through the contained layout
+ * path (slice 3C1); any renderer construction or rendering failure falls
+ * through to the next branch, ending at the fixed last-resort response.
  *
  * @param array<string, mixed>|null $config
  * @param array<string, mixed> $server
@@ -612,14 +617,29 @@ function safeErrorResponse(string $projectRoot, ?array $config, array $server, a
         $locales = new LocaleNegotiator($locale);
         $locales->beginRequest($request->header('Accept-Language'));
         $translator = new Translator($locales, $projectRoot . '/translations');
-        $response = (new ErrorController($translator, 500, $projectRoot . '/templates/error.php'))($request);
+        // Shared renderer when safely available (slice 3C1); construction or
+        // rendering failures are contained by the branch chain below, never
+        // reaching the caller as an uncontained error or diagnostic leak.
+        $renderer = null;
+        try {
+            $renderer = new ViewRenderer($projectRoot . '/templates', $translator);
+        } catch (\Throwable) {
+            $renderer = null;
+        }
+        $response = (new ErrorController($translator, 500, $projectRoot . '/templates/error.php', $renderer))($request);
         return (new SecurityHeadersMiddleware($config))->decorate($response, $request);
     } catch (\Throwable) {
         try {
             // Last-resort localized boundary: fixed locale, minimal safe
             // configuration (no redirect, canonical host localhost).
             $translator = new Translator('de-DE', $projectRoot . '/translations');
-            $response = (new ErrorController($translator, 500, $projectRoot . '/templates/error.php'))($request);
+            $renderer = null;
+            try {
+                $renderer = new ViewRenderer($projectRoot . '/templates', $translator);
+            } catch (\Throwable) {
+                $renderer = null;
+            }
+            $response = (new ErrorController($translator, 500, $projectRoot . '/templates/error.php', $renderer))($request);
             $fallbackConfig = [
                 'app' => ['canonical_host' => 'localhost'],
                 'security' => ['force_https' => false],

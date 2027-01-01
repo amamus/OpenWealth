@@ -44,6 +44,9 @@ return [
     'session.logout_failed' => 'Logout could not be completed safely. Please try again.',
     'navigation.language' => 'Language',
     'navigation.language_switch' => 'Switch language',
+    // Slice 3C1: semantic layout labels (skip link + primary navigation).
+    'navigation.skip_to_content' => 'Skip to content',
+    'navigation.primary' => 'Primary navigation',
     'locale.de-DE' => 'German',
     'locale.en-GB' => 'English',
     'validation.locale_invalid' => 'Please choose a supported language.',

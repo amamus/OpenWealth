@@ -577,6 +577,292 @@ final class ViewRendererTest extends TestCase
         }
     }
 
+    public function testLayoutTemplateExists(): void
+    {
+        // Clean behavioral RED before implementation: the semantic layout must
+        // exist at its production path (smoke pin for 3C1 consumers).
+        $templates = $this->templatesRoot();
+        $this->assertTrue(is_file($templates . '/layout.php'), 'layout template must exist');
+    }
+
+    public function testLayoutRendersCompleteSemanticDocumentWithContainedContent(): void
+    {
+        $renderer = $this->renderer($this->templatesRoot());
+        $output = $renderer->render('layout.php', [
+            'title' => 'Title <b>bold</b>',
+            'heading' => 'Heading <script>alert(1)</script>',
+            'contentTemplate' => 'error.php',
+            'contentVariables' => ['message' => 'Message & <i>italic</i>'],
+        ]);
+
+        // Complete document with UTF-8 and the mobile viewport.
+        $this->assertTrue(str_contains($output, '<!DOCTYPE html>'));
+        $this->assertTrue(str_contains($output, '<meta charset="UTF-8">'));
+        $this->assertTrue(str_contains($output, '<meta name="viewport" content="width=device-width, initial-scale=1">'));
+        // Renderer-locale lang and escaped title.
+        $this->assertTrue(str_contains($output, '<html lang="de-DE">'));
+        $this->assertTrue(str_contains($output, '<title>Title &lt;b&gt;bold&lt;/b&gt;</title>'));
+        // Translation-backed skip link to the main landmark.
+        $this->assertTrue(str_contains($output, '<a href="#main-content">Zum Inhalt springen</a>'));
+        // Semantic main landmark and exactly ONE escaped h1.
+        $this->assertTrue(str_contains($output, '<main id="main-content" tabindex="-1">'));
+        $this->assertSame(1, substr_count($output, '<h1>'), 'the document must have exactly one h1');
+        $this->assertTrue(str_contains($output, '<h1>Heading &lt;script&gt;alert(1)&lt;/script&gt;</h1>'));
+        // The contained content template renders INSIDE main, after the h1.
+        $this->assertTrue(str_contains($output, '<p>Message &amp; &lt;i&gt;italic&lt;/i&gt;</p>'));
+        $mainPos = strpos($output, '<main id="main-content"');
+        $h1Pos = strpos($output, '<h1>');
+        $contentPos = strpos($output, '<p>Message');
+        $this->assertTrue($mainPos !== false && $h1Pos !== false && $contentPos !== false);
+        $this->assertTrue($mainPos < $h1Pos && $h1Pos < $contentPos, 'content must render inside main after the h1');
+        // No raw markup from any variable survives.
+        $this->assertFalse(str_contains($output, '<script>'));
+        $this->assertFalse(str_contains($output, '<b>bold</b>'));
+    }
+
+    public function testLayoutLocaleSwitchingChangesLangAndSkipLinkOnNextRender(): void
+    {
+        $negotiator = new LocaleNegotiator('de-DE');
+        $renderer = new ViewRenderer($this->templatesRoot(), new Translator($negotiator, $this->translationsDir()));
+        $variables = [
+            'title' => 'T',
+            'heading' => 'H',
+            'contentTemplate' => 'error.php',
+            'contentVariables' => ['message' => 'M'],
+        ];
+        $snapshot = $variables;
+
+        $de = $renderer->render('layout.php', $variables);
+        $this->assertTrue(str_contains($de, '<html lang="de-DE">'));
+        $this->assertTrue(str_contains($de, '<a href="#main-content">Zum Inhalt springen</a>'));
+
+        // Switch the SHARED negotiator; the same renderer renders the new locale.
+        $negotiator->beginRequest('en-GB');
+        $en = $renderer->render('layout.php', $variables);
+        $this->assertTrue(str_contains($en, '<html lang="en-GB">'));
+        $this->assertTrue(str_contains($en, '<a href="#main-content">Skip to content</a>'));
+        $this->assertFalse(str_contains($en, 'Zum Inhalt springen'));
+        $this->assertSame($snapshot, $variables, 'layout render must not mutate input variables');
+        $this->assertSame(PHP_SESSION_NONE, session_status());
+
+        // The optional explicit locale variable wins over the renderer locale.
+        $override = $renderer->render('layout.php', $variables + ['locale' => 'de-DE']);
+        $this->assertTrue(str_contains($override, '<html lang="de-DE">'), 'explicit locale variable must win');
+    }
+
+    public function testLayoutHasNoRawHtmlContentChannel(): void
+    {
+        $renderer = $this->renderer($this->templatesRoot());
+        $output = $renderer->render('layout.php', [
+            'title' => 'T',
+            'heading' => 'H',
+            'content' => '<script>alert(1)</script>',
+            'contentTemplate' => 'error.php',
+            'contentVariables' => ['message' => 'M', 'content' => '<b>raw</b>'],
+        ]);
+        $this->assertFalse(str_contains($output, '<script>'), 'layout must never echo a raw content variable');
+        $this->assertFalse(str_contains($output, '<b>raw</b>'), 'content variables reach only the content template');
+        $this->assertTrue(str_contains($output, '<p>M</p>'));
+    }
+
+    public function testLayoutNestedContentFailureIsContainedWithCleanup(): void
+    {
+        $renderer = $this->renderer($this->templatesRoot());
+        $level = ob_get_level();
+        ob_start();
+        $exception = null;
+        try {
+            $renderer->render('layout.php', [
+                'title' => 'T',
+                'heading' => 'H',
+                'contentTemplate' => 'missing-content.php',
+                'contentVariables' => [],
+            ]);
+        } catch (\Throwable $e) {
+            $exception = $e;
+        }
+        $leaked = (string) ob_get_clean();
+        $this->assertSame($level, ob_get_level(), 'every buffer opened during nested render must be cleaned');
+        $this->assertTrue($exception instanceof \RuntimeException, 'nested content failure must be contained as RuntimeException');
+        if ($exception instanceof \RuntimeException) {
+            $this->assertSame('template rendering failed', $exception->getMessage(), 'only the fixed safe message may escape');
+        }
+        $this->assertSame('', $leaked, 'no partial document output may leak');
+    }
+
+    public function testLayoutNestedDiagnosticsAreContainedAndPreviousHandlerRestored(): void
+    {
+        // A content template that raises an unsuppressed diagnostic (here: an
+        // undefined contract variable inside error.php) inside the layout must
+        // be contained by the NESTED render, reach no other handler, and leave
+        // the previous error handler restored afterwards.
+        $renderer = $this->renderer($this->templatesRoot());
+        $spyErrors = [];
+        $this->installSpy($spyErrors);
+        $level = ob_get_level();
+        ob_start();
+        $exception = null;
+        try {
+            $renderer->render('layout.php', [
+                'title' => 'T',
+                'heading' => 'H',
+                'contentTemplate' => 'error.php',
+                'contentVariables' => [],
+            ]);
+        } catch (\Throwable $e) {
+            $exception = $e;
+        } finally {
+            restore_error_handler();
+        }
+        $leaked = (string) ob_get_clean();
+        $this->assertSame($level, ob_get_level(), 'every buffer opened during nested render must be cleaned');
+        $this->assertTrue($exception instanceof \RuntimeException, 'nested diagnostic must be contained as RuntimeException');
+        if ($exception instanceof \RuntimeException) {
+            $this->assertSame('template rendering failed', $exception->getMessage());
+        }
+        $this->assertSame([], $spyErrors, 'the previous handler must not observe the contained nested diagnostic');
+        $this->assertSame('', $leaked, 'no partial document output may leak');
+
+        // Restoration probe: the spy must be the active handler again.
+        $spyErrors = [];
+        $this->installSpy($spyErrors);
+        try {
+            trigger_error('post-render-probe', E_USER_NOTICE);
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertSame([E_USER_NOTICE], $spyErrors, 'previous handler must be restored after nested containment');
+    }
+
+    public function testLayoutNestedAllowlistedContractMessagePropagates(): void
+    {
+        // The fixed partial-contract channel must survive nesting: a slider
+        // contract rejection inside the layout propagates with its exact
+        // fixed message instead of being swallowed by containment.
+        $renderer = $this->renderer($this->templatesRoot());
+        $variables = $this->sliderVariables();
+        $variables['rangeName'] = 'rate';
+        $variables['numberName'] = 'rate';
+        try {
+            $renderer->render('layout.php', [
+                'title' => 'T',
+                'heading' => 'H',
+                'contentTemplate' => 'partials/slider-field.php',
+                'contentVariables' => $variables,
+            ]);
+            $this->fail('identical submitted names must be rejected inside the layout');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertSame('range and number submitted names must differ', $e->getMessage());
+        }
+    }
+
+    public function testPagePartialRendersLocaleFormInPrimaryNavigationWithoutDocumentWrappers(): void
+    {
+        $renderer = $this->renderer($this->templatesRoot());
+        $token = str_repeat('a', 64);
+        $output = $renderer->render('page.php', [
+            'csrfToken' => $token,
+            'languageLabel' => 'Sprache',
+            'languageSwitchLabel' => 'Sprache wechseln',
+            'localeDeLabel' => 'Deutsch',
+            'localeEnLabel' => 'Englisch',
+            'locale' => 'de-DE',
+        ]);
+
+        // Primary navigation landmark with the translation-backed label.
+        $this->assertTrue(str_contains($output, '<nav aria-label="Hauptnavigation">'));
+        // Existing locale form pins (Task 2 contract preserved exactly).
+        $this->assertTrue(str_contains($output, '<form method="post" action="/locale">'));
+        $this->assertTrue(str_contains($output, 'name="_csrf" value="' . $token . '"'));
+        $this->assertTrue(str_contains($output, '<label for="locale">Sprache</label>'));
+        $this->assertTrue(str_contains($output, '<button type="submit">Sprache wechseln</button>'));
+        $this->assertTrue(str_contains($output, '>Deutsch</option>'));
+        $this->assertTrue(str_contains($output, '>Englisch</option>'));
+        $this->assertTrue(str_contains($output, 'value="de-DE" selected="selected"'));
+        // Content partial: NO document/main/h1 wrappers of its own.
+        foreach (['<!DOCTYPE', '<html', '<head', '<body', '<main', '<h1', '<title'] as $wrapper) {
+            $this->assertFalse(str_contains($output, $wrapper), "page partial must not emit {$wrapper}");
+        }
+    }
+
+    public function testPagePartialOmitsFormAndNavigationWithoutTokenVariables(): void
+    {
+        // Logout shape: no form variables are passed, so no form, no token
+        // field and no navigation landmark may be rendered.
+        $renderer = $this->renderer($this->templatesRoot());
+        $output = $renderer->render('page.php', []);
+        $this->assertSame('', trim($output), 'page partial must emit nothing without form variables');
+        $this->assertFalse(str_contains($output, '<form'));
+        $this->assertFalse(str_contains($output, 'name="_csrf"'));
+        $this->assertFalse(str_contains($output, '<nav'));
+    }
+
+    public function testErrorPartialRendersEscapedMessageWithoutWrappers(): void
+    {
+        $renderer = $this->renderer($this->templatesRoot());
+        $output = $renderer->render('error.php', ['message' => 'Fehler <script>alert(1)</script> & Co']);
+        $this->assertTrue(str_contains($output, '<p>Fehler &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co</p>'));
+        $this->assertFalse(str_contains($output, '<script>'));
+        foreach (['<!DOCTYPE', '<html', '<head', '<body', '<main', '<h1', '<title', '<nav'] as $wrapper) {
+            $this->assertFalse(str_contains($output, $wrapper), "error partial must not emit {$wrapper}");
+        }
+    }
+
+    public function testProductionLayoutDocumentsRenderInBothLocales(): void
+    {
+        // Presentation smoke: the REAL layout + partials + dictionaries render
+        // the home and error documents in de-DE and en-GB through one shared
+        // renderer, without a session.
+        $negotiator = new LocaleNegotiator('de-DE');
+        $renderer = new ViewRenderer($this->templatesRoot(), new Translator($negotiator, $this->translationsDir()));
+
+        $homeVariables = static fn(ViewRenderer $r): array => [
+            'title' => $r->trans('route.home.title'),
+            'heading' => $r->trans('route.home.heading'),
+            'contentTemplate' => 'page.php',
+            'contentVariables' => [
+                'csrfToken' => str_repeat('b', 64),
+                'languageLabel' => $r->trans('navigation.language'),
+                'languageSwitchLabel' => $r->trans('navigation.language_switch'),
+                'localeDeLabel' => $r->trans('locale.de-DE'),
+                'localeEnLabel' => $r->trans('locale.en-GB'),
+                'locale' => $r->locale(),
+            ],
+        ];
+        $errorVariables = static fn(ViewRenderer $r): array => [
+            'title' => $r->trans('error.404.title'),
+            'heading' => $r->trans('error.404.title'),
+            'contentTemplate' => 'error.php',
+            'contentVariables' => ['message' => $r->trans('error.404.message')],
+        ];
+
+        $home = $renderer->render('layout.php', $homeVariables($renderer));
+        $this->assertTrue(str_contains($home, '<html lang="de-DE">'));
+        $this->assertTrue(str_contains($home, '<h1>Willkommen bei OpenWealth</h1>'));
+        $this->assertTrue(str_contains($home, 'Zum Inhalt springen'));
+        $this->assertTrue(str_contains($home, '<nav aria-label="Hauptnavigation">'));
+        $this->assertTrue(str_contains($home, '<label for="locale">Sprache</label>'));
+        $this->assertSame(1, substr_count($home, '<h1>'));
+
+        $error = $renderer->render('layout.php', $errorVariables($renderer));
+        $this->assertTrue(str_contains($error, '<h1>Seite nicht gefunden</h1>'));
+        $this->assertTrue(str_contains($error, 'Die angeforderte Seite existiert nicht oder wurde verschoben.'));
+        $this->assertSame(1, substr_count($error, '<h1>'));
+
+        $negotiator->beginRequest('en-GB');
+        $homeEn = $renderer->render('layout.php', $homeVariables($renderer));
+        $this->assertTrue(str_contains($homeEn, '<html lang="en-GB">'));
+        $this->assertTrue(str_contains($homeEn, '<h1>Welcome to OpenWealth</h1>'));
+        $this->assertTrue(str_contains($homeEn, 'Skip to content'));
+        $this->assertTrue(str_contains($homeEn, '<nav aria-label="Primary navigation">'));
+        $this->assertTrue(str_contains($homeEn, '<label for="locale">Language</label>'));
+
+        $errorEn = $renderer->render('layout.php', $errorVariables($renderer));
+        $this->assertTrue(str_contains($errorEn, '<h1>Page not found</h1>'));
+        $this->assertTrue(str_contains($errorEn, 'The requested page does not exist or has been moved.'));
+        $this->assertSame(PHP_SESSION_NONE, session_status(), 'rendering must not require a session');
+    }
+
     private function renderer(string $root): ViewRenderer
     {
         return new ViewRenderer($root, new Translator(new LocaleNegotiator('de-DE'), $this->translationsDir()));

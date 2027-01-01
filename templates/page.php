@@ -1,41 +1,36 @@
 <?php
 declare(strict_types=1);
 /**
- * Minimal page template for Task 1 routes and the Task 2 locale switch.
- * Task 3 replaces this with the accessible layout; all output is
- * context-encoded here. Logout omits every form variable and never issues a
- * fresh token after session destruction.
+ * Home/logout content partial (M2 Task 3 slice 3C1). Rendered inside
+ * layout.php through the shared ViewRenderer; emits NO document, <main> or
+ * <h1> wrappers of its own. The locale form is the primary navigation and
+ * carries a translation-backed aria-label. Logout passes no form variables,
+ * so no form, token field or navigation landmark is rendered and no fresh
+ * token is issued after session destruction. All dynamic values are escaped
+ * at their HTML context; no user-facing text is hardcoded.
  *
- * @var string $title
- * @var string $heading
- * @var string $locale
+ * Runs in the ViewRenderer method scope ($this = ViewRenderer).
+ *
  * @var string|null $csrfToken
  * @var string|null $languageLabel
  * @var string|null $languageSwitchLabel
  * @var string|null $localeDeLabel
  * @var string|null $localeEnLabel
+ * @var string|null $locale current locale for the selected option
  */
-?><!DOCTYPE html>
-<html lang="<?= htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') ?>">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title><?= htmlspecialchars($title, ENT_QUOTES, 'UTF-8') ?></title>
-</head>
-<body>
-<main>
-<h1><?= htmlspecialchars($heading, ENT_QUOTES, 'UTF-8') ?></h1>
-<?php if (isset($csrfToken, $languageLabel, $languageSwitchLabel, $localeDeLabel, $localeEnLabel)): ?>
+if (isset($csrfToken, $languageLabel, $languageSwitchLabel, $localeDeLabel, $localeEnLabel)) {
+    $currentLocale = isset($locale) && is_string($locale) ? $locale : $this->locale();
+    ?>
+<nav aria-label="<?= $this->escape($this->trans('navigation.primary')) ?>">
 <form method="post" action="/locale">
-<input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-<label for="locale"><?= htmlspecialchars($languageLabel, ENT_QUOTES, 'UTF-8') ?></label>
+<input type="hidden" name="_csrf" value="<?= $this->escape($csrfToken) ?>">
+<label for="locale"><?= $this->escape($languageLabel) ?></label>
 <select id="locale" name="locale">
-<option value="de-DE"<?= $locale === 'de-DE' ? ' selected="selected"' : '' ?>><?= htmlspecialchars($localeDeLabel, ENT_QUOTES, 'UTF-8') ?></option>
-<option value="en-GB"<?= $locale === 'en-GB' ? ' selected="selected"' : '' ?>><?= htmlspecialchars($localeEnLabel, ENT_QUOTES, 'UTF-8') ?></option>
+<option value="de-DE"<?= $currentLocale === 'de-DE' ? ' selected="selected"' : '' ?>><?= $this->escape($localeDeLabel) ?></option>
+<option value="en-GB"<?= $currentLocale === 'en-GB' ? ' selected="selected"' : '' ?>><?= $this->escape($localeEnLabel) ?></option>
 </select>
-<button type="submit"><?= htmlspecialchars($languageSwitchLabel, ENT_QUOTES, 'UTF-8') ?></button>
+<button type="submit"><?= $this->escape($languageSwitchLabel) ?></button>
 </form>
-<?php endif; ?>
-</main>
-</body>
-</html>
+</nav>
+<?php
+}
