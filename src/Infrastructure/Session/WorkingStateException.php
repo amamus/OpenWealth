@@ -10,6 +10,9 @@ final class WorkingStateException extends \RuntimeException
         'invalid_snapshot',
         'non_canonical_snapshot',
         'snapshot_too_large',
+        'revision_overflow',
+        'invalid_revision',
+        'invalid_client_sequence',
     ];
     private const OUTCOMES = ['REJECTED'];
 
