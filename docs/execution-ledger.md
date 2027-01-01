@@ -7,7 +7,9 @@
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
-worktree.
+worktree. Entries are chronological history: for M2 Task 1, **ADR-0014 and the round-4
+entries below are the current contract** and supersede earlier cleanup-only-budget,
+END-only-COMPLETE and pre-handle-token wording rather than silently re-scoping it.
 
 ## Milestone 1 tasks
 
@@ -362,7 +364,8 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   `bin/cleanup-sessions --max-work=B [--project-root=PATH]` — one bounded pass with the
   SAME validation/accounting/lock as online cleanup (lock logic extracted into shared
   `SessionCleanupLock`, used by both consumers). No cursor/seek/second store/planning
-  copies/scheduler/hosting claim. Exit 0 COMPLETE only after proven END (deletion cap
+  copies/scheduler/hosting claim. **Historical R3-5 wording, superseded by ADR-0014:**
+  exit 0 COMPLETE only after proven END (deletion cap
   unbounded so B is the only bound); exit 3 SATURATED (increase B and rerun — finite
   eventual recovery); exit 2 invalid invocation; exit 4 configuration error; exit 5 io
   error (implemented fail-closed, honestly labeled not deterministically triggerable on
@@ -394,3 +397,65 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   ini read-back mismatch branch are implemented fail-closed but not deterministically
   triggerable on PHP 8.6.1 CLI/macOS; PHP 8.3 runtime, real-SAPI behavior, Apache,
   cross-user/ACL, deployed php.ini locks and hosting properties remain UNVERIFIED.
+- **Slice R3-7 committed** (`7d49b45362b46954d0493b946521ddf77646532e` — final round-3
+  HEAD, correcting the stale R3-6 `ed7a49e804a884bf5dfa802d04632540f0f7069b` label):
+  the historical round-3 locked-entry cost table was corrected to 8 with refund and
+  pinned at C=16 SATURATED/C=17 COMPLETE by
+  `SessionBoundaryTest::testCleanupLockedEntryAccountingIsExact`. Mutation L killed and
+  restored. **Round-3 final suite: 165 tests/2735 assertions, exit 0**, warning scan 0;
+  the controller independently reproduced 165/2735 and all seven trailers. These are
+  historical R3-7 costs; round-4 cache-clear accounting below amends current boundaries.
+- **Slice R4-1 committed** (`dd4f5d4fe29ddeb2b6871e6f874e65a20be39936` — Risk A and
+  release Minor): failed required stat/filemtime/open/unlink/unlock/close can no longer
+  produce COMPLETE, online 200/successful session admission or CLI exit 0. Pre-start
+  failures map to SATURATED/io_* → contained localized 503 before apply/start and CLI
+  exit 3; expected fresh/foreign/locked/active preservation remains distinct. Portable
+  operation-boundary faults replace any cross-platform uchg requirement. Coordination
+  and per-file release returns are checked. Post-start coordination-release failure
+  returns 503 and rolls back observable session state; the transient post-start
+  limitation is explicit. RED: SessionBoundary 20/409 (2F), pipeline 19/421 (2F), CLI
+  6/87 (2F). GREEN: 20/437, 19/521, 6/132; full 170/2919 exit 0, stderr/adverse scan 0.
+- **Slice R4-2 committed** (`77abf4e1526510e691f8073d5c129eee0485d7ca` — Risk C): ONE
+  `SessionOperationBudget` cost table now covers post-admission validation,
+  coordination/attempts/sleeps/releases, cleanup/cache/stat operations, apply/ini
+  read-back, conservative start reserve and releases online and in CLI. Online fixed
+  cost 121 (validation 11 + coordination 6 + apply/start 104); CLI fixed 17 (no apply/
+  start). Default online C = 121 + cleanup_batch×16; optional operation_budget selects
+  the same C. Apply/start and release reserves precede side effects. Initial RED:
+  SessionBoundary 20/433 (1 intended interface error), pipeline 20/524 (1F), CLI 7/137
+  (1F); added cache-charge RED 20/419 (2F). GREEN: SessionBoundary 20/442, pipeline
+  20/611, CLI 7/187; full 172/3069 exit 0. Online 120/121/132/133/134 and CLI
+  10/16/28/29/30 prove reserve, final-read and exact C−1/C/C+1 boundaries with truthful
+  remaining_work and no partial ini/session on pre-start saturation. Native start uses
+  a documented conservative 64-unit reserve, not universal hardware measurement.
+- **Slice R4-3 committed** (`c2e5b3cc754a77deb29157bedca294e1ea1a5fa9` — native stat
+  adverse path): checked stat mode replaces ambiguous isFile handling at the same
+  one-unit stat cost. RED in each target because injected stat failure still produced
+  COMPLETE/200/exit 0: SessionBoundary 20/421 (1F), pipeline 20/554 (1F), CLI 7/158
+  (1F). GREEN: 20/448, 20/623, 7/193; full 172/3093 exit 0, stderr/adverse scan 0.
+- **Slice R4-4 committed** (`2981dda2cc27392bc681317b7496b709faa8d99b` — Risk B):
+  ADR-0014 expressly amends the old pre-handle createKernel()->csrfToken expectation.
+  One shared CsrfTokenProvider is injected into routes/controllers, middleware, boundary
+  and kernel; scope begins only after admission/session startup/expiry and exits in
+  finally. Pre/post-handle issuance fails closed without side effects; createKernel and
+  CsrfMiddleware::token never start a session. The manual-session CSRF harness and token
+  output hooks were replaced by full-pipeline workflows with local-only tokens and a
+  disclosure guard. RED: CSRF 4/28 (3F), pipeline 20/542 (2F). GREEN: CSRF 4/102,
+  pipeline 20/621; full **173 tests/3128 assertions, exit 0**, stderr/adverse scan 0.
+  Tests prove admitted in-controller issuance/binding, valid header/body POSTs,
+  cross-session rejection, logout/reuse, localization and pre/post-handle characterization.
+- **Round-4 documentation (this entry + ADR-0014):** ADR-0011/0013 and the task addendum
+  now record the explicit token/budget/COMPLETE amendments; ADR-0012 was reviewed and
+  needs no HMAC change. The R3 report's final SHA is corrected to 7d49b453 and its old
+  contract statements are labeled historical. **Round-4 Minor 1 release returns:**
+  FIXED in R4-1/R4-3. **Round-4 Minor 2 stale evidence:** FIXED by the R3-7 entry above
+  and the R3 report correction. **Original Minor 5 optional publicRoot:** EXPLICITLY
+  DEFERRED — the addendum-pinned five-argument legacy constructor remains compatible;
+  the composition root always supplies the public root, so only direct legacy consumers
+  are exposed and changing that signature is outside the reviewed Task 1 rulings.
+- **Round-4 unverified/excluded:** PHP 8.3 runtime, real SAPI, Apache, host ini locks,
+  cross-user/ACL, trusted proxies, deployed HMAC entropy, Task 4/8 canonical extractors,
+  arbitrary external mutation, universal hardware-level native-I/O measurement and
+  remote/disk-exhaustion exploitability. No automatic recovery, scheduler, hosting or
+  production-readiness claim. Task 2 remains blocked pending controller verification
+  and fresh independent re-review; no push, merge or subagents.

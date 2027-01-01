@@ -47,17 +47,18 @@ const DEV_WORKLOAD_HASH_KEY = WorkloadHashKey::DEVELOPMENT_KEY;
 const REFUSED_PUBLIC_HASH_KEYS = WorkloadHashKey::REFUSED_PUBLIC_KEYS;
 
 /**
- * Composition root (M2 Task 1; pipeline reordered in fix round 2, ADR-0011,
- * and in fix round 3, Risk A / ADR-0013).
+ * Composition root (M2 Task 1; ADR-0011, ADR-0013 and ADR-0014).
  * Exact order: config/autoload → bounded raw-body read (precedes admission;
  * admission does not precede literally all work) → every-request counter
- * admission (outermost kernel stage, before ANY session side effect) →
- * bounded pre-session cleanup under the same-store coordination lock →
- * session_start + session expiry → security headers/HTTPS redirect →
- * request limits (owns JSON decoding at the configured depth; its
- * rejections return at that stage and do NOT reach routing) → router
- * (matching 404/405 first, then matched-route descriptor validation, then
- * CSRF) → controller. Composition failures are contained by
+ * admission (outermost kernel stage, before ANY session side effect) → ONE
+ * shared end-to-end pre-session budget covering validation/coordination/
+ * cleanup/apply-start/releases → session_start + session expiry → admitted
+ * CSRF request scope → security headers/HTTPS redirect → request limits
+ * (owns JSON decoding at the configured depth; its rejections return at that
+ * stage and do NOT reach routing) → router (matching 404/405 first, then
+ * matched-route descriptor validation, then CSRF validation) → controller.
+ * Form token issuance is available only inside that admitted controller scope.
+ * Composition failures are contained by
  * safeErrorResponse(); pipeline throwables by the kernel boundary, which
  * decorates every error response with the mandatory security headers.
  */
@@ -451,9 +452,9 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
  * Application entry: build the request from globals, run the pipeline, and
  * return the response.
  *
- * Exact order (fix round 3, Risk A / ADR-0013 — this list is the
- * authoritative statement; earlier wording claiming that request-limit
- * rejections "flow through routing" was false and is removed):
+ * Exact order (ADR-0011/0013/0014 — this list is the authoritative
+ * statement; earlier wording claiming that request-limit rejections "flow
+ * through routing" was false and is removed):
  *   1. configuration load/merge and fail-closed composition validation
  *      (no side effects),
  *   2. BOUNDED raw-body read (at most http.max_body_bytes + 1 bytes) — this
@@ -461,18 +462,21 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
  *      work,
  *   3. exactly ONE counter admission (WorkloadLimitMiddleware, outermost
  *      kernel stage) — before ANY session side effect,
- *   4. bounded PRE-SESSION cleanup under the same-store coordination lock
- *      (SessionBoundaryMiddleware; explicit COMPLETE/SATURATED semantics),
- *   5. session_start + session expiry (idle/absolute),
+ *   4. ONE shared end-to-end PRE-SESSION budget C covering validation,
+ *      coordination, cleanup, apply/ini read-back, start reserve and releases
+ *      (SessionBoundaryMiddleware; failure-aware COMPLETE/SATURATED semantics),
+ *   5. session_start + session expiry (idle/absolute) → admitted CSRF scope,
  *   6. HTTPS enforcement redirect,
  *   7. request limits (size before parse, configured-depth JSON decode) —
  *      these rejections return at this stage and do NOT reach routing,
  *   8. route matching (404/405) → matched-route descriptor validation →
- *      CSRF → controller.
+ *      CSRF validation → controller (token issuance only inside this scope).
  *
- * A request rejected at admission (429/503) or by cleanup saturation creates
- * NO session file and performs NO cleanup. Any composition or pipeline
- * failure is contained by the safe outer boundary: a decorated, localized
+ * A request rejected at admission (429/503) creates NO session file and performs
+ * NO session cleanup. Pre-start saturation/I/O failure creates no session file and
+ * no controller call; cleanup work already performed is charged and reported
+ * truthfully. Any composition or pipeline failure is contained by the safe outer
+ * boundary: a decorated, localized
  * 500 that discloses no paths, class names, SQL or stack traces.
  *
  * @param array<string, mixed> $server

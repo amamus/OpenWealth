@@ -24,6 +24,12 @@ namespace OpenWealth\Infrastructure\Session;
  * cleanup is application-owned and deterministic. There is no silent fallback
  * to any other location.
  *
+ * Admitted online/CLI callers pass ONE shared SessionOperationBudget. apply()
+ * spends the pre-reserved apply_start package (revalidation, ini read-back and
+ * conservative native start reserve); operationBudget() defaults to 121 fixed
+ * online units + cleanup_batch × 16, or the optional same-C override (ADR-0014).
+ * Composition-only validation without a budget remains the pre-admission prefix.
+ *
  * Missing keys fall back to the documented technical defaults below; these
  * are abuse-prevention defaults, not financial-policy advice.
  */

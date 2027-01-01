@@ -12,25 +12,27 @@ use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
 
 /**
- * The HTTP kernel (M2 Task 1; pipeline reordered in fix round 2, ADR-0011,
- * and in fix round 3, Risk A / ADR-0013).
+ * The HTTP kernel (M2 Task 1; ADR-0011, ADR-0013 and ADR-0014).
  *
  * Pipeline order (outer to inner):
  *   WorkloadLimitMiddleware — EVERY-REQUEST admission, OUTERMOST: exactly
  *     one counter consume before ANY session side effect or rejection below
  *     (its own 429/503 rejections are decorated here)
- *   → SessionBoundaryMiddleware — bounded PRE-SESSION cleanup under the
- *     same-store coordination lock, then session_start, then session expiry
- *     (its SATURATED 503 rejections are decorated here; a saturation or
- *     admission rejection prevents session_start entirely)
+ *   → SessionBoundaryMiddleware — ONE shared end-to-end PRE-SESSION budget for
+ *     validation/coordination/cleanup/apply-start/releases, then session_start,
+ *     session expiry and the admitted CSRF request scope (its SATURATED 503
+ *     rejections are decorated here; pre-start saturation or admission rejection
+ *     prevents session_start entirely)
  *   → SecurityHeadersMiddleware (HTTPS redirect + decoration)
  *   → RequestLimitMiddleware (bounded size/depth/JSON, size before parse)
  *   → Router::dispatch — matching produces 404/405 BEFORE the hook; the hook
  *     runs matched-route descriptor validation (WorkloadDescriptorValidator)
- *     then CSRF, then the controller
+ *     then CSRF validation, then the controller (which may issue a token through
+ *     the injected provider only inside this admitted request scope)
  *
  * The session is therefore initialised INSIDE the pipeline — after
- * admission, before CSRF — never at composition time. Any Throwable inside
+ * admission, before CSRF — never at composition time. Pre-handle and post-handle
+ * token issuance fail closed without side effects. Any Throwable inside
  * the pipeline becomes a safe localized error response; Task 1 deliberately
  * writes no logs (logging policy arrives with M8).
  */
