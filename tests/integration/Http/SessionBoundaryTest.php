@@ -548,9 +548,10 @@ final class SessionBoundaryTest extends TestCase
      * documented in SessionCleanup's docblock):
      *   empty store      = construct 1 + rewind 1 + 2 dots x 3 + final valid 1 = 9
      *   + 1 foreign file = 9 + (valid 1 + current 1 + next 1)              = 12
-     *   + 1 expired file = 12 + (isFile 1 + filemtime 1 + open 1 + close
-     *                       reserve 1 + lock 1 + unlock reserve 1 + recheck
-     *                       stat 1 + unlink 1)                            = 20
+     *   + 1 expired file = 12 + (isFile 1 + clearstatcache 1 + filemtime 1
+     *                       + open 1 + close reserve 1 + lock 1 + unlock
+     *                       reserve 1 + recheck clearstatcache 1 + recheck
+     *                       stat 1 + unlink 1)                           = 22
      * C-1 must SATURATE at the END-proving read (end_proven false); C must
      * COMPLETE with remaining_work 0; C+1 must COMPLETE with remaining_work 1.
      */
@@ -598,14 +599,14 @@ final class SessionBoundaryTest extends TestCase
             unlink($storage . '/foreign.txt');
             clearstatcache();
 
-            // --- One expired session file: total cost 20 (deletion_cap 10). ---
+            // --- One expired session file: total cost 22 (deletion_cap 10). ---
             $old = time() - self::ABSOLUTE_SECONDS - 3600;
             $expired = $storage . '/sess_boundary1';
             file_put_contents($expired, 'expired');
             touch($expired, $old);
             clearstatcache();
 
-            $c = $run(19); // C-1: the file is deleted but END cannot be proven
+            $c = $run(21); // C-1: the file is deleted but END cannot be proven
             $this->assertSame('SATURATED', $c['status'] ?? null);
             $this->assertFalse($c['end_proven'] ?? true, 'even after a deletion, C-1 cannot prove END');
             $this->assertSame(1, $c['removed'] ?? null, 'the deletion itself was afforded and performed');
@@ -615,7 +616,7 @@ final class SessionBoundaryTest extends TestCase
             file_put_contents($expired, 'expired');
             touch($expired, $old);
             clearstatcache();
-            $c = $run(20); // C
+            $c = $run(22); // C
             $this->assertSame('COMPLETE', $c['status'] ?? null);
             $this->assertTrue($c['end_proven'] ?? false);
             $this->assertSame(1, $c['removed'] ?? null);
@@ -627,14 +628,13 @@ final class SessionBoundaryTest extends TestCase
     }
 
     /**
-     * Fix round 3 (operation accounting, locked path): a locked expired entry
-     * costs exactly 8 work units (unlock reserve refunded; 9 without) — with
-     * the 9-unit store overhead (construct 1 + rewind 1 + 2 dots x 3 + final
-     * valid 1) a single-locked-entry store needs exactly 17: C=16 must
-     * saturate before the END-proving final read, C=17 must complete with the
-     * entry counted as locked and untouched. Single non-dot entry, so the
-     * totals are readdir-order independent. (Cost table corrected against
-     * empirical measurement: locked expired = 8 with the refund.)
+     * Fix round 4 (operation accounting, locked path): a locked expired entry
+     * costs exactly 9 work units including its initial clearstatcache (unlock
+     * reserve refunded; 10 without). It fails before the under-lock recheck,
+     * so only one cache clear is charged. With the 9-unit store overhead a
+     * single-locked-entry store needs exactly 18: C=17 saturates before the
+     * END-proving final read; C=18 completes with the entry counted and
+     * untouched. Single non-dot entry, so totals are readdir-order independent.
      */
     public function testCleanupLockedEntryAccountingIsExact(): void
     {
@@ -651,9 +651,9 @@ final class SessionBoundaryTest extends TestCase
             $this->assertTrue(flock($lockHandle, LOCK_EX | LOCK_NB), 'the test process must hold the entry lock');
             clearstatcache();
 
-            // C-1 = 16: the END-proving final read is unaffordable -> SATURATED.
+            // C-1 = 17: the END-proving final read is unaffordable -> SATURATED.
             $out = $this->runHarness($this->job($root, $config, [
-                'action' => 'cleanup', 'max_work' => 16, 'deletion_cap' => 10,
+                'action' => 'cleanup', 'max_work' => 17, 'deletion_cap' => 10,
             ]));
             $this->assertNull($out['threw']);
             $c = $out['cleanup'] ?? null;
@@ -665,9 +665,9 @@ final class SessionBoundaryTest extends TestCase
             $this->assertSame(0, $c['removed'] ?? null);
             $this->assertTrue(is_file($file), 'the locked file is never touched');
 
-            // C = 17: exact fit -> COMPLETE with proven END, entry still untouched.
+            // C = 18: exact fit -> COMPLETE with proven END, entry still untouched.
             $out = $this->runHarness($this->job($root, $config, [
-                'action' => 'cleanup', 'max_work' => 17, 'deletion_cap' => 10,
+                'action' => 'cleanup', 'max_work' => 18, 'deletion_cap' => 10,
             ]));
             $this->assertNull($out['threw']);
             $c = $out['cleanup'] ?? null;
@@ -844,8 +844,8 @@ final class SessionBoundaryTest extends TestCase
             }
             clearstatcache();
 
-            // Small budget (batch 10 × 16 work units = 160): a full pass over
-            // this store costs ~1664 work units, so every capped pass must
+            // Small direct-cleanup budget (160): a full pass over this store
+            // costs roughly two thousand work units, so every capped pass must
             // exhaust the budget long before END can be proven. APFS readdir
             // order is hash-based (NOT creation order), so WHICH entries a
             // capped pass reaches is not deterministic — all assertions here
@@ -867,7 +867,7 @@ final class SessionBoundaryTest extends TestCase
                 $expiredAfter = count(glob($storage . '/sess_expired*') ?: []);
                 $this->assertSame($expiredBefore - $expiredAfter, $c['removed'] ?? null, "pass {$pass}: removed telemetry must match actual deletions");
                 $this->assertSame(100, count(glob($storage . '/sess_fresh*') ?: []), "pass {$pass}: fresh files untouched");
-                // At most floor((160-9)/11) = 13 expired files can be removed
+                // At most floor((160-9)/13) = 11 expired files can be removed
                 // within C=160, so the tail can never be fully consumed by a
                 // capped pass — saturation, not silent completion, is the only
                 // truthful outcome.
@@ -939,34 +939,52 @@ final class SessionBoundaryTest extends TestCase
     }
 
     /**
-     * Fix round 3 (re-review Minor 3): the cleanup operation budget C is
-     * derived as cleanup_batch × WORK_UNITS_PER_ENTRY with checked
-     * multiplication — the largest safe batch is accepted with an exact
-     * product, one more is refused at configuration validation.
+     * Fix round 4 (Risk C): one end-to-end operation budget C defaults to
+     * 121 fixed online units + cleanup_batch × 16, with checked arithmetic.
+     * The optional operation_budget override selects that same C; it never
+     * creates separate validation, lock, cleanup, or deletion budgets.
      */
-    public function testCleanupMaxWorkArithmeticIsChecked(): void
+    public function testOperationBudgetArithmeticIsChecked(): void
     {
         $root = $this->makeProjectRoot();
         $storage = $root . '/storage/sessions';
         try {
-            $units = \OpenWealth\Infrastructure\Session\SessionCleanup::WORK_UNITS_PER_ENTRY;
-            $maxSafe = intdiv(PHP_INT_MAX, $units);
+            // Independent literal cost model: 121 fixed online units plus 16
+            // headroom units per cleanup-batch unit. The optional override is
+            // the SAME end-to-end C, not a second validation/lock budget.
+            $units = 16;
+            $fixed = 121;
+            $maxSafe = intdiv(PHP_INT_MAX - $fixed, $units);
 
             $config = $this->validConfig($storage);
             $config['session']['cleanup_batch'] = $maxSafe;
             $cfg = \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($config, $root, $root . '/public');
-            $this->assertSame($maxSafe * $units, $cfg->cleanupMaxWork(), 'exact checked multiplication at the boundary');
+            $this->assertSame($fixed + $maxSafe * $units, $cfg->operationBudget(), 'exact checked fixed+product arithmetic at the boundary');
 
             $config['session']['cleanup_batch'] = $maxSafe + 1;
             $this->assertThrows(
                 static fn() => \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($config, $root, $root . '/public'),
                 \InvalidArgumentException::class,
-                'a cleanup_batch whose budget multiplication would overflow must be refused'
+                'a cleanup_batch whose end-to-end budget arithmetic would overflow must be refused'
             );
 
             $default = \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($this->validConfig($storage), $root, $root . '/public');
-            $this->assertSame(self::CLEANUP_BATCH * $units, $default->cleanupMaxWork(), 'the default budget derives from the default batch');
-            $this->assertSame(self::CLEANUP_BATCH, $default->cleanupBatch(), 'the deletion cap is independent of the work budget');
+            $this->assertSame(1721, $default->operationBudget(), 'default C = 121 + 100×16');
+            $this->assertSame(self::CLEANUP_BATCH, $default->cleanupBatch(), 'the deletion cap remains independent of C');
+
+            $override = $this->validConfig($storage);
+            $override['session']['operation_budget'] = 133;
+            $configured = \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($override, $root, $root . '/public');
+            $this->assertSame(133, $configured->operationBudget(), 'the optional override selects the same single end-to-end C');
+            $this->assertSame(self::CLEANUP_BATCH, $configured->cleanupBatch(), 'override does not create a separate deletion budget');
+            foreach ([0, -1, '133'] as $invalid) {
+                $override['session']['operation_budget'] = $invalid;
+                $this->assertThrows(
+                    static fn() => \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($override, $root, $root . '/public'),
+                    \InvalidArgumentException::class,
+                    'operation_budget must be a positive integer'
+                );
+            }
         } finally {
             $this->removeTree($root);
         }

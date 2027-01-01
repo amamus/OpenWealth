@@ -10,22 +10,26 @@ use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Session\SessionCleanup;
 use OpenWealth\Infrastructure\Session\SessionCleanupLock;
 use OpenWealth\Infrastructure\Session\SessionConfig;
+use OpenWealth\Infrastructure\Session\SessionOperationBudget;
+use OpenWealth\Infrastructure\Session\SessionOperationException;
 
 /**
- * Pre-session boundary stage (M2 Task 1, fix round 3 — Risk A + Important 3,
- * ADR-0013): bounded cleanup BEFORE session_start, serialized with it.
+ * Admitted pre-session boundary (M2 Task 1 fix rounds 3–4 / ADR-0013/0014).
  *
- * Pipeline position (outer to inner): every-request counter admission →
- * THIS stage → HTTPS enforcement → request limits → route matching →
- * descriptor validation → CSRF → controller. Admission therefore precedes
- * ALL session side effects. SATURATED cleanup, required I/O failure, or lock
- * failure produces a contained localized 503 and never reaches the controller.
+ * ONE SessionOperationBudget C begins immediately AFTER counter admission and
+ * covers request-time validation, coordination acquire/attempts/sleeps/
+ * releases, cleanup, apply revalidation/ini read-back, the conservative
+ * session_start reserve, and every release. The entire apply/start package is
+ * reserved before lock/cleanup side effects; lock release is reserved before
+ * fopen(). Budget exhaustion therefore cannot partially apply ini settings or
+ * start a session. SATURATED and required I/O failures return a contained
+ * localized 503 before the controller, with safe decision-point telemetry.
  *
  * The coordination lock is held across cleanup + session_start. A release
  * failure after startup is contained as 503 and the just-started session is
- * destroyed/closed before the response; this is a rollback of observable
- * state, not a claim that the release failure happened before session_start.
- * No safety is claimed under arbitrary EXTERNAL mutation of the store.
+ * destroyed/closed; this rolls back observable state but is not a claim that
+ * the release failed before startup. No arbitrary-external-mutation,
+ * real-SAPI, Apache, cross-user/ACL, or hosting claim is made.
  */
 final class SessionBoundaryMiddleware
 {
@@ -39,45 +43,81 @@ final class SessionBoundaryMiddleware
 
     public function handle(Request $request, callable $next): Response
     {
-        // Re-validate the store boundary at request time (fail closed).
-        $this->config->validateStorage();
-
-        $acquisition = SessionCleanupLock::acquire($this->config->storagePath());
-        $lock = $acquisition['handle'];
-        if ($lock === null) {
-            return $this->saturated($acquisition['reason'] ?? 'lock');
+        $budget = new SessionOperationBudget($this->config->operationBudget());
+        try {
+            $this->config->validateStorage($budget);
+        } catch (SessionOperationException $e) {
+            return $this->saturated($e->reason(), $this->telemetry($budget, $e->reason()));
         }
 
+        // Reserve the ENTIRE apply/start package before lock or cleanup side
+        // effects. Telemetry is captured before the outer unused-reserve refund.
+        if (!$budget->reserve('apply_start', SessionOperationBudget::applyStartOperations())) {
+            return $this->saturated('budget', $this->telemetry($budget, 'budget'));
+        }
+
+        $lock = null;
+        $releasePackage = null;
+        $released = false;
         $result = null;
         $response = null;
         $throwable = null;
         try {
-            $result = $this->cleanup->run($this->config->cleanupMaxWork(), $this->config->cleanupBatch());
-            if ($result['status'] !== SessionCleanup::STATUS_COMPLETE) {
-                // END plus failed required I/O is still SATURATED, never success.
-                $response = $this->saturated($result['reason'] ?? 'io_error', $result);
+            $acquisition = SessionCleanupLock::acquire($this->config->storagePath(), $budget);
+            $lock = $acquisition['handle'];
+            $releasePackage = $acquisition['release_package'];
+            if ($lock === null) {
+                $reason = $acquisition['reason'] ?? 'lock';
+                $response = $this->saturated($reason, $this->telemetry($budget, $reason, $acquisition['io_failures']));
             } else {
-                // session_start while still holding the coordination lock.
-                $this->config->apply();
+                try {
+                    $result = $this->cleanup->runWithBudget($budget, $this->config->cleanupBatch());
+                    if ($result['status'] !== SessionCleanup::STATUS_COMPLETE) {
+                        $response = $this->saturated($result['reason'] ?? 'io_error', $result);
+                    } else {
+                        // Spend the pre-reserved apply/start package while still
+                        // holding the coordination lock.
+                        $this->config->apply($budget);
+                    }
+                } catch (SessionOperationException $e) {
+                    $response = $this->saturated(
+                        $e->reason(),
+                        is_array($result) ? $result : $this->telemetry($budget, $e->reason())
+                    );
+                } catch (\Throwable $e) {
+                    $throwable = $e;
+                }
+
+                $release = SessionCleanupLock::release($lock, $budget, (string)$releasePackage);
+                $released = true;
+                if ($release['reason'] !== null) {
+                    $this->rollbackStartedSession();
+                    $reason = $release['reason'];
+                    $response = $this->saturated(
+                        $reason,
+                        is_array($result) ? $result : $this->telemetry($budget, $reason, $release['io_failures'])
+                    );
+                    $throwable = null;
+                }
             }
-        } catch (\Throwable $e) {
-            $throwable = $e;
-        }
 
-        $release = SessionCleanupLock::release($lock);
-        if ($release['reason'] !== null) {
-            $this->rollbackStartedSession();
-            return $this->saturated($release['reason'], is_array($result) ? $result : null);
-        }
-        if ($throwable !== null) {
-            throw $throwable;
-        }
-        if ($response instanceof Response) {
-            return $response;
-        }
+            if ($throwable !== null) {
+                throw $throwable;
+            }
+            if ($response instanceof Response) {
+                return $response;
+            }
 
-        // Session expiry (idle/absolute) on the now-active session.
-        return $this->sessions->handle($request, $next);
+            $response = $this->sessions->handle($request, $next);
+            return $this->complete($response, is_array($result) ? $result : $this->telemetry($budget, null));
+        } finally {
+            if (is_resource($lock) && !$released && is_string($releasePackage)) {
+                SessionCleanupLock::release($lock, $budget, $releasePackage);
+            }
+            // Return response telemetry was already captured at the decision
+            // point. Only reserves never attempted are refunded here.
+            $budget->refundUnused('apply_start');
+        }
     }
 
     private function rollbackStartedSession(): void
@@ -98,21 +138,44 @@ final class SessionBoundaryMiddleware
     }
 
     /**
-     * Contained, localized 503 for every saturation path (stable technical
-     * code; the message comes only from the external de/en dictionaries).
-     * Operation telemetry contains no paths, session IDs or user data.
-     *
-     * @param array<string, mixed>|null $result
+     * @return array{status: string, reason: ?string, examined: int, removed: int, delete_failures: int, io_failures: int, locked: int, end_proven: bool, remaining_work: int, max_work: int}
      */
-    private function saturated(string $reason, ?array $result = null): Response
+    private function telemetry(SessionOperationBudget $budget, ?string $reason, int $ioFailures = 0): array
     {
-        $response = ErrorResponse::localized(503, 'session.cleanup_saturated', $this->translator)
-            ->withHeader('X-Session-Cleanup-Reason', $reason);
-        if ($result !== null) {
-            $response = $response
-                ->withHeader('X-Session-Cleanup-Remaining-Work', (string)$result['remaining_work'])
-                ->withHeader('X-Session-Cleanup-Max-Work', (string)$result['max_work']);
-        }
-        return $response;
+        return [
+            'status' => $reason === null ? SessionCleanup::STATUS_COMPLETE : SessionCleanup::STATUS_SATURATED,
+            'reason' => $reason,
+            'examined' => 0,
+            'removed' => 0,
+            'delete_failures' => 0,
+            'io_failures' => $ioFailures,
+            'locked' => 0,
+            'end_proven' => false,
+            'remaining_work' => $budget->remainingWork(),
+            'max_work' => $budget->maxWork(),
+        ];
+    }
+
+    /** @param array<string, mixed> $result */
+    private function saturated(string $reason, array $result): Response
+    {
+        return ErrorResponse::localized(503, 'session.cleanup_saturated', $this->translator)
+            ->withHeader('X-Session-Cleanup-Status', SessionCleanup::STATUS_SATURATED)
+            ->withHeader('X-Session-Cleanup-Reason', $reason)
+            ->withHeader('X-Session-Cleanup-Examined', (string)$result['examined'])
+            ->withHeader('X-Session-Cleanup-End-Proven', $result['end_proven'] ? 'true' : 'false')
+            ->withHeader('X-Session-Cleanup-Remaining-Work', (string)$result['remaining_work'])
+            ->withHeader('X-Session-Cleanup-Max-Work', (string)$result['max_work']);
+    }
+
+    /** @param array<string, mixed> $result */
+    private function complete(Response $response, array $result): Response
+    {
+        return $response
+            ->withHeader('X-Session-Cleanup-Status', SessionCleanup::STATUS_COMPLETE)
+            ->withHeader('X-Session-Cleanup-Examined', (string)$result['examined'])
+            ->withHeader('X-Session-Cleanup-End-Proven', $result['end_proven'] ? 'true' : 'false')
+            ->withHeader('X-Session-Cleanup-Remaining-Work', (string)$result['remaining_work'])
+            ->withHeader('X-Session-Cleanup-Max-Work', (string)$result['max_work']);
     }
 }

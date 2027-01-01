@@ -668,9 +668,9 @@ final class FrontControllerPipelineTest extends TestCase
     }
 
     /**
-     * Fix round 3 (Important 3, clarified contract / ADR-0013): when the
-     * bounded pre-session cleanup pass exhausts its operation budget before
-     * proven END, the request is rejected with a contained, localized 503
+     * Fix rounds 3–4 (ADR-0013/0014): when the shared end-to-end budget is
+     * exhausted before proven END, the request is rejected with a contained,
+     * localized 503
      * carrying the mandatory headers — BEFORE session_start, so no session
      * file is created and the controller never runs. Once the store fits the
      * budget again, the pipeline recovers.
@@ -681,9 +681,9 @@ final class FrontControllerPipelineTest extends TestCase
             $sessionStorage = $this->tempDir();
             $workloadStorage = $this->tempDir();
             $override = $this->override($sessionStorage, $workloadStorage);
-            // C = cleanup_batch × 16 = 16 work units: a complete pass over
-            // this store (11 foreign entries including the coordination
-            // lock) costs ~43 work units and can never prove END within C.
+            // Default C = 121 fixed + 1×16 = 137. This store needs 121 fixed
+            // + 42 cleanup = 163, so END is unreachable. After foreign-file
+            // removal the lock-only store needs 133 and fits the same C.
             $override['session']['cleanup_batch'] = 1;
             for ($i = 0; $i < 10; $i++) {
                 file_put_contents($sessionStorage . '/foreign_' . $i, 'x');
@@ -1064,6 +1064,68 @@ final class FrontControllerPipelineTest extends TestCase
                 $this->assertSame(0, $out['spy_calls']);
                 $this->assertFalse($out['session_active'], "{$fault} must not leave an active session");
                 $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], "{$fault} must leave no session file");
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testEndToEndOperationBudgetBoundariesAndReservesOnline(): void
+    {
+        try {
+            // Hand-derived successful-path cost table (work units):
+            // validation 11; coordination acquire+release reserves 6;
+            // apply/start reserve 104 = revalidation 11 + status 1 + ini 28
+            // + conservative native session_start reserve 64. Fixed online
+            // work is therefore 121. Cleanup of the lock-only store costs 12
+            // (including the charged final read), so exact COMPLETE C = 133.
+            $cases = [
+                // 121 - 1: after validation + apply reserve, 5 remains; the
+                // 6-unit lock/release package cannot begin, so no lock file.
+                ['budget' => 120, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => 'false', 'remaining' => 5, 'lock' => false, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'fresh' => true],
+                // Exact fixed 121: lock/release is reserved and the lock file
+                // is created, but cleanup cannot construct its iterator.
+                ['budget' => 121, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => 'false', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'fresh' => false],
+                // C-1 = 132: the lock entry is examined; the final END read
+                // is unaffordable. Release still succeeds (next case reuses
+                // the same store), and no ini setting/session is applied.
+                ['budget' => 132, 'status' => 503, 'cleanup' => 'SATURATED', 'reason' => 'budget', 'examined' => 1, 'end' => 'false', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => true, 'sessions' => 0, 'spy' => 0, 'active' => false, 'fresh' => false],
+                // C = 133: exact end-to-end COMPLETE, remaining zero.
+                ['budget' => 133, 'status' => 200, 'cleanup' => 'COMPLETE', 'reason' => null, 'examined' => 1, 'end' => 'true', 'remaining' => 0, 'lock' => true, 'ini_unchanged' => false, 'sessions' => 1, 'spy' => 1, 'active' => true, 'fresh' => false],
+                // C+1 = 134 on a fresh lock-only store: one unit remains.
+                ['budget' => 134, 'status' => 200, 'cleanup' => 'COMPLETE', 'reason' => null, 'examined' => 1, 'end' => 'true', 'remaining' => 1, 'lock' => true, 'ini_unchanged' => false, 'sessions' => 1, 'spy' => 1, 'active' => true, 'fresh' => true],
+            ];
+            $sessionStorage = null;
+            $workloadStorage = null;
+            $override = null;
+            foreach ($cases as $case) {
+                if ($case['fresh'] || $sessionStorage === null || $workloadStorage === null || $override === null) {
+                    $sessionStorage = $this->tempDir();
+                    $workloadStorage = $this->tempDir();
+                    $override = $this->override($sessionStorage, $workloadStorage);
+                }
+                $override['session']['operation_budget'] = $case['budget'];
+                $out = $this->runHarness([
+                    'mode' => 'run',
+                    'config_override' => $override,
+                    'spy_route' => true,
+                    'server' => $this->server('GET', '/spy'),
+                ]);
+                $label = 'C=' . $case['budget'];
+                $this->assertNull($out['threw'], "{$label} must be contained: " . json_encode($out['threw']));
+                $this->assertSame($case['status'], $out['status'], $label);
+                $this->assertSame($case['cleanup'], $out['headers']['X-Session-Cleanup-Status'] ?? null, $label);
+                $this->assertSame($case['reason'], $out['headers']['X-Session-Cleanup-Reason'] ?? null, $label);
+                $this->assertSame((string)$case['examined'], $out['headers']['X-Session-Cleanup-Examined'] ?? null, $label);
+                $this->assertSame($case['end'], $out['headers']['X-Session-Cleanup-End-Proven'] ?? null, $label);
+                $this->assertSame((string)$case['remaining'], $out['headers']['X-Session-Cleanup-Remaining-Work'] ?? null, $label);
+                $this->assertSame((string)$case['budget'], $out['headers']['X-Session-Cleanup-Max-Work'] ?? null, $label);
+                $this->assertSecurityHeaders($out['headers']);
+                $this->assertSame($case['spy'], $out['spy_calls'], $label);
+                $this->assertSame($case['active'], $out['session_active'], $label);
+                $this->assertSame($case['ini_unchanged'], $out['session_ini_unchanged'], $label . ': budget exhaustion must not partially apply ini settings');
+                $this->assertCount($case['sessions'], glob($sessionStorage . '/sess_*') ?: [], $label);
+                $this->assertSame($case['lock'], is_file($sessionStorage . '/.cleanup.lock'), $label . ': lock side effect/reserve boundary');
             }
         } finally {
             $this->cleanupTempDirs();

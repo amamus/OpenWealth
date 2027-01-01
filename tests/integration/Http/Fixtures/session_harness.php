@@ -174,7 +174,7 @@ try {
         // approved store. dir_mode is applied BEFORE the pass to simulate
         // adverse filesystem conditions.
         $cleanup = new OpenWealth\Infrastructure\Session\SessionCleanup($config);
-        $maxWork = $job['max_work'] ?? $config->cleanupMaxWork();
+        $maxWork = $job['max_work'] ?? $config->operationBudget();
         $deletionCap = $job['deletion_cap'] ?? $config->cleanupBatch();
         $dirMode = $job['dir_mode'] ?? null;
         if (is_int($dirMode)) {

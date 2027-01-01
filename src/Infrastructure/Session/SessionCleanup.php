@@ -5,96 +5,69 @@ namespace OpenWealth\Infrastructure\Session;
 
 /**
  * Bounded, operation-accounted cleanup of expired native session files
- * (M2 Task 1, fix round 3, Important 3 / ADR-0013).
+ * (M2 Task 1, fix rounds 3–4 / ADR-0013 and ADR-0014).
  *
- * Replaces the round-2 per-call examination cap, which could starve an
- * expired tail forever behind a fresh/foreign prefix while reporting
- * successful-looking capped statistics (controller probe: five passes with
- * examined=100/removed=0 and the whole expired tail remaining). The clarified
- * contract (task-1-review-round-3-clarification.md — a persistent cursor with
- * charged O(offset) seek is NOT viable, so no cursor and no seek exist here):
+ * Every pass starts at the beginning: no cursor and no seek. EVERY iterator,
+ * stat/cache, open, lock, unlink and release operation is charged through
+ * SessionOperationBudget BEFORE it begins. Close/unlock reserves are
+ * pre-charged at open/lock and refunded only when the open/lock itself fails.
+ * Online and CLI callers use runWithBudget() so validation, coordination,
+ * cleanup, apply/start and releases share ONE end-to-end C. run() remains a
+ * direct-service wrapper for isolated legacy tests; it is not end-to-end
+ * online evidence.
  *
- * - ONE explicit operation budget per pass ($maxWork), derived from
- *   configuration with checked arithmetic (SessionConfig::cleanupMaxWork()).
- * - EVERY operation is charged BEFORE it begins: iterator construction,
- *   rewind, valid() lookahead (including the final unsuccessful read that
- *   proves END), current() entry read, next() advance, stat, open, lock and
- *   unlink. Release operations (close, unlock) are PRE-RESERVED at open/lock
- *   time so handles and locks can always be released without exceeding the
- *   budget; the reserve is refunded when the open/lock itself fails. No seek
- *   is ever performed — every pass starts at the beginning.
- * - Never begin an operation without sufficient remaining budget.
- * - COMPLETE is returned only after END is actually proven (the charged final
- *   unsuccessful valid() read), the deletion cap never bound, AND no required
- *   stat/filemtime/open/unlink/unlock/close operation failed. Expected fresh,
- *   foreign, locked and active-file preservation is not an I/O failure.
- * - Budget/deletion-cap exhaustion or any unresolved required I/O failure
- *   returns SATURATED with truthful reason and telemetry — never successful-
- *   looking capped/zero statistics. Increasing a budget repairs budget
- *   exhaustion only, never a permanent I/O fault.
- * - Iterator construction/iteration faults throw RuntimeException (fail
- *   closed); they never look like a successful cleanup.
+ * COMPLETE requires ALL of: charged final unsuccessful valid() read proving
+ * END, deletion cap never bound, and zero unresolved required
+ * stat/filemtime/open/unlink/unlock/close failures. Expected fresh, foreign,
+ * locked and active-file preservation is distinct from I/O failure. Any
+ * budget/deletion-cap exhaustion or required I/O failure returns SATURATED
+ * with truthful reason/telemetry. Increasing a budget repairs budget
+ * exhaustion only, never a permanent I/O fault.
  *
- * Callers validate the storage (SessionConfig::validateStorage()) before
- * run(); this service deliberately does not re-validate so iterator faults
- * stay distinguishable from configuration faults.
- *
- * Cost table (work units) — tests assert exact boundaries against it:
- *   iterator construct 1 · rewind 1 · valid() 1 per call (including the final
- *   END-proving read) · current() entry read 1 · next() advance 1 ·
- *   stat (isFile/filemtime) 1 per call · open 1 + close reserve 1 (charged
- *   together, reserve refunded if open fails) · lock 1 + unlock reserve 1
- *   (charged together, reserve refunded if lock fails) · unlink 1.
- *   close/unlock spend their pre-charged reserve (no new charge).
- *   Per-entry totals: dot entry 3 · foreign entry 3 · fresh session file 5 ·
- *   expired session file 11 · locked expired file 8 (unlock reserve refunded;
- *   9 without the refund). Empirically measured on the development host:
- *   empty store 9 · +1 expired unlocked 20 · +1 expired locked 17 (store
- *   overhead 9 = construct 1 + rewind 1 + 2 dots x 3 + final valid 1).
- *   WORK_UNITS_PER_ENTRY = 16 gives headroom over the maximum per-entry
- *   spend (11), so C = cleanup_batch × 16 (checked multiplication).
+ * Shared cost table: SessionOperationBudget. Direct cleanup reference costs:
+ *   empty store 9; +1 foreign file 12; +1 fresh session file 15;
+ *   +1 expired unlocked file 22; +1 expired locked file 18.
+ * Per-entry totals: dot/foreign 3; fresh session 6; expired unlocked 13;
+ * expired locked 9 (unlock reserve refunded; 10 without). The two
+ * clearstatcache calls on the expired unlocked path are charged explicitly;
+ * the locked path fails before the under-lock recheck and has only one.
+ * WORK_UNITS_PER_BATCH = 16 gives headroom over the maximum 13-unit entry.
  */
 final class SessionCleanup
 {
     public const STATUS_COMPLETE = 'COMPLETE';
     public const STATUS_SATURATED = 'SATURATED';
 
-    /** Headroom per batch unit; the operation budget C = cleanup_batch × this. */
-    public const WORK_UNITS_PER_ENTRY = 16;
-
-    private const COST_ITERATOR_CONSTRUCT = 1;
-    private const COST_ITERATOR_REWIND = 1;
-    private const COST_VALID = 1;
-    private const COST_CURRENT = 1;
-    private const COST_NEXT = 1;
-    private const COST_STAT = 1;
-    private const COST_OPEN = 1;
-    private const COST_CLOSE_RESERVE = 1;
-    private const COST_LOCK = 1;
-    private const COST_UNLOCK_RESERVE = 1;
-    private const COST_UNLINK = 1;
-
     public function __construct(private readonly SessionConfig $config)
     {
     }
 
     /**
-     * Run one bounded cleanup pass over the configured store, starting at the
-     * beginning (no cursor, no seek). Does NOT start a session and does not
-     * validate the storage (callers validate first).
+     * Direct-service compatibility wrapper. Online/CLI must instead pass
+     * their existing shared budget to runWithBudget().
      *
      * @return array{status: string, reason: ?string, examined: int, removed: int, delete_failures: int, io_failures: int, locked: int, end_proven: bool, remaining_work: int, max_work: int}
      */
     public function run(int $maxWork, int $deletionCap): array
     {
-        if ($maxWork <= 0 || $deletionCap <= 0) {
-            throw new \InvalidArgumentException('cleanup budgets must be positive integers');
+        return $this->runWithBudget(new SessionOperationBudget($maxWork), $deletionCap);
+    }
+
+    /**
+     * Run one bounded cleanup pass within the caller's shared end-to-end
+     * budget. Does NOT start a session or re-validate storage.
+     *
+     * @return array{status: string, reason: ?string, examined: int, removed: int, delete_failures: int, io_failures: int, locked: int, end_proven: bool, remaining_work: int, max_work: int}
+     */
+    public function runWithBudget(SessionOperationBudget $budget, int $deletionCap): array
+    {
+        if ($deletionCap <= 0) {
+            throw new \InvalidArgumentException('cleanup deletion cap must be a positive integer');
         }
 
         $storagePath = rtrim($this->config->storagePath(), '/\\');
         $threshold = time() - $this->config->absoluteSeconds();
 
-        $remaining = $maxWork;
         $examined = 0;
         $removed = 0;
         $deleteFailures = 0;
@@ -103,7 +76,7 @@ final class SessionCleanup
         $locked = 0;
         $endProven = false;
 
-        $result = static function (string $status, ?string $reason) use (&$remaining, &$examined, &$removed, &$deleteFailures, &$ioFailures, &$locked, &$endProven, $maxWork): array {
+        $result = static function (string $status, ?string $reason) use ($budget, &$examined, &$removed, &$deleteFailures, &$ioFailures, &$locked, &$endProven): array {
             return [
                 'status' => $status,
                 'reason' => $reason,
@@ -113,8 +86,8 @@ final class SessionCleanup
                 'io_failures' => $ioFailures,
                 'locked' => $locked,
                 'end_proven' => $endProven,
-                'remaining_work' => $remaining,
-                'max_work' => $maxWork,
+                'remaining_work' => $budget->remainingWork(),
+                'max_work' => $budget->maxWork(),
             ];
         };
         $saturated = static fn (string $reason): array => $result(self::STATUS_SATURATED, $reason);
@@ -132,21 +105,14 @@ final class SessionCleanup
                 $recordIoFailure('io_close');
             }
         };
-
-        $charge = static function (int $cost) use (&$remaining): bool {
-            if ($remaining < $cost) {
-                return false; // never begin an operation without sufficient budget
-            }
-            $remaining -= $cost;
-            return true;
-        };
+        $charge = static fn (string $operation): bool => $budget->charge($operation);
 
         try {
-            if (!$charge(self::COST_ITERATOR_CONSTRUCT)) {
+            if (!$charge('iterator_construct')) {
                 return $saturated('budget');
             }
             $iterator = new \DirectoryIterator($storagePath);
-            if (!$charge(self::COST_ITERATOR_REWIND)) {
+            if (!$charge('iterator_rewind')) {
                 return $saturated('budget');
             }
             $iterator->rewind();
@@ -154,14 +120,14 @@ final class SessionCleanup
             while (true) {
                 // Charged lookahead — including the final unsuccessful read
                 // that proves END.
-                if (!$charge(self::COST_VALID)) {
+                if (!$charge('valid')) {
                     return $saturated('budget');
                 }
                 if (!$iterator->valid()) {
                     $endProven = true;
                     break;
                 }
-                if (!$charge(self::COST_CURRENT)) {
+                if (!$charge('current')) {
                     return $saturated('budget');
                 }
                 $name = $iterator->getFilename();
@@ -170,72 +136,76 @@ final class SessionCleanup
                 if (!$isDot) {
                     $examined++;
                     if (str_starts_with($name, 'sess_')) {
-                        // Session-shaped entry: stat work is charged before it.
-                        if (!$charge(self::COST_STAT)) {
+                        if (!$charge('stat')) {
                             return $saturated('budget');
                         }
                         if ($iterator->isFile()) {
                             $file = $iterator->getPathname();
-                            if (!$charge(self::COST_STAT)) {
+                            if (!$charge('clearstatcache')) {
                                 return $saturated('budget');
                             }
                             clearstatcache(true, $file);
+                            if (!$charge('stat')) {
+                                return $saturated('budget');
+                            }
                             $mtime = @filemtime($file);
                             if ($mtime === false) {
                                 $recordIoFailure('io_filemtime');
                             } elseif ($mtime < $threshold) {
                                 // Expired candidate: the deletion cap is checked
-                                // BEFORE any deletion work begins; exhaustion
-                                // before proven END is explicit SATURATED.
+                                // BEFORE any deletion work begins.
                                 if ($removed >= $deletionCap) {
                                     return $saturated('deletion_cap');
                                 }
                                 // Open with the close reserve pre-charged so the
                                 // handle can always be released within budget.
-                                if (!$charge(self::COST_OPEN + self::COST_CLOSE_RESERVE)) {
+                                if (!$budget->chargePackage(['open', 'close'])) {
                                     return $saturated('budget');
                                 }
                                 $handle = @fopen($file, 'r');
                                 if ($handle === false) {
-                                    $remaining += self::COST_CLOSE_RESERVE; // refund unused reserve
+                                    $budget->refund('close');
                                     $recordIoFailure('io_open');
                                 } else {
                                     // Lock with the unlock reserve pre-charged.
-                                    if (!$charge(self::COST_LOCK + self::COST_UNLOCK_RESERVE)) {
-                                        $releaseFile($handle, false); // spends the close reserve
+                                    if (!$budget->chargePackage(['lock', 'unlock'])) {
+                                        $releaseFile($handle, false);
                                         return $saturated($failureReason ?? 'budget');
                                     }
                                     if (!flock($handle, LOCK_EX | LOCK_NB)) {
-                                        // Locked by an in-flight request: expected
-                                        // preservation, NOT an I/O failure.
-                                        $remaining += self::COST_UNLOCK_RESERVE; // refund unused reserve
+                                        // Expected locked/active preservation,
+                                        // NOT an I/O failure.
+                                        $budget->refund('unlock');
                                         $locked++;
-                                        $releaseFile($handle, false); // spends the close reserve
+                                        $releaseFile($handle, false);
                                     } else {
-                                        // Recheck under the lock.
-                                        if (!$charge(self::COST_STAT)) {
+                                        // Recheck under the lock, including its
+                                        // own cache-clear and stat charges.
+                                        if (!$charge('clearstatcache')) {
                                             $releaseFile($handle, true);
                                             return $saturated($failureReason ?? 'budget');
                                         }
                                         clearstatcache(true, $file);
+                                        if (!$charge('stat')) {
+                                            $releaseFile($handle, true);
+                                            return $saturated($failureReason ?? 'budget');
+                                        }
                                         $mtime2 = @filemtime($file);
                                         if ($mtime2 === false) {
                                             $recordIoFailure('io_filemtime');
                                         } elseif ($mtime2 < $threshold) {
-                                            if (!$charge(self::COST_UNLINK)) {
+                                            if (!$charge('unlink')) {
                                                 $releaseFile($handle, true);
                                                 return $saturated($failureReason ?? 'budget');
                                             }
                                             if (@unlink($file)) {
                                                 $removed++;
                                             } else {
-                                                // A failed deletion is never counted
-                                                // as removed and always prevents COMPLETE.
                                                 $deleteFailures++;
                                                 $recordIoFailure('io_unlink');
                                             }
                                         }
-                                        $releaseFile($handle, true); // spends both reserves
+                                        $releaseFile($handle, true);
                                     }
                                 }
                             }
@@ -244,20 +214,19 @@ final class SessionCleanup
                 }
 
                 // Charged advance — every traversed entry, dots included.
-                if (!$charge(self::COST_NEXT)) {
+                if (!$charge('next')) {
                     return $saturated('budget');
                 }
                 $iterator->next();
             }
         } catch (\UnexpectedValueException | \RuntimeException $e) {
-            // Iterator/concurrency faults fail closed: they must never look
-            // like a successful cleanup with zeroed statistics (Minor 4b).
+            // Iterator/concurrency faults fail closed and never look like
+            // successful cleanup with zeroed statistics.
             throw new \RuntimeException('session cleanup iterator fault; failing closed', 0, $e);
         }
 
         // END alone is insufficient: every required operation must also have
-        // succeeded. Expected locked/active preservation never increments the
-        // I/O failure count and remains compatible with COMPLETE.
+        // succeeded. Expected locked/active preservation remains distinct.
         if ($failureReason !== null) {
             return $saturated($failureReason);
         }

@@ -65,6 +65,7 @@ $out = [
     'csrf_token' => null,
     'spy_calls' => 0,
     'session_active' => false,
+    'session_ini_unchanged' => null,
 ];
 
 $bootstrap = $repoRoot . '/src/bootstrap.php';
@@ -186,6 +187,14 @@ try {
         session_id($job['session_id']);
     }
 
+    $sessionIniBefore = [
+        'save_path' => ini_get('session.save_path'),
+        'gc_probability' => ini_get('session.gc_probability'),
+        'gc_divisor' => ini_get('session.gc_divisor'),
+        'cookie_secure' => ini_get('session.cookie_secure'),
+        'use_strict_mode' => ini_get('session.use_strict_mode'),
+    ];
+
     if (($job['mode'] ?? 'run') === 'kernel') {
         $base = OpenWealth\config($repoRoot);
         // Same list-atomic merge semantics as run() once available (fix round
@@ -215,6 +224,13 @@ try {
     $out['spy_calls'] = $spyCalls;
     $out['session_id'] = session_id();
     $out['session_active'] = session_status() === PHP_SESSION_ACTIVE;
+    $out['session_ini_unchanged'] = $sessionIniBefore === [
+        'save_path' => ini_get('session.save_path'),
+        'gc_probability' => ini_get('session.gc_probability'),
+        'gc_divisor' => ini_get('session.gc_divisor'),
+        'cookie_secure' => ini_get('session.cookie_secure'),
+        'use_strict_mode' => ini_get('session.use_strict_mode'),
+    ];
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_write_close();
     }

@@ -32,6 +32,10 @@ return [
         'idle_seconds' => 1800,
         'absolute_seconds' => 28800,
         'cleanup_batch' => 100,
+        // Optional positive integer selecting the ONE end-to-end post-admission
+        // operation budget C. Null derives 121 fixed online units + batch × 16.
+        // This is not a separate validation/lock/cleanup budget (ADR-0014).
+        'operation_budget' => null,
         'cookie_secure' => true,
         'cookie_httponly' => true,
         'cookie_samesite' => 'Strict',

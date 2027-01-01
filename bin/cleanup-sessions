@@ -4,37 +4,36 @@ declare(strict_types=1);
 
 /**
  * Operator-invoked same-store recovery for expired native session files
- * (M2 Task 1, fix round 3 — Important 3 clarified contract / ADR-0013).
+ * (M2 Task 1 fix rounds 3–4 / ADR-0013 and ADR-0014).
  *
  * Usage: php bin/cleanup-sessions --max-work=B [--project-root=PATH]
  *
- * Runs ONE bounded cleanup pass over the approved private session store
- * using the SAME validation (SessionConfig::validateStorage), the SAME
- * operation accounting (SessionCleanup) and the SAME coordination lock
- * (SessionCleanupLock) as the online pre-session stage. The pass starts at
- * the beginning of the store — no cursor file, no seek, no second store, no
- * planning-data copies, no scheduler and no hosting claim.
+ * ONE SessionOperationBudget B covers the same validation, coordination
+ * attempts/sleeps/releases and cleanup cost table as the admitted online
+ * stage. CLI does NOT apply ini settings or start a session, so it has no
+ * online apply/start reserve. No cursor, seek, second store, planning-data
+ * copies, scheduler, automatic recovery, hosting or production-readiness
+ * claim is made.
  *
  * Exit codes (stable, machine-readable JSON on stdout):
- *   0  COMPLETE            — END proven within budget B, no required operation
- *                            failed, and coordination release succeeded
- *   3  SATURATED           — budget B/lock exhausted or a required I/O operation
- *                            failed. Increasing B repairs budget exhaustion ONLY;
- *                            it does not repair a permanent I/O fault.
+ *   0  COMPLETE            — END proven within B, no required operation failed,
+ *                            and coordination release succeeded
+ *   3  SATURATED           — budget/lock exhausted or required I/O failed.
+ *                            Increasing B repairs budget exhaustion ONLY; it
+ *                            does not repair a permanent I/O fault.
  *   2  invalid_invocation
  *   4  configuration_error
  *   5  io_error (contained exception taxonomy)
  *
  * Output never contains paths, session IDs or financial data; exception
- * messages (which can contain paths) are never printed. Fresh, foreign,
- * locked and active files are preserved but consume accounted work; expired
- * unlocked own files may be removed. Recovery is OPERATOR-INVOKED: no automatic
- * eventual-cleanup, scheduler, hosting or production-readiness claim is made.
+ * messages are never printed. Fresh, foreign, locked and active files are
+ * preserved but consume accounted work; expired unlocked own files may be
+ * removed. remaining_work includes validation and coordination work and is
+ * captured at the status decision point.
  *
- * Honest host limitation: the io_error exit (5) is implemented fail-closed
- * but is not deterministically triggerable on the development host — storage
- * validation (exactly 0700, owner readable/writable) passes only when
- * iterator construction also succeeds there.
+ * Honest host limitation: exception-taxonomy exit 5 remains implemented fail-
+ * closed but is not deterministically triggerable on this development host;
+ * portable operation faults use the SATURATED/exit-3 contract instead.
  */
 
 ini_set('display_errors', 'stderr');
@@ -45,16 +44,28 @@ require dirname(__DIR__) . '/src/bootstrap.php';
 use OpenWealth\Infrastructure\Session\SessionCleanup;
 use OpenWealth\Infrastructure\Session\SessionCleanupLock;
 use OpenWealth\Infrastructure\Session\SessionConfig;
+use OpenWealth\Infrastructure\Session\SessionOperationBudget;
+use OpenWealth\Infrastructure\Session\SessionOperationException;
 
-/**
- * Emit one machine-readable JSON line and exit. Never prints exception
- * messages or paths.
- *
- * @param array<string, mixed> $payload
- */
+/** Emit one machine-readable JSON line and exit without paths or diagnostics. */
 $emit = static function (array $payload, int $exitCode): never {
     fwrite(STDOUT, (string)json_encode($payload) . "\n");
     exit($exitCode);
+};
+
+$telemetry = static function (SessionOperationBudget $budget, ?string $reason, int $ioFailures = 0): array {
+    return [
+        'status' => $reason === null ? SessionCleanup::STATUS_COMPLETE : SessionCleanup::STATUS_SATURATED,
+        'reason' => $reason,
+        'examined' => 0,
+        'removed' => 0,
+        'delete_failures' => 0,
+        'io_failures' => $ioFailures,
+        'locked' => 0,
+        'end_proven' => false,
+        'remaining_work' => $budget->remainingWork(),
+        'max_work' => $budget->maxWork(),
+    ];
 };
 
 // --- strict argument parsing ---------------------------------------------
@@ -73,51 +84,55 @@ if ($maxWork === null || $maxWork <= 0) {
     $emit(['status' => 'ERROR', 'error' => 'invalid_invocation'], 2);
 }
 
-// --- fail-closed configuration and storage validation ---------------------
+// Configuration loading is the CLI composition prefix. Request-time storage
+// validation below is charged to the ONE shared end-to-end budget.
 try {
     $config = OpenWealth\config($projectRoot);
     $sessionConfig = SessionConfig::fromArray($config, $projectRoot, $projectRoot . '/public');
-    $sessionConfig->validateStorage();
 } catch (\Throwable) {
     $emit(['status' => 'ERROR', 'error' => 'configuration_error'], 4);
 }
 
-// --- same coordination lock as the online stage ---------------------------
-$acquisition = SessionCleanupLock::acquire($sessionConfig->storagePath());
-$lock = $acquisition['handle'];
-if ($lock === null) {
-    $emit([
-        'status' => SessionCleanup::STATUS_SATURATED,
-        'reason' => $acquisition['reason'] ?? 'lock',
-        'examined' => 0,
-        'removed' => 0,
-        'delete_failures' => 0,
-        'io_failures' => $acquisition['io_failures'],
-        'locked' => 0,
-        'end_proven' => false,
-        'remaining_work' => $maxWork,
-        'max_work' => $maxWork,
-    ], 3);
+$budget = new SessionOperationBudget($maxWork);
+try {
+    $sessionConfig->validateStorage($budget);
+} catch (SessionOperationException $e) {
+    $emit($telemetry($budget, $e->reason()), 3);
+} catch (\Throwable) {
+    $emit(['status' => 'ERROR', 'error' => 'configuration_error'], 4);
 }
 
-// --- one bounded pass with the SAME accounting as online cleanup ----------
+// --- same reserved coordination lock as the online stage ------------------
+$acquisition = SessionCleanupLock::acquire($sessionConfig->storagePath(), $budget);
+$lock = $acquisition['handle'];
+if ($lock === null) {
+    $reason = $acquisition['reason'] ?? 'lock';
+    $emit($telemetry($budget, $reason, $acquisition['io_failures']), 3);
+}
+
+// --- one bounded pass with the SAME shared accounting ---------------------
 try {
     // The deletion cap is unbounded for operator recovery. Increasing B can
     // repair budget exhaustion for a finite store, never a permanent I/O fault.
-    $result = (new SessionCleanup($sessionConfig))->run($maxWork, PHP_INT_MAX);
+    $result = (new SessionCleanup($sessionConfig))->runWithBudget($budget, PHP_INT_MAX);
     $exitCode = $result['status'] === SessionCleanup::STATUS_COMPLETE ? 0 : 3;
+} catch (SessionOperationException $e) {
+    $result = $telemetry($budget, $e->reason());
+    $exitCode = 3;
 } catch (\Throwable) {
     $result = ['status' => 'ERROR', 'error' => 'io_error', 'io_failures' => 1];
     $exitCode = 5;
 }
 
-$release = SessionCleanupLock::release($lock);
+$release = SessionCleanupLock::release($lock, $budget, (string)$acquisition['release_package']);
 if ($release['reason'] !== null) {
     $result['io_failures'] = ($result['io_failures'] ?? 0) + $release['io_failures'];
     if ($exitCode === 0 || $exitCode === 3) {
         $result['status'] = SessionCleanup::STATUS_SATURATED;
         $result['reason'] = $release['reason'];
         $result['end_proven'] ??= false;
+        $result['remaining_work'] ??= $budget->remainingWork();
+        $result['max_work'] ??= $budget->maxWork();
         $exitCode = 3;
     }
 }

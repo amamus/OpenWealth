@@ -41,6 +41,7 @@ final class SessionConfig
         private readonly int $idleSeconds,
         private readonly int $absoluteSeconds,
         private readonly int $cleanupBatch,
+        private readonly int $operationBudget,
         private readonly bool $cookieSecure,
         private readonly bool $cookieHttponly,
         private readonly string $cookieSamesite,
@@ -74,12 +75,20 @@ final class SessionConfig
             throw new \InvalidArgumentException('session.absolute_seconds must be >= session.idle_seconds');
         }
         $cleanupBatch = self::positiveInt($section['cleanup_batch'] ?? self::DEFAULT_CLEANUP_BATCH, 'session.cleanup_batch');
-        // Fix round 3 (re-review Minor 3 / ADR-0013): checked work-budget
-        // arithmetic — the operation budget C is cleanup_batch ×
-        // SessionCleanup::WORK_UNITS_PER_ENTRY, so refuse batch values whose
-        // multiplication would overflow to float and destroy the integer bound.
-        if ($cleanupBatch > intdiv(PHP_INT_MAX, SessionCleanup::WORK_UNITS_PER_ENTRY)) {
-            throw new \InvalidArgumentException('session.cleanup_batch is too large (cleanup work-budget arithmetic would overflow); failing closed');
+        // Fix round 4 (Risk C / ADR-0014): ONE end-to-end post-admission
+        // budget C. The default is fixed online validation/coordination/
+        // apply-start reserves plus cleanup_batch × shared headroom units.
+        // The optional override selects this same C, never a second budget.
+        $fixedBudget = SessionOperationBudget::onlineFixedReserve();
+        $unitsPerBatch = SessionOperationBudget::WORK_UNITS_PER_BATCH;
+        if ($cleanupBatch > intdiv(PHP_INT_MAX - $fixedBudget, $unitsPerBatch)) {
+            throw new \InvalidArgumentException('session.cleanup_batch is too large (end-to-end work-budget arithmetic would overflow); failing closed');
+        }
+        $operationBudget = $section['operation_budget'] ?? null;
+        if ($operationBudget === null) {
+            $operationBudget = $fixedBudget + $cleanupBatch * $unitsPerBatch;
+        } else {
+            $operationBudget = self::positiveInt($operationBudget, 'session.operation_budget');
         }
 
         $cookieSecure = $section['cookie_secure'] ?? true;
@@ -102,6 +111,7 @@ final class SessionConfig
             $idleSeconds,
             $absoluteSeconds,
             $cleanupBatch,
+            $operationBudget,
             $cookieSecure,
             $cookieHttponly,
             $cookieSamesite
@@ -112,10 +122,12 @@ final class SessionConfig
      * Validate first, then initialise strict cookie-only native sessions.
      * Any unsafe configuration throws before session_start() (fail closed).
      */
-    public function apply(): void
+    public function apply(?SessionOperationBudget $budget = null): void
     {
-        $this->validateStorage();
+        $package = $budget === null ? null : 'apply_start';
+        $this->validateStorage($budget, $package);
 
+        self::account($budget, 'session_status', $package);
         if (session_status() !== PHP_SESSION_NONE) {
             throw new \LogicException('SessionConfig::apply() requires that no session is active yet');
         }
@@ -125,28 +137,31 @@ final class SessionConfig
         // A host that locks any of these settings (php.ini PHP_INI_SYSTEM) or
         // refuses the change (e.g. headers already sent) fails closed here,
         // before session_start(), instead of silently inheriting unsafe values.
-        self::applyIniSetting('session.save_path', $this->storagePath);
-        self::applyIniSetting('session.use_cookies', '1');
-        self::applyIniSetting('session.use_only_cookies', '1');
-        self::applyIniSetting('session.use_strict_mode', '1');
-        self::applyIniSetting('session.use_trans_sid', '0');
-        self::applyIniSetting('session.cookie_lifetime', '0');
-        self::applyIniSetting('session.cookie_path', '/');
+        self::applyIniSetting('session.save_path', $this->storagePath, $budget, $package);
+        self::applyIniSetting('session.use_cookies', '1', $budget, $package);
+        self::applyIniSetting('session.use_only_cookies', '1', $budget, $package);
+        self::applyIniSetting('session.use_strict_mode', '1', $budget, $package);
+        self::applyIniSetting('session.use_trans_sid', '0', $budget, $package);
+        self::applyIniSetting('session.cookie_lifetime', '0', $budget, $package);
+        self::applyIniSetting('session.cookie_path', '/', $budget, $package);
         // Validated unconditionally to true/true/Strict in fromArray().
-        self::applyIniSetting('session.cookie_secure', $this->cookieSecure ? '1' : '0');
-        self::applyIniSetting('session.cookie_httponly', $this->cookieHttponly ? '1' : '0');
-        self::applyIniSetting('session.cookie_samesite', $this->cookieSamesite);
-        // Cleanup is application-owned and deterministic (the bounded
-        // pre-session SessionCleanup pass, coordinated with session_start by
-        // SessionBoundaryMiddleware — fix round 3, ADR-0013), so the native
-        // garbage collector must never delete files during
-        // session_start() outside the configured batch bound.
-        self::applyIniSetting('session.gc_probability', '0');
-        self::applyIniSetting('session.gc_divisor', '1');
-        // Align the native lifetime setting with the absolute lifetime.
-        self::applyIniSetting('session.gc_maxlifetime', (string)$this->absoluteSeconds);
+        self::applyIniSetting('session.cookie_secure', $this->cookieSecure ? '1' : '0', $budget, $package);
+        self::applyIniSetting('session.cookie_httponly', $this->cookieHttponly ? '1' : '0', $budget, $package);
+        self::applyIniSetting('session.cookie_samesite', $this->cookieSamesite, $budget, $package);
+        // Cleanup is application-owned and deterministic, so native GC must
+        // never delete files during session_start() outside the shared bound.
+        self::applyIniSetting('session.gc_probability', '0', $budget, $package);
+        self::applyIniSetting('session.gc_divisor', '1', $budget, $package);
+        self::applyIniSetting('session.gc_maxlifetime', (string)$this->absoluteSeconds, $budget, $package);
 
+        // The complete apply/start package was reserved before lock/cleanup
+        // side effects. This conservative reserve covers native internals
+        // that userland cannot itemize portably; it is not a hardware claim.
+        self::account($budget, 'session_start_reserve', $package);
         if (!session_start()) {
+            if ($budget !== null) {
+                throw SessionOperationException::io('session_start');
+            }
             throw new \RuntimeException('session_start() failed for the configured private storage');
         }
     }
@@ -168,20 +183,34 @@ final class SessionConfig
      * fail-closed and covered by code inspection plus the failure-branch
      * integration tests.
      */
-    public static function applyIniSetting(string $key, string $value): void
-    {
+    public static function applyIniSetting(
+        string $key,
+        string $value,
+        ?SessionOperationBudget $budget = null,
+        ?string $reservePackage = null,
+    ): void {
+        self::account($budget, 'ini_set', $reservePackage);
         $previous = @ini_set($key, $value);
         if ($previous === false) {
+            if ($budget !== null) {
+                throw SessionOperationException::io('ini_set');
+            }
             throw new \RuntimeException("required PHP configuration {$key} could not be applied; failing closed before session start");
         }
+        self::account($budget, 'ini_get', $reservePackage);
         $effective = ini_get($key);
         if ($effective === false) {
+            if ($budget !== null) {
+                throw SessionOperationException::io('ini_get');
+            }
             throw new \RuntimeException("required PHP configuration {$key} could not be read back; failing closed before session start");
         }
         if ($key === 'session.save_path') {
             // Paths are compared canonically: the effective value must resolve
             // to the very directory that was validated as private storage.
+            self::account($budget, 'realpath', $reservePackage);
             $expectedReal = realpath($value);
+            self::account($budget, 'realpath', $reservePackage);
             $effectiveReal = realpath($effective);
             if ($expectedReal === false || $effectiveReal === false || $expectedReal !== $effectiveReal) {
                 throw new \RuntimeException("required PHP configuration {$key} read back an unexpected value; failing closed before session start");
@@ -209,31 +238,34 @@ final class SessionConfig
     }
 
     /**
-     * Re-validate the storage boundary WITHOUT starting a session: the private
-     * store checks plus the native files handler requirement. Used at
-     * composition time and before pre-session cleanup (fix round 3, Risk A /
-     * ADR-0013); apply() re-validates at request time via this same method.
+     * Re-validate the storage boundary WITHOUT starting a session. Composition
+     * calls without a budget (the documented pre-admission prefix); admitted
+     * online/CLI work passes the ONE shared budget and optional reserve package.
      */
-    public function validateStorage(): void
+    public function validateStorage(?SessionOperationBudget $budget = null, ?string $reservePackage = null): void
     {
-        $this->assertSafeStoragePath();
+        $this->assertSafeStoragePath($budget, $reservePackage);
 
         // The owner-approved store is the native files handler only; any other
         // handler could write session state outside the approved store.
-        if (ini_get('session.save_handler') !== 'files') {
+        self::account($budget, 'ini_get', $reservePackage);
+        $handler = ini_get('session.save_handler');
+        if ($handler === false && $budget !== null) {
+            throw SessionOperationException::io('ini_get');
+        }
+        if ($handler !== 'files') {
             throw new \RuntimeException('the native files session save handler is required; failing closed');
         }
     }
 
     /**
-     * The explicit operation budget C for one cleanup pass:
-     * cleanup_batch × SessionCleanup::WORK_UNITS_PER_ENTRY, computed with
-     * checked arithmetic (the batch bound is validated in fromArray(), so the
-     * product can never overflow). Fix round 3, Important 3 / ADR-0013.
+     * ONE end-to-end post-admission operation budget C. The default includes
+     * fixed online reserves plus cleanup headroom; an optional configuration
+     * override selects this same C, never a separate validation/lock budget.
      */
-    public function cleanupMaxWork(): int
+    public function operationBudget(): int
     {
-        return $this->cleanupBatch * SessionCleanup::WORK_UNITS_PER_ENTRY;
+        return $this->operationBudget;
     }
 
     /**
@@ -246,10 +278,12 @@ final class SessionConfig
         return $this->cleanupBatch;
     }
 
-    private function assertSafeStoragePath(): void
+    private function assertSafeStoragePath(?SessionOperationBudget $budget, ?string $reservePackage): void
     {
+        self::account($budget, 'clearstatcache', $reservePackage);
         clearstatcache();
 
+        self::account($budget, 'realpath', $reservePackage);
         $publicRoot = realpath($this->publicRoot);
         if ($publicRoot === false) {
             throw new \RuntimeException('session public root cannot be verified; failing closed');
@@ -257,30 +291,61 @@ final class SessionConfig
 
         // Symlink-safe: neither the storage directory nor its parent may be a
         // symlink, so the write target cannot be redirected after validation.
-        if (is_link($this->storagePath) || is_link(dirname($this->storagePath))) {
+        self::account($budget, 'is_link', $reservePackage);
+        if (is_link($this->storagePath)) {
+            throw new \RuntimeException('session storage path and its parent must not be symlinks; failing closed');
+        }
+        self::account($budget, 'is_link', $reservePackage);
+        if (is_link(dirname($this->storagePath))) {
             throw new \RuntimeException('session storage path and its parent must not be symlinks; failing closed');
         }
 
+        self::account($budget, 'realpath', $reservePackage);
         $storage = realpath($this->storagePath);
         if ($storage === false) {
             throw new \RuntimeException('session storage path does not exist; failing closed (no fallback location is used)');
         }
+        self::account($budget, 'is_dir', $reservePackage);
         if (!is_dir($storage)) {
             throw new \RuntimeException('session storage path must be a directory; failing closed');
         }
         if ($storage === $publicRoot || str_starts_with($storage, $publicRoot . DIRECTORY_SEPARATOR)) {
             throw new \RuntimeException('session storage must be outside the public web root; failing closed');
         }
+        self::account($budget, 'fileperms', $reservePackage);
         $perms = fileperms($storage);
+        if ($perms === false && $budget !== null) {
+            throw SessionOperationException::io('fileperms');
+        }
         if ($perms === false || ($perms & 0777) !== self::REQUIRED_DIRECTORY_MODE) {
             throw new \RuntimeException('session storage directory mode must be exactly 0700 (owner-only); failing closed');
         }
+        self::account($budget, 'runtime_uid', $reservePackage);
         $runtimeUid = function_exists('posix_getuid') ? posix_getuid() : getmyuid();
-        if (fileowner($storage) !== $runtimeUid) {
+        self::account($budget, 'fileowner', $reservePackage);
+        $owner = fileowner($storage);
+        if ($owner === false && $budget !== null) {
+            throw SessionOperationException::io('fileowner');
+        }
+        if ($owner !== $runtimeUid) {
             throw new \RuntimeException('session storage must be owned by the runtime user; failing closed');
         }
+        self::account($budget, 'is_writable', $reservePackage);
         if (!is_writable($storage)) {
             throw new \RuntimeException('session storage must be writable; failing closed');
+        }
+    }
+
+    private static function account(?SessionOperationBudget $budget, string $operation, ?string $reservePackage): void
+    {
+        if ($budget === null) {
+            return;
+        }
+        $charged = $reservePackage === null
+            ? $budget->charge($operation)
+            : $budget->consumeReserved($reservePackage, $operation);
+        if (!$charged) {
+            throw SessionOperationException::budget();
         }
     }
 

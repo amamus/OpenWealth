@@ -22,11 +22,11 @@ use OpenWealth\Infrastructure\Session\SessionConfig;
  * stamped fresh while preserving old data. A failed regeneration throws
  * (contained by the kernel boundary) instead of continuing with a stale id.
  *
- * Expired-file cleanup is NOT performed here: since fix round 3 (Important 3 /
- * ADR-0013) it is a bounded PRE-SESSION pass (SessionCleanup, operation budget
- * C with explicit COMPLETE/SATURATED semantics) coordinated with
- * session_start by the session boundary stage — after counter admission and
- * before any session file is created.
+ * Expired-file cleanup is NOT performed here: since fix rounds 3–4
+ * (ADR-0013/0014) it is a PRE-SESSION pass within the ONE shared end-to-end
+ * operation budget C (validation + coordination + cleanup + apply/start +
+ * releases), coordinated with session_start by the boundary stage after
+ * counter admission and before any session file is created.
  */
 final class SessionMiddleware
 {

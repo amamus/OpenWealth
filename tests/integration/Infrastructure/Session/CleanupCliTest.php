@@ -301,6 +301,50 @@ final class CleanupCliTest extends TestCase
         }
     }
 
+    public function testEndToEndOperationBudgetBoundariesAndReservesCli(): void
+    {
+        $roots = [];
+        try {
+            // Hand-derived CLI cost: validation 11 + coordination acquire/
+            // release reserves 6 = 17 fixed work. Lock-only cleanup costs 12,
+            // including its final END read, so exact COMPLETE B = 29. CLI has
+            // no apply/session_start package; online has 104 additional units.
+            $cases = [
+                ['budget' => 10, 'exit' => 3, 'status' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => false, 'remaining' => 0, 'lock' => false, 'fresh' => true],
+                ['budget' => 16, 'exit' => 3, 'status' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => false, 'remaining' => 5, 'lock' => false, 'fresh' => false],
+                ['budget' => 28, 'exit' => 3, 'status' => 'SATURATED', 'reason' => 'budget', 'examined' => 1, 'end' => false, 'remaining' => 0, 'lock' => true, 'fresh' => false],
+                ['budget' => 29, 'exit' => 0, 'status' => 'COMPLETE', 'reason' => null, 'examined' => 1, 'end' => true, 'remaining' => 0, 'lock' => true, 'fresh' => false],
+                ['budget' => 30, 'exit' => 0, 'status' => 'COMPLETE', 'reason' => null, 'examined' => 1, 'end' => true, 'remaining' => 1, 'lock' => true, 'fresh' => true],
+            ];
+            $root = null;
+            foreach ($cases as $case) {
+                if ($case['fresh'] || $root === null) {
+                    $root = $this->makeProjectRoot();
+                    $roots[] = $root;
+                }
+                $storage = $root . '/storage/sessions';
+                $run = $this->runCli(['--max-work=' . $case['budget'], '--project-root=' . $root]);
+                $label = 'B=' . $case['budget'];
+                $this->assertSame($case['exit'], $run['exit'], $label . ': ' . $run['stdout']);
+                $this->assertSame('', trim($run['stderr']), $label);
+                $json = $run['json'];
+                $this->assertSame($case['status'], $json['status'] ?? null, $label);
+                $this->assertSame($case['reason'], $json['reason'] ?? null, $label);
+                $this->assertSame($case['examined'], $json['examined'] ?? null, $label);
+                $this->assertSame($case['end'], $json['end_proven'] ?? null, $label);
+                $this->assertSame($case['remaining'], $json['remaining_work'] ?? null, $label);
+                $this->assertSame($case['budget'], $json['max_work'] ?? null, $label);
+                $this->assertSame(0, $json['io_failures'] ?? null, $label);
+                $this->assertSame($case['lock'], is_file($storage . '/.cleanup.lock'), $label . ': validation/lock-release reserve boundary');
+                $this->assertSame([], glob($storage . '/sess_*') ?: [], $label . ': CLI never starts a session');
+            }
+        } finally {
+            foreach ($roots as $dir) {
+                $this->removeTree($dir);
+            }
+        }
+    }
+
     /**
      * Minimal temp project root: public/, a 0700 private session store and a
      * config/app.php carrying only the session section (all other keys fall
