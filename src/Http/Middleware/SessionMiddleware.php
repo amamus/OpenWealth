@@ -16,8 +16,9 @@ use OpenWealth\Infrastructure\Session\SessionConfig;
  * Expiry is enforced logically on use via timestamps stored in the session
  * itself; the boundary is inclusive (exactly idle/absolute seconds of
  * inactivity expires). Corrupt or legacy state (non-integer or missing
- * timestamps alongside other data) is discarded entirely and the id
- * regenerated — it is never stamped fresh while preserving old data.
+ * timestamps alongside other data) and semantically impossible future
+ * timestamps are discarded entirely and the id regenerated — they are never
+ * stamped fresh while preserving old data.
  *
  * File cleanup is a deterministic, application-owned hygiene pass (native GC
  * is disabled by SessionConfig): it streams the store with a DirectoryIterator
@@ -62,6 +63,11 @@ final class SessionMiddleware
             // Corrupt or legacy state: discard everything and regenerate the
             // id so malformed data can never be preserved under a fresh
             // lifetime (fail closed).
+            $this->discardAndRegenerate($now);
+        } elseif ($createdAt > $now || $lastActivity > $now) {
+            // Semantically impossible future timestamps (corrupted or locally
+            // manipulated state) must never extend lifetimes: discard
+            // everything and regenerate the id (fix round 2, Minor 3).
             $this->discardAndRegenerate($now);
         } elseif ($now - $createdAt >= $this->config->absoluteSeconds() || $now - $lastActivity >= $this->config->idleSeconds()) {
             // Expired (inclusive boundary): discard all server-side state and

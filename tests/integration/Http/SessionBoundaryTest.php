@@ -689,6 +689,45 @@ final class SessionBoundaryTest extends TestCase
         }
     }
 
+    public function testImpossibleFutureTimestampsAreDiscardedAndRegenerated(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            // Semantically impossible FUTURE integer timestamps (corrupted or
+            // locally manipulated session state) must never extend lifetimes:
+            // the state is discarded entirely and the id regenerated (fix
+            // round 2, Minor 3). Before the fix only is_int() was checked, so
+            // a future created_at postponed absolute expiry while preserving
+            // all other data under a fresh idle stamp.
+            $a = $this->runHarness($this->job($root, $config, ['marker' => 'FUTURE-MARKER']));
+            $this->assertNull($a['threw']);
+            $jarA = $a['session_id'];
+            $future = time() + 3600;
+            $b = $this->runHarness($this->job($root, $config, [
+                'session_id' => $jarA,
+                'poke' => [
+                    'created_at' => $future,
+                    'last_activity' => $future,
+                    'legacy_data' => 'KEEP-ME',
+                ],
+            ]));
+            $this->assertNull($b['threw'], 'future-timestamp state must be handled without throwing: ' . json_encode($b['threw']));
+            $this->assertTrue($b['session_id'] !== $jarA, 'impossible future timestamps must regenerate the session id');
+            $this->assertFalse(isset($b['session_data']['legacy_data']), 'future-timestamp state must be discarded entirely');
+            $this->assertFalse(isset($b['session_data']['marker']), 'future-timestamp state must discard prior data');
+            $createdAt = $b['session_data']['created_at'] ?? null;
+            $this->assertTrue(is_int($createdAt), 'fresh timestamps must be stamped');
+            $this->assertTrue($createdAt <= time() + 5, 'stamped created_at must not be in the future');
+            $this->assertTrue($createdAt >= time() - 60, 'stamped created_at must be fresh');
+            $this->assertFalse(is_file($storage . '/sess_' . $jarA), 'old session file must be deleted on regeneration');
+            $this->assertTrue(is_file($storage . '/sess_' . $b['session_id']), 'regenerated session file must exist');
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
     /** @return array{session: array<string, mixed>} */
     private function validConfig(string $storagePath): array
     {
