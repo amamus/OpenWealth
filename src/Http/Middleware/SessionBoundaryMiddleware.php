@@ -8,6 +8,7 @@ use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Session\SessionCleanup;
+use OpenWealth\Infrastructure\Session\SessionCleanupLock;
 use OpenWealth\Infrastructure\Session\SessionConfig;
 
 /**
@@ -49,10 +50,6 @@ use OpenWealth\Infrastructure\Session\SessionConfig;
  */
 final class SessionBoundaryMiddleware
 {
-    private const LOCK_FILENAME = '.cleanup.lock';
-    private const LOCK_ATTEMPTS = 5;
-    private const LOCK_RETRY_MICROSECONDS = 10000;
-
     public function __construct(
         private readonly SessionConfig $config,
         private readonly SessionCleanup $cleanup,
@@ -66,7 +63,7 @@ final class SessionBoundaryMiddleware
         // Re-validate the store boundary at request time (fail closed).
         $this->config->validateStorage();
 
-        $lock = $this->acquireCoordinationLock();
+        $lock = SessionCleanupLock::acquire($this->config->storagePath());
         if ($lock === null) {
             return $this->saturated();
         }
@@ -80,7 +77,7 @@ final class SessionBoundaryMiddleware
             // session_start while still holding the coordination lock.
             $this->config->apply();
         } finally {
-            $this->releaseCoordinationLock($lock);
+            SessionCleanupLock::release($lock);
         }
 
         // Session expiry (idle/absolute) on the now-active session.
@@ -94,46 +91,5 @@ final class SessionBoundaryMiddleware
     private function saturated(): Response
     {
         return ErrorResponse::localized(503, 'session.cleanup_saturated', $this->translator);
-    }
-
-    /**
-     * Bounded nonblocking acquisition of the same-store coordination lock.
-     * The lock file lives inside the already approved private store, is
-     * forced to owner-only 0600 on every acquisition and stays EMPTY — it
-     * contains no session IDs, no planning data and no copies of session
-     * content (ADR-0013).
-     *
-     * @return resource|null
-     */
-    private function acquireCoordinationLock(): mixed
-    {
-        $path = rtrim($this->config->storagePath(), '/\\') . '/' . self::LOCK_FILENAME;
-        for ($attempt = 0; $attempt < self::LOCK_ATTEMPTS; $attempt++) {
-            $handle = @fopen($path, 'c');
-            if ($handle === false) {
-                return null;
-            }
-            // Owner-only mode is enforced on every acquisition (this also
-            // repairs a mode changed by external action); failure fails closed.
-            if (!@chmod($path, 0600)) {
-                fclose($handle);
-                return null;
-            }
-            if (flock($handle, LOCK_EX | LOCK_NB)) {
-                return $handle;
-            }
-            fclose($handle);
-            if ($attempt < self::LOCK_ATTEMPTS - 1) {
-                usleep(self::LOCK_RETRY_MICROSECONDS);
-            }
-        }
-        return null;
-    }
-
-    /** @param resource $lock */
-    private function releaseCoordinationLock(mixed $lock): void
-    {
-        flock($lock, LOCK_UN);
-        fclose($lock);
     }
 }

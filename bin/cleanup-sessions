@@ -1,0 +1,116 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+/**
+ * Operator-invoked same-store recovery for expired native session files
+ * (M2 Task 1, fix round 3 — Important 3 clarified contract / ADR-0013).
+ *
+ * Usage: php bin/cleanup-sessions --max-work=B [--project-root=PATH]
+ *
+ * Runs ONE bounded cleanup pass over the approved private session store
+ * using the SAME validation (SessionConfig::validateStorage), the SAME
+ * operation accounting (SessionCleanup) and the SAME coordination lock
+ * (SessionCleanupLock) as the online pre-session stage. The pass starts at
+ * the beginning of the store — no cursor file, no seek, no second store, no
+ * planning-data copies, no scheduler and no hosting claim.
+ *
+ * Exit codes (stable, machine-readable JSON on stdout):
+ *   0  COMPLETE            — END proven within budget B; the deletion cap is
+ *                            unbounded here so the operator-sized budget B is
+ *                            the only bound (no cap-prevented pending deletion)
+ *   3  SATURATED           — budget B or the coordination lock exhausted
+ *                            before proven END; increase B and rerun (finite
+ *                            eventual recovery for a finite store)
+ *   2  invalid_invocation
+ *   4  configuration_error
+ *   5  io_error
+ *
+ * Output never contains paths, session IDs or financial data; exception
+ * messages (which can contain paths) are never printed. Fresh, foreign,
+ * own, locked and active files are never touched but consume accounted
+ * work. Recovery is OPERATOR-INVOKED: no automatic eventual-cleanup,
+ * scheduler, hosting or production-readiness claim is made.
+ *
+ * Honest host limitation: the io_error exit (5) is implemented fail-closed
+ * but is not deterministically triggerable on the development host — storage
+ * validation (exactly 0700, owner readable/writable) passes only when
+ * iterator construction also succeeds there.
+ */
+
+ini_set('display_errors', 'stderr');
+error_reporting(E_ALL);
+
+require dirname(__DIR__) . '/src/bootstrap.php';
+
+use OpenWealth\Infrastructure\Session\SessionCleanup;
+use OpenWealth\Infrastructure\Session\SessionCleanupLock;
+use OpenWealth\Infrastructure\Session\SessionConfig;
+
+/**
+ * Emit one machine-readable JSON line and exit. Never prints exception
+ * messages or paths.
+ *
+ * @param array<string, mixed> $payload
+ */
+$emit = static function (array $payload, int $exitCode): never {
+    fwrite(STDOUT, (string)json_encode($payload) . "\n");
+    exit($exitCode);
+};
+
+// --- strict argument parsing ---------------------------------------------
+$maxWork = null;
+$projectRoot = dirname(__DIR__);
+foreach (array_slice($argv, 1) as $arg) {
+    if (preg_match('/^--max-work=(\d+)$/', $arg, $m) === 1) {
+        $maxWork = (int)$m[1];
+    } elseif (preg_match('/^--project-root=(.+)$/', $arg, $m) === 1) {
+        $projectRoot = $m[1];
+    } else {
+        $emit(['status' => 'ERROR', 'error' => 'invalid_invocation'], 2);
+    }
+}
+if ($maxWork === null || $maxWork <= 0) {
+    $emit(['status' => 'ERROR', 'error' => 'invalid_invocation'], 2);
+}
+
+// --- fail-closed configuration and storage validation ---------------------
+try {
+    $config = OpenWealth\config($projectRoot);
+    $sessionConfig = SessionConfig::fromArray($config, $projectRoot, $projectRoot . '/public');
+    $sessionConfig->validateStorage();
+} catch (\Throwable) {
+    $emit(['status' => 'ERROR', 'error' => 'configuration_error'], 4);
+}
+
+// --- same coordination lock as the online stage ---------------------------
+$lock = SessionCleanupLock::acquire($sessionConfig->storagePath());
+if ($lock === null) {
+    $emit([
+        'status' => SessionCleanup::STATUS_SATURATED,
+        'reason' => 'lock',
+        'examined' => 0,
+        'removed' => 0,
+        'delete_failures' => 0,
+        'locked' => 0,
+        'end_proven' => false,
+        'remaining_work' => $maxWork,
+        'max_work' => $maxWork,
+    ], 3);
+}
+
+// --- one bounded pass with the SAME accounting as online cleanup ----------
+try {
+    // The deletion cap is unbounded for operator recovery: the
+    // operator-sized budget B is the only bound, so increasing B always
+    // suffices for a finite store.
+    $result = (new SessionCleanup($sessionConfig))->run($maxWork, PHP_INT_MAX);
+    $exitCode = $result['status'] === SessionCleanup::STATUS_COMPLETE ? 0 : 3;
+} catch (\Throwable) {
+    $result = ['status' => 'ERROR', 'error' => 'io_error'];
+    $exitCode = 5;
+} finally {
+    SessionCleanupLock::release($lock);
+}
+
+$emit($result, $exitCode);
