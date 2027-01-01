@@ -720,3 +720,32 @@ Clean-archive lint/full-suite/fixture/disclosure checks and explicit exact-SHA p
 authorization remain outstanding. Only then may the reviewed feature increment be pushed;
 Task 8 → 3 → 5 → 6 → 7 → 9 follows acceptance. The six Task 1 Minors, Task 2 legacy-
 harness disclosure Minor, M3/M4 entry gates, and every external/hosting gate remain open.
+
+## M2 Task 4 final-review remediation — local candidate `fa43f5a`, not accepted or published
+
+Fresh reviewer `/root/m2-task4-final-reviewer` inspected `c57e852..4977260` and actually ran
+the archive suite **426/5354**, 158-file lint, all fixtures, 225 capacity searches/25,056
+brute-force evaluations, 336 fixation searches, and 27 trailer checks. It rejected exact HEAD
+`4977260b35ff8ecb73670489b541ac206f219e2a` with **0 Critical / 4 Important / 1 Minor**,
+**TASK 4 ACCEPTANCE: NO**, and **PUSH AUTHORIZATION: NO**. That SHA must not be pushed.
+
+| Finding / local commit | Focused and independent evidence | Result |
+|---|---|---|
+| Important 1 forward-overflow/reverse-match `810be7f` | Valid RED derivation 17/77/2 errors and validator 20/70/1 failure → GREEN 17/86 and 20/72; full **430/5369**; independent Decimal envelope reference exit 0 | Either proven direction succeeds despite other-direction overflow; deterministic arithmetic precedence preserved |
+| Important 2 null-byte date `6c00d2c` | Real-JSON RED 5/34/1 `ValueError` → GREEN 5/37; full **431/5372** | Shared date guard returns field `invalid_date`; direct restoration throws `InvalidArgumentException`, without payload disclosure |
+| Important 3 residual-date provenance `18503d1` | RED Mortgage 6/25/1 error and validator 21/77/1 failure → GREEN 6/30 and 21/82; full **432/5385** | Known residual + unknown date is restorable/incomplete with one field issue; not-applicable remains a structural contradiction |
+| Important 4 fabricated capacity evidence `0db2140` | Behavioral RED residual 3/3 failures and capacity result 4/16/1 failure; mortgage directory **60/1079**; independent reviewer ran full **456/5499**, **11,025** replay copies, and **225 searches/25,056 evaluations** with zero mismatches | Reviewer returned **IMPORTANT 4 CLOSURE: YES**, no Critical/Important findings; canonical schedule proof, failure evidence, complete-log replay, exact scenario/version, and work bounds verified |
+| Capacity review Minor observations `fa43f5a` | CapacityResult GREEN **12/75**; full **461/5529**, exit 0/stderr 0 | Direct requested/term/configured-max caps documented; `searchIterations` defined as logged positions and identical deterministic immutable reuse pinned explicitly |
+| Extreme-rate underflow and boundary Minor `3440bac`, `06b0a1a` | Calculator RED 6/18/1 failure → GREEN 6/18; derivation **18/87**; JSON **6/57**, MoneyInput **10/30**, validator **21/84**; combined full **460/5526** before the final capacity-documentation test | Public calculator rejects nonpositive derived price; exact replacement counts, real-JSON monetary envelope, above-PHP-integer, malformed-locale, and null-byte cases pinned |
+
+Current code/test HEAD is `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df`; full suite is
+**461 tests/5529 assertions, exit 0/stderr 0**. Independent reference/capacity derivations,
+`verify_annuity.py`, and `verify_mortgage_capacity.py` exit 0; PHP/Decimal residual and
+month-6 deltas are **0/0**. These are local PHP 8.6.1 CLI results, not PHP 8.3, real-SAPI,
+browser, ALL-INKL, final Task 4 acceptance, or independent external verification.
+
+No Task 4 SHA has been pushed. Live feature remains `c57e852a0183d30df0fe1a3807af1fc18f538801`
+and main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Next: commit this status package,
+verify its exact HEAD from a fresh clean archive (content, lint/strict tags, full suite, all
+fixtures, trailers, diff/disclosure/diagnostic scans), and obtain fresh final acceptance plus
+explicit exact-SHA push authorization. Task 8 → 3 → 5 → 6 → 7 → 9 starts only after acceptance.

@@ -956,19 +956,25 @@ feature `c57e852` and main `5109e60f3161a3ef1ad8be0257e1894a54e048df` were re-ve
 
 ## ADR-0018 — Canonical input provenance, aggregate rounding, fixation capacity, and JSON boundary (M2 Task 4)
 
-**Status:** Local code candidate `0ec68dbc7eda165729a6b27aedec39721b931f11` plus this
-unaccepted documentation candidate. Full working-tree suite: **426 tests/5354 assertions,
-exit 0/stderr 0** on local PHP 8.6.1. Engine `0.3.1` is a local PATCH candidate. The
-interim reviewer’s C1/I1–I3/Minor findings were remediated with focused RED/GREEN evidence,
-but fresh final independent Task 4 acceptance, exact-HEAD clean-archive verification, and
-publication remain outstanding.
+**Status:** Local code/test candidate `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` plus this
+unaccepted documentation candidate. Full working-tree suite: **461 tests/5529 assertions,
+exit 0/stderr 0** on local PHP 8.6.1. Engine `0.3.1` is an unpublished local PATCH candidate.
+Exact HEAD `4977260b35ff8ecb73670489b541ac206f219e2a` was rejected with 0 Critical/4
+Important/1 Minor and PUSH AUTHORIZATION: NO. Important 1–3 and the Minor are remediated.
+Independent review of capacity commit `0db21403a77cb428eebaf33ea4ce3cdddb07a428` returned
+Important 4 CLOSURE: YES with no Critical/Important findings; its two Minor contract
+observations are remediated at `fa43f5a`. Fresh final Task 4 acceptance, exact-HEAD
+clean-archive verification, and publication remain outstanding.
 
 1. **Canonical snapshot and completeness are explicit.** Schema version 1 preserves exact
    keys, collection order, technical identities, integer-cent money, and four provenance
    states. Structural errors and missing information remain distinct. Raw `isComplete()`
    describes the submitted snapshot, not calculation readiness: an unknown derivation
    target keeps the raw snapshot incomplete even when a separate deterministic derivation
-   succeeds. Derived values never overwrite or reclassify original provenance.
+   succeeds. Derived values never overwrite or reclassify original provenance. A known
+   residual debt with an `unknown` residual date remains restorable raw input with one
+   field-level `missing_information` issue; `not_applicable` is instead a field-specific
+   structural contradiction. Calculation readiness remains separate from raw restoration.
 2. **Acquisition provenance follows field role.** Confirmed/estimated required costs are
    added with checked integer arithmetic; unknown required values remain incomplete;
    `not_applicable` itemised costs skip only their own contribution. Unused alternate-basis
@@ -988,7 +994,9 @@ publication remain outstanding.
    price `4503599627370496` and budget `9007199254740991` match in reverse while forward
    exceeds the envelope by one cent. If neither direction matches, overflow remains
    `OverflowException` rather than becoming a conflict; simultaneous overflow rethrows the
-   forward exception deterministically, and invalid arguments are never swallowed.
+   forward exception deterministically, and invalid arguments are never swallowed. Reverse
+   overflow is unreachable under valid input bounds; extreme-rate reverse underflow to a
+   nonpositive price is separate and is rejected at the public calculator boundary.
 4. **Fixation capacity uses proofs, not implied successor rates.** A one-cent probe through
    fixation propagates proven infeasibility by monotonicity. An unlowered natural
    `payment × term` bound cannot be repaid within shorter fixation because actual payments
@@ -997,29 +1005,46 @@ publication remain outstanding.
    monotonicity proves all smaller allowed principals and returns `policy_capped` or
    `envelope_capped` without a successor assumption; policy has deterministic precedence.
    Otherwise the result remains fixation-limited. No natural-bound optimal or fabricated
-   beyond-fixation next-cent branch exists.
-5. **Capacity metadata has state-specific evidence.** `searchIterations` counts actual
-   completed candidate evaluations, including probes; an over-bound attempt throws before
-   incrementing. `evaluatedThroughMonth` is the
-   maximum month in actual entries across every evaluation, including discarded binary-
-   search candidates; null means no evaluation retained an entry. Caps require a repaid
-   proven maximum, `optimal` an actual failed next-cent evaluation, `infeasible` failed
-   one-cent evidence, and `fixation_limited` real probe metadata without a maximum/next-
-   cent claim. Contradictory manually constructed results are rejected.
+   beyond-fixation next-cent branch exists. Original fixation is retained on every
+   candidate, including full-term searches where fixation is at least the term.
+5. **Capacity metadata has replayable mathematical evidence.** Every residual retains its
+   scenario, entries, exact engine version, and affirmative failure evidence when
+   infeasible. Constructors recompute canonical interest and checked accounting branches;
+   empty payoff evidence, truncated horizons, and missing failure guards are rejected.
+   Every completed capacity candidate, including discarded and duplicate evaluations, is
+   retained in order by the service. Public replay counts logged positions; immutable
+   evidence may be reused for identical deterministic steps, not claimed as distinct
+   physical executions. The capacity result recomputes the guarded upper bound and replays
+   the search to derive state, best/next object identity, iterations, maximum entry-derived
+   month, and assumption metadata. Missing, extra, reordered, detached, or different-scenario
+   evidence fails; best/next metadata must reference identical log objects. This proves a
+   valid mathematical path, not physical execution.
+   `searchIterations` counts logged candidate positions; an over-bound service attempt
+   throws before incrementing. Requested month, capacity term, and configured maximum term
+   are each independently capped at 7,812 months; entries plus failure markers must also
+   fit the effective horizon. The 64-candidate limit bounds generation plus verification
+   canonical interest/posting calculations to 1,000,000, and aggregate evidence is bounded
+   before replay. Identity/replay primitives are additional constant-factor work.
 6. **JSON normalization stays outside Domain.** `Infrastructure\Input\JsonSnapshotCodec`
    converts integer JSON tokens to float only for schema-declared float fields; integer
    scalars and money remain strict. Encoding uses `JSON_THROW_ON_ERROR |
    JSON_PRESERVE_ZERO_FRACTION`, preserving `0.0`, `1.0`, and `500.0`. Default decode
    bounds are 65,536 bytes and depth 32; malformed, oversized, deep, non-object, and
    unencodable inputs fail without echoing payloads. Semantic validation remains in
-   `InputSnapshotValidator`.
+   `InputSnapshotValidator`. Shared ISO-date validation rejects null bytes before parsing:
+   aggregate validation returns the field-specific `invalid_date` issue and direct Domain
+   restoration throws `InvalidArgumentException`, never an uncaught `ValueError`.
 7. **Minor invariants and evidence limits.** Expected rental growth is strictly greater
    than `-1.0`; immediate acquisition equity rejects a `not_applicable` recorded value,
-   while unknown remains unknown. Focused evidence includes AcquisitionDerivation 14/74,
-   InputSnapshotValidator 19/69, MortgageCapacity 16/178, CapacityResult 4/17, and JSON
-   integration 4/34. Independent derivations and annuity/capacity verification exited 0;
-   PHP/Decimal residual and month-6 deltas were both 0. These are not PHP 8.3, real-SAPI,
-   browser, ALL-INKL, or independent external results. Six Task 1 Minors and the Task 2
+   while unknown remains unknown. Focused evidence includes AcquisitionDerivation 18/87,
+   InputSnapshotValidator 21/84, MoneyInput 10/30, MortgageCapacity 17/195,
+   CapacityResult 12/75, ResidualResult 13/30, and JSON integration 6/57. Independent
+   capacity review actually ran 11,025 successful replay copies and 225 brute-force searches/
+   25,056 evaluations with zero mismatches before returning Important 4 CLOSURE: YES; its
+   two Minor documentation/contract observations were then pinned at `fa43f5a`. Independent
+   derivations and annuity/capacity verification exited 0; PHP/Decimal residual and month-6
+   deltas were both 0. These are not PHP 8.3, real-SAPI, browser, ALL-INKL, final Task 4
+   acceptance, or independent external results. Six Task 1 Minors and the Task 2
    legacy-harness disclosure Minor remain open.
 
 ## Review rulings log

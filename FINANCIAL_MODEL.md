@@ -412,5 +412,10 @@ Encoding uses `JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION`, so integral f
 as `0.0`, `1.0`, and `500.0` remain floats on a round-trip instead of becoming JSON
 integer tokens. Integration tests exercise real PHP JSON encoding/decoding, canonical
 `InputSnapshot` restoration, and aggregate validation with integral and non-integral
-values. These are local CLI tests, not evidence for Apache, a production SAPI, ALL-INKL,
-or independent external verification.
+values. They pin exact per-fragment replacement counts, accepted `MonetaryMath::MAX_CENTS`
+round-trip, next-integer `out_of_range`, above-PHP-integer and float-token `invalid_type`,
+and malformed-locale strings without numeric relaxation. Shared ISO-date validation
+rejects null bytes before parsing: aggregate validation returns the field-specific
+`invalid_date` issue and direct restoration throws `InvalidArgumentException`, never an
+uncaught `ValueError` or payload disclosure. These are local CLI tests, not evidence for
+Apache, a production SAPI, ALL-INKL, or independent external verification.

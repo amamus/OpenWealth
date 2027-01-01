@@ -1,18 +1,19 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01T15:29:31.533Z (UTC), Task 4 code/remediation candidate verified at **426 tests/5354 assertions**; engine `0.3.1` remains a local candidate
+- **Updated:** 2027-01-01T16:30:21.236Z (UTC), Task 4 code/test candidate `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` verified at **461 tests/5529 assertions**; engine `0.3.1` remains an unpublished local candidate
 - **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main, M2 feature, and M4 feature refs were re-verified over SSH at the update timestamp; main did not change.
 - **M2 branch:** Tasks 1 and 2 are published **feature-branch-only**. Task 2 content candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was independently accepted; documentation/publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801` then passed clean-archive **251 tests/4496 assertions**, received explicit push authorization, and is the current live `feat/milestone-2-initial-usable-application` HEAD. No Task 4 commit has been pushed.
-- **Task state:** Task 4 implementation and interim-review remediation are local and unaccepted; binding order continues only after Task 4 acceptance with Task 8 → 3 → 5 → 6 → 7 → 9. M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain open. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
-- **Task 4 local progress:** slices 4A–4E and the interim C1/I1–I3/Minor remediations exist through code HEAD `0ec68dbc7eda165729a6b27aedec39721b931f11` plus this documentation candidate. The actual working-tree full suite passed **426 tests/5354 assertions, exit 0, stderr 0**. Engine `0.3.1` is not published. Fresh final independent Task 4 review, exact documentation-HEAD clean-archive verification, and publication remain outstanding.
+- **Task state:** Task 4 implementation and final-review remediation are local and unaccepted. Fresh reviewer `/root/m2-task4-final-reviewer` rejected exact HEAD `4977260b35ff8ecb73670489b541ac206f219e2a` with **0 Critical / 4 Important / 1 Minor** and **PUSH AUTHORIZATION: NO**; that SHA must never be pushed. Important 1–3 and the Minor have focused remediations. Independent review of Important 4 capacity commit `0db21403a77cb428eebaf33ea4ce3cdddb07a428` returned **CLOSURE: YES** with no Critical/Important findings; its two Minor contract observations were remediated at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df`. This is not final Task 4 acceptance. Binding order continues only after Task 4 acceptance with Task 8 → 3 → 5 → 6 → 7 → 9. M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain open. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
+- **Task 4 local progress:** slices 4A–4E, interim C1/I1–I3/Minor remediations, and final-review fixes exist through `810be7f`, `6c00d2c`, `18503d1`, `0db2140`, `3440bac`, `06b0a1a`, and `fa43f5a`, plus this documentation candidate. The full suite passed **461 tests/5529 assertions, exit 0, stderr 0**. Engine `0.3.1` is not published. Exact documentation-HEAD clean-archive verification, fresh final Task 4 acceptance, and publication remain outstanding.
 
-Task 4 focused evidence includes AcquisitionDerivation **14/74**, InputSnapshotValidator
-**19/69**, MortgageCapacity **16/178**, MortgageCapacityResult **4/17**, JSON codec
-**4/34**, Household directory **44/163**, Property directory **51/247**, Investment
-directory **15/65**, and Model directory **47/172**. Independent reference and capacity derivations,
-`verify_annuity.py`, and `verify_mortgage_capacity.py` all exited 0 with empty stderr;
-the PHP/Decimal residual and month-6 deltas were both exactly **0**. These are local
-PHP 8.6.1 CLI results, not target-host or independent final-review evidence.
+Task 4 focused evidence includes AcquisitionDerivation **18/87**, AcquisitionCostCalculator
+**6/18**, InputSnapshotValidator **21/84**, MoneyInput **10/30**, MortgageCapacity **17/195**,
+MortgageCapacityResult **12/75**, MortgageResidualResult **13/30**, and JSON codec **6/57**.
+Directories: Household **44/163**, Property **56/264**, Investment **15/65**, Model **50/190**,
+and Mortgage **60/1079**. Independent reference and capacity derivations, `verify_annuity.py`,
+and `verify_mortgage_capacity.py` all exited 0 with empty stderr; the PHP/Decimal residual
+and month-6 deltas were both exactly **0**. These are local PHP 8.6.1 CLI results, not
+target-host or independent final-review evidence.
 
 M1 delivered monthly financial primitives. The §72 integrated household simulation
 is confirmed for M2 under D-M2.1. The master design remains a draft; this decision
@@ -102,10 +103,12 @@ target-host verification.
 
 ## Next action
 
-M2 Task 4 code and interim-review remediation are complete locally, but Task 4 is not
-accepted. Next verify the exact documentation HEAD from a clean archive, run lint/full
-suite/fixture/disclosure checks, and obtain a fresh independent final review before any
-authorised feature-branch push. Continue M2 only in the reviewed dependency order
+M2 Task 4 code and final-review remediation are complete locally, but Task 4 is not
+accepted and rejected HEAD `4977260` must not be pushed. With independent Important 4
+closure recorded and its two Minor observations remediated, next verify the exact
+documentation HEAD from a clean archive, run
+lint/full-suite/fixture/disclosure checks, and obtain fresh independent final acceptance
+and explicit exact-SHA authorization before any feature-branch push. Continue M2 only in the reviewed dependency order
 `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`, with strict TDD, one focused target per invocation,
 full regression, and independent task reviews. Publish only exact HEADs with independent
 acceptance and current live-ref/clean-archive evidence. Feature-branch publication is not
