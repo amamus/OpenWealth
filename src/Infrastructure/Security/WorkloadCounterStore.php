@@ -30,6 +30,19 @@ namespace OpenWealth\Infrastructure\Security;
  *   budget and never destroys operator evidence; removing the file restores
  *   service.
  *
+ * Fix round 2 hardening (re-review round 2, Important 4):
+ * - Bucket enumeration is bounded STREAMING work (DirectoryIterator, no
+ *   scandir materialization): every traversed non-dot entry is charged
+ *   against a hard total-work cap of maxClientBuckets * 4 + 16. Enumeration
+ *   failure, cap excess, a listed entry that is not readable as a counter at
+ *   read time, and a failed expired-bucket unlink ALL produce a closed
+ *   503/error decision — none of them may create a fresh budget or silently
+ *   accumulate stale files.
+ * - Window semantics are fail-closed: only an earlier EPOCH-ALIGNED window
+ *   expires normally (bucket removed on sight, global restarted at zero).
+ *   A future-relative or misaligned stored window (corruption or clock
+ *   rollback) fails closed without resetting, rewriting or deleting anything.
+ *
  * Client keys must be 64-char lowercase hex digests (keyed HMAC-SHA-256 of
  * the client address, derived by the middleware). Anything else — in
  * particular raw IP addresses — is refused, so raw IPs are structurally
@@ -42,6 +55,15 @@ final class WorkloadCounterStore
     private const COUNTER_FILE_MODE = 0600;
     /** Counter files are tiny by construction; anything larger is corrupt. */
     private const MAX_COUNTER_BYTES = 256;
+    /**
+     * Hard total-work bound for one enumeration pass, tied to
+     * maxClientBuckets: every traversed non-dot directory entry is charged
+     * (fix round 2, Important 4). Normal operation needs at most
+     * maxClientBuckets live buckets + .lock + global.count, so the multiplier
+     * and allowance leave headroom while still bounding total work.
+     */
+    private const TOTAL_WORK_MULTIPLIER = 4;
+    private const TOTAL_WORK_ALLOWANCE = 16;
 
     public function __construct(
         private readonly string $storagePath,
@@ -95,21 +117,68 @@ final class WorkloadCounterStore
         $clientFile = null;
         $clientData = null;
         $clientBasename = 'client_' . $clientKey . '.count';
-        foreach ($this->bucketFiles() as $file) {
+        $workCap = $this->maxClientBuckets * self::TOTAL_WORK_MULTIPLIER + self::TOTAL_WORK_ALLOWANCE;
+        $examined = 0;
+        try {
+            $iterator = new \DirectoryIterator($this->storagePath);
+        } catch (\UnexpectedValueException) {
+            // Enumeration failure must never be treated as an empty store:
+            // that would grant a fresh client budget (fix round 2,
+            // Important 4 — controller probe: second consume allowed at
+            // client limit 1 after scandir failure).
+            return new WorkloadDecision(false, 0, true);
+        }
+        foreach ($iterator as $entry) {
+            if ($entry->isDot()) {
+                continue;
+            }
+            // Charge EVERY traversed non-dot entry against the hard total-work
+            // bound BEFORE any filtering: the bound limits total directory
+            // work, not just bucket candidates (fix round 2, Important 4).
+            $examined++;
+            if ($examined > $workCap) {
+                // Bound exceeded: fail closed. Unexamined entries are never
+                // treated as absent (that would grant a fresh budget).
+                return new WorkloadDecision(false, 0, true);
+            }
+            $name = $entry->getFilename();
+            if (preg_match('/^client_[0-9a-f]{64}\.count$/', $name) !== 1) {
+                continue;
+            }
+            $file = $entry->getPathname();
             $read = $this->readCounter($file);
             if ($read['state'] === 'corrupt') {
                 return new WorkloadDecision(false, 0, true);
             }
             if ($read['state'] === 'missing') {
-                continue; // vanished between scandir and read
+                // Listed at enumeration but not readable as a counter file
+                // while we hold the exclusive lock (vanished entry, dangling
+                // symlink, non-regular file): fail closed — a read failure
+                // must never be treated as absence, which would grant a fresh
+                // budget (fix round 2, Important 4).
+                return new WorkloadDecision(false, 0, true);
             }
             $data = $read['data'];
             if ($data['window'] !== $windowStart) {
-                @unlink($file);
+                if ($data['window'] % $this->windowSeconds !== 0 || $data['window'] > $windowStart) {
+                    // Future-relative or misaligned stored window (corruption
+                    // or clock rollback): fail closed WITHOUT resetting or
+                    // deleting anything — a mismatched window must never
+                    // refresh a budget (fix round 2, Important 4).
+                    return new WorkloadDecision(false, 0, true);
+                }
+                // Normal forward expiry: the bucket belongs to an earlier
+                // epoch-aligned window and is removed on sight.
+                if (!@unlink($file)) {
+                    // Failed expired-bucket deletion must not permit a
+                    // capacity bypass or silent stale accumulation: fail
+                    // closed and leave the file for operator attention.
+                    return new WorkloadDecision(false, 0, true);
+                }
                 continue;
             }
             $liveBuckets++;
-            if (basename($file) === $clientBasename) {
+            if ($name === $clientBasename) {
                 $clientFile = $file;
                 $clientData = $data;
             }
@@ -119,6 +188,14 @@ final class WorkloadCounterStore
         $globalRead = $this->readCounter($globalFile);
         if ($globalRead['state'] === 'corrupt') {
             return new WorkloadDecision(false, 0, true);
+        }
+        if ($globalRead['state'] === 'ok' && $globalRead['data']['window'] !== $windowStart) {
+            $globalWindow = $globalRead['data']['window'];
+            if ($globalWindow % $this->windowSeconds !== 0 || $globalWindow > $windowStart) {
+                // Future-relative or misaligned global window: fail closed
+                // instead of resetting the budget to zero.
+                return new WorkloadDecision(false, 0, true);
+            }
         }
         $global = $globalRead['state'] === 'ok' && $globalRead['data']['window'] === $windowStart
             ? $globalRead['data']
@@ -150,22 +227,6 @@ final class WorkloadCounterStore
         return new WorkloadDecision(true);
     }
 
-    /** @return list<string> */
-    private function bucketFiles(): array
-    {
-        $entries = @scandir($this->storagePath);
-        if ($entries === false) {
-            return [];
-        }
-        $files = [];
-        foreach ($entries as $entry) {
-            if (preg_match('/^client_[0-9a-f]{64}\.count$/', $entry) === 1) {
-                $files[] = $this->storagePath . '/' . $entry;
-            }
-        }
-        return $files;
-    }
-
     /**
      * Bounded, schema-exact counter read with an explicit tri-state so
      * corruption is distinguishable from absence (review round 1,
@@ -175,6 +236,7 @@ final class WorkloadCounterStore
      */
     private function readCounter(string $file): array
     {
+        clearstatcache(true, $file);
         if (!is_file($file)) {
             return ['state' => 'missing', 'data' => null];
         }

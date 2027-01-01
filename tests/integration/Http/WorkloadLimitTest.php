@@ -635,6 +635,226 @@ final class WorkloadLimitTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 2 (Important 4) — controller probe reproduction: directory
+     * enumeration failure must produce a closed 503/error decision and must
+     * NEVER be treated as an empty store (which granted a fresh client
+     * budget). The store is locked to owner write/execute (0300) after one
+     * successful consume: the lock and known files stay writable/readable,
+     * but directory enumeration fails.
+     */
+    public function testStoreEnumerationFailureFailsClosedWithoutFreshBudget(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            $store = new WorkloadCounterStore($dir, 60, 1, 10, 10);
+            $now = time();
+            $key = hash('sha256', 'probe-client');
+            $this->assertTrue($store->consume($key, $now)->allowed(), 'first consume must be allowed');
+
+            chmod($dir, 0300);
+            clearstatcache();
+            try {
+                $second = $store->consume($key, $now);
+                $this->assertFalse($second->allowed(), 'enumeration failure must never grant a fresh client budget');
+                $this->assertTrue($second->capacityExceeded(), 'enumeration failure must produce a closed 503/error decision');
+
+                // The closed decision surfaces as 503 at the middleware boundary
+                // with zero engine calls.
+                $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
+                $calls = 0;
+                $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.77'), $this->spy($calls));
+                $this->assertErrorResponse($response, 503, 'workload.capacity_exceeded');
+                $this->assertSame(0, $calls, 'closed admission must make zero engine calls');
+            } finally {
+                chmod($dir, 0700);
+                clearstatcache();
+            }
+
+            // Recovery: with enumeration restored, the exhausted client limit
+            // (1) still throttles — no budget was reset by the adverse path.
+            $after = $store->consume($key, $now);
+            $this->assertFalse($after->allowed(), 'the client limit must still be exhausted after recovery');
+            $this->assertFalse($after->capacityExceeded(), 'recovery is a normal throttle, not an error');
+            $this->assertSame(['window' => intdiv($now, 60) * 60, 'count' => 1], $this->readCounter($dir . '/client_' . $key . '.count'));
+        } finally {
+            @chmod($dir, 0700);
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 2 (Important 4) — controller probe reproduction: a stored
+     * window that is FUTURE-relative (clock rollback) or MISALIGNED (not
+     * epoch-aligned to window_seconds) must fail closed without resetting or
+     * deleting anything. Normal FORWARD window expiry must still work.
+     */
+    public function testFutureOrMisalignedStoredWindowsFailClosed(): void
+    {
+        try {
+            // Clock rollback: first consume at T, second consume at an earlier
+            // time so the stored window is future-relative. Client limit 1 and
+            // global limit 1 are both exhausted; the rollback must not refresh
+            // either budget.
+            $dir = $this->tempDir();
+            $store = new WorkloadCounterStore($dir, 60, 1, 1, 10);
+            $key = hash('sha256', 'rollback-client');
+            $t1 = 1800000000; // epoch-aligned to 60s windows
+            $this->assertTrue($store->consume($key, $t1)->allowed(), 'first consume must be allowed');
+            $t2 = 1799999940; // earlier window: stored window becomes future-relative
+            $second = $store->consume($key, $t2);
+            $this->assertFalse($second->allowed(), 'a future-relative stored window must never refresh the budget');
+            $this->assertTrue($second->capacityExceeded(), 'clock rollback must produce a closed 503/error decision');
+            // Evidence preserved: neither counter was reset, rewritten or deleted.
+            $this->assertSame(['window' => $t1, 'count' => 1], $this->readCounter($dir . '/client_' . $key . '.count'));
+            $this->assertSame(['window' => $t1, 'count' => 1], $this->readCounter($dir . '/global.count'));
+
+            // Normal FORWARD expiry still works: a later window frees budget.
+            $this->assertTrue($store->consume($key, $t1 + 61)->allowed(), 'normal forward window expiry must still work');
+
+            // Misaligned stored window (not a multiple of window_seconds) is
+            // corruption: fail closed instead of expiring or resetting.
+            $dir2 = $this->tempDir();
+            $store2 = new WorkloadCounterStore($dir2, 60, 100, 1000, 10);
+            $now = 1800000000;
+            $key2 = hash('sha256', 'misaligned-client');
+            $misaligned = $now - 1; // past, but not epoch-aligned to 60s
+            file_put_contents($dir2 . '/client_' . $key2 . '.count', (string)json_encode(['window' => $misaligned, 'count' => 5]));
+            file_put_contents($dir2 . '/global.count', (string)json_encode(['window' => $misaligned, 'count' => 5]));
+            $decision = $store2->consume($key2, $now);
+            $this->assertFalse($decision->allowed(), 'misaligned stored windows must fail closed');
+            $this->assertTrue($decision->capacityExceeded(), 'misaligned windows must produce a closed 503/error decision');
+            $this->assertSame(['window' => $misaligned, 'count' => 5], $this->readCounter($dir2 . '/client_' . $key2 . '.count'), 'misaligned client counter must not be modified or deleted');
+            $this->assertSame(['window' => $misaligned, 'count' => 5], $this->readCounter($dir2 . '/global.count'), 'misaligned global counter must not be reset');
+
+            // Isolated GLOBAL check: future-relative global window with a
+            // well-formed CURRENT client bucket — only the global window check
+            // can catch this (the client enumeration sees nothing wrong).
+            $dir3 = $this->tempDir();
+            $store3 = new WorkloadCounterStore($dir3, 60, 100, 1000, 10);
+            $key3 = hash('sha256', 'global-rollback-client');
+            $this->assertTrue($store3->consume($key3, $t1)->allowed(), 'setup consume must be allowed');
+            file_put_contents($dir3 . '/global.count', (string)json_encode(['window' => $t1 + 60, 'count' => 7]));
+            $decision3 = $store3->consume($key3, $t1);
+            $this->assertFalse($decision3->allowed(), 'a future-relative global window must fail closed on its own');
+            $this->assertTrue($decision3->capacityExceeded(), 'future global window must produce a closed 503/error decision');
+            $this->assertSame(['window' => $t1 + 60, 'count' => 7], $this->readCounter($dir3 . '/global.count'), 'future global counter must not be reset');
+
+            // Isolated CLIENT check: future-relative client bucket with a
+            // CURRENT global counter — only the enumeration window check can
+            // catch this.
+            $dir4 = $this->tempDir();
+            $store4 = new WorkloadCounterStore($dir4, 60, 100, 1000, 10);
+            $key4 = hash('sha256', 'client-rollback-client');
+            $this->assertTrue($store4->consume($key4, $t1)->allowed(), 'setup consume must be allowed');
+            file_put_contents($dir4 . '/client_' . $key4 . '.count', (string)json_encode(['window' => $t1 + 60, 'count' => 7]));
+            $decision4 = $store4->consume($key4, $t1);
+            $this->assertFalse($decision4->allowed(), 'a future-relative client bucket must fail closed on its own');
+            $this->assertTrue($decision4->capacityExceeded(), 'future client window must produce a closed 503/error decision');
+            $this->assertSame(['window' => $t1 + 60, 'count' => 7], $this->readCounter($dir4 . '/client_' . $key4 . '.count'), 'future client counter must not be deleted or rewritten');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 2 (Important 4) — enumeration must be bounded streaming work,
+     * not unbounded materialization: every traversed non-dot entry is charged
+     * against a hard total-work cap tied to maxClientBuckets
+     * (maxClientBuckets * 4 + 16). Exceeding the cap fails closed; unexamined
+     * entries are never treated as absent.
+     */
+    public function testStoreEnumerationWorkIsHardBounded(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            // maxClientBuckets 4 → total-work cap = 4*4 + 16 = 32 entries.
+            $store = new WorkloadCounterStore($dir, 60, 100, 1000, 4);
+            $now = time();
+            $key = hash('sha256', 'bound-client');
+            // 40 foreign entries (never bucket files) plus the .lock created by
+            // consume(): 41 traversed entries > 33, so the cap binds regardless
+            // of directory iteration order.
+            for ($i = 0; $i < 40; $i++) {
+                file_put_contents($dir . '/foreign_' . str_pad((string)$i, 3, '0', STR_PAD_LEFT), 'x');
+            }
+            $decision = $store->consume($key, $now);
+            $this->assertFalse($decision->allowed(), 'exceeding the total-work bound must fail closed');
+            $this->assertTrue($decision->capacityExceeded(), 'bound exceeded must produce a closed 503/error decision');
+            // No budget was created and nothing was modified.
+            $this->assertSame([], glob($dir . '/client_*.count') ?: [], 'no client budget may be created when the bound binds');
+            $this->assertFalse(is_file($dir . '/global.count'), 'no global budget may be created when the bound binds');
+            $this->assertSame(40, count(glob($dir . '/foreign_*') ?: []), 'foreign entries must never be touched');
+
+            // Control: within the bound, the same store operates normally.
+            $dir2 = $this->tempDir();
+            $store2 = new WorkloadCounterStore($dir2, 60, 100, 1000, 4);
+            for ($i = 0; $i < 10; $i++) {
+                file_put_contents($dir2 . '/foreign_' . str_pad((string)$i, 3, '0', STR_PAD_LEFT), 'x');
+            }
+            $this->assertTrue($store2->consume($key, $now)->allowed(), 'within the work bound the store must operate normally');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 2 (Important 4) — adverse filesystem paths must never create
+     * a fresh budget: (a) a failed expired-bucket unlink must fail closed
+     * instead of being ignored (capacity bypass / silent stale accumulation);
+     * (b) a bucket entry listed at enumeration but not readable as a counter
+     * file at read time (dangling symlink) must fail closed instead of being
+     * treated as absent.
+     */
+    public function testStoreAdverseReadAndDeletePathsFailClosed(): void
+    {
+        try {
+            // (a) Failed expired-bucket deletion: store locked to read/execute
+            // (0500) after .lock/global/client files exist — reads and locks
+            // still work, unlink() fails.
+            $dir = $this->tempDir();
+            $store = new WorkloadCounterStore($dir, 60, 100, 1000, 1);
+            $now = time();
+            $windowStart = intdiv($now, 60) * 60;
+            $keyA = hash('sha256', 'unlink-client');
+            $this->assertTrue($store->consume($keyA, $now)->allowed(), 'setup consume must be allowed');
+            // Age the client bucket into an earlier epoch-aligned window.
+            $oldWindow = $windowStart - 60;
+            $clientFile = $dir . '/client_' . $keyA . '.count';
+            file_put_contents($clientFile, (string)json_encode(['window' => $oldWindow, 'count' => 3]));
+            clearstatcache();
+
+            chmod($dir, 0500);
+            clearstatcache();
+            try {
+                $decision = $store->consume($keyA, $now);
+                $this->assertFalse($decision->allowed(), 'failed expired-bucket deletion must not permit a capacity bypass');
+                $this->assertTrue($decision->capacityExceeded(), 'failed deletion must produce a closed 503/error decision, not silent stale accumulation');
+                $this->assertSame(['window' => $oldWindow, 'count' => 3], $this->readCounter($clientFile), 'the expired bucket must not be silently overwritten or dropped');
+            } finally {
+                chmod($dir, 0700);
+                clearstatcache();
+            }
+            // Recovery: once deletion succeeds, normal forward expiry works.
+            $this->assertTrue($store->consume($keyA, $now)->allowed(), 'normal forward expiry must work once deletion succeeds');
+            $this->assertSame(['window' => $windowStart, 'count' => 1], $this->readCounter($clientFile));
+
+            // (b) Listed-but-unreadable bucket entry (dangling symlink with a
+            // valid bucket name): fail closed, never treat as absent.
+            $dir2 = $this->tempDir();
+            $store2 = new WorkloadCounterStore($dir2, 60, 100, 1000, 10);
+            $key2 = hash('sha256', 'symlink-client');
+            symlink($dir2 . '/nonexistent-target', $dir2 . '/client_' . $key2 . '.count');
+            $decision2 = $store2->consume($key2, $now);
+            $this->assertFalse($decision2->allowed(), 'a listed but unreadable bucket entry must fail closed');
+            $this->assertTrue($decision2->capacityExceeded(), 'read failure must produce a closed 503/error decision');
+            $this->assertFalse(is_file($dir2 . '/global.count'), 'no global budget may be created from a read failure');
+        } finally {
+            @chmod($dir, 0700);
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testCounterFilesAreWrittenWithOwnerOnlyModes(): void
     {
         try {
