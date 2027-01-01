@@ -83,26 +83,55 @@ final class SessionMiddleware
      * Remove all server-side state of the current session (logout flow and
      * integration tests). No-op when no session is active. In non-CLI SAPIs
      * the session cookie is also expired; CLI tests verify the server-side
-     * deletion directly.
+     * deletion directly. Cookie and native destruction results are checked.
+     * Request data remains intact when destruction fails so automatic
+     * teardown cannot write the cleared logout state back to the session.
+     *
+     * @throws SessionLogoutException when cookie expiration or destruction fails
      */
     public function destroyCurrentSession(): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
             return;
         }
-        $_SESSION = [];
-        if (PHP_SAPI !== 'cli' && !headers_sent()) {
-            $params = session_get_cookie_params();
-            setcookie(session_name(), '', [
-                'expires' => time() - 42000,
-                'path' => $params['path'],
-                'domain' => $params['domain'],
-                'secure' => $params['secure'],
-                'httponly' => $params['httponly'],
-                'samesite' => $params['samesite'] ?? 'Strict',
-            ]);
+
+        $reasons = [];
+        if (PHP_SAPI !== 'cli') {
+            if (headers_sent()) {
+                $reasons[] = 'io_cookie';
+            } else {
+                $params = session_get_cookie_params();
+                try {
+                    $expired = setcookie(session_name(), '', [
+                        'expires' => time() - 42000,
+                        'path' => $params['path'],
+                        'domain' => $params['domain'],
+                        'secure' => $params['secure'],
+                        'httponly' => $params['httponly'],
+                        'samesite' => $params['samesite'] ?? 'Strict',
+                    ]);
+                } catch (\Throwable) {
+                    $expired = false;
+                }
+                if (!$expired) {
+                    $reasons[] = 'io_cookie';
+                }
+            }
         }
-        session_destroy();
+
+        try {
+            $destroyed = session_destroy();
+        } catch (\Throwable) {
+            $destroyed = false;
+        }
+        if ($destroyed) {
+            $_SESSION = [];
+        } else {
+            $reasons[] = 'io_destroy';
+        }
+        if ($reasons !== []) {
+            throw new SessionLogoutException($reasons);
+        }
     }
 
     private function discardAndRegenerate(int $now): void

@@ -203,6 +203,25 @@ final class SessionBoundaryMiddleware
         $this->csrfTokens->enterRequestScope();
         try {
             $response = $next($request);
+        } catch (SessionLogoutException $e) {
+            $classification = is_array($presented) && is_array($started)
+                ? $this->rollback->classify($presented, $started)
+                : SessionRollback::CLASS_UNCERTAIN;
+            $reasons = $e->reasons();
+            $reason = $reasons[0];
+            return $this->postStartFailure(
+                $reason,
+                is_array($result) ? $result : $this->telemetry($budget, $reason),
+                [
+                    'status' => SessionRollback::STATUS_UNKNOWN,
+                    'reason' => $reason,
+                    'reasons' => $reasons,
+                    'classification' => $classification,
+                ],
+                null,
+                [],
+                'session.logout_failed'
+            )->withHeader('X-Session-Logout-Status', SessionRollback::STATUS_UNKNOWN);
         } finally {
             $this->csrfTokens->exitRequestScope();
         }
@@ -261,8 +280,9 @@ final class SessionBoundaryMiddleware
         array $rollback,
         ?string $releaseReason = null,
         array $releaseReasons = [],
+        string $errorCode = 'session.post_start_failed',
     ): Response {
-        $response = ErrorResponse::localized(503, 'session.post_start_failed', $this->translator)
+        $response = ErrorResponse::localized(503, $errorCode, $this->translator)
             ->withHeader('X-Session-Cleanup-Status', 'FAILED')
             ->withHeader('X-Session-Failure-Phase', 'POST_START')
             ->withHeader('X-Session-Cleanup-Reason', $reason)

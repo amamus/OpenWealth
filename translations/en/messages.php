@@ -41,4 +41,5 @@ return [
     'workload.unclassified_route' => 'The requested route is not classified. Please try again later.',
     'session.cleanup_saturated' => 'Session cleanup capacity is saturated. Please try again later.',
     'session.post_start_failed' => 'Session startup could not be completed safely. Please try again later.',
+    'session.logout_failed' => 'Logout could not be completed safely. Please try again.',
 ];

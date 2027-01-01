@@ -75,6 +75,17 @@ final class TranslatorTest extends TestCase
         }
     }
 
+    public function testLogoutFailureMessageExistsInBothLocales(): void
+    {
+        $dir = dirname(__DIR__, 4) . '/translations';
+        $de = require $dir . '/de/messages.php';
+        $en = require $dir . '/en/messages.php';
+
+        $this->assertTrue(isset($de['session.logout_failed']) && is_string($de['session.logout_failed']) && $de['session.logout_failed'] !== '');
+        $this->assertTrue(isset($en['session.logout_failed']) && is_string($en['session.logout_failed']) && $en['session.logout_failed'] !== '');
+        $this->assertTrue($de['session.logout_failed'] !== $en['session.logout_failed']);
+    }
+
     public function testMissingKeyFailsLoudly(): void
     {
         $translator = new Translator('de-DE', dirname(__DIR__, 4) . '/translations');

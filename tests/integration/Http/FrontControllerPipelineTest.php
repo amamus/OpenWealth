@@ -194,6 +194,61 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    public function testLogoutDestroyFailureIsContainedAndDoesNotEraseSessionState(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $this->tempDir());
+            $marker = 'LOGOUT-DESTROY-FAULT-MARKER';
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
+                'config_override' => $override,
+                'workflow' => [
+                    [
+                        'method' => 'GET',
+                        'path' => '/csrf-form',
+                        'jar_ref' => 'A',
+                        'token_ref' => 'A',
+                        'session_marker' => $marker,
+                    ],
+                    [
+                        'method' => 'POST',
+                        'path' => '/logout',
+                        'session_id' => '@A',
+                        'use_token' => 'A',
+                        'token_target' => 'header',
+                        'fault' => 'rollback_destroy',
+                        'expected_marker' => $marker,
+                    ],
+                ],
+            ]);
+
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(2, $flow['workflow']);
+            [$form, $logout] = $flow['workflow'];
+            $this->assertSame(200, $form['status']);
+            $this->assertSame(503, $logout['status'], 'failed native destruction must never render logout success');
+            $this->assertSame('session.logout_failed', $this->errorCode($logout['body']));
+            $this->assertTrue(str_contains($logout['body'], 'Abmeldung konnte nicht sicher abgeschlossen werden'));
+            $this->assertFalse(str_contains($logout['body'], 'Sitzungsdaten wurden gelöscht'));
+            $headers = $logout['headers'];
+            $this->assertSame('FAILED', $headers['X-Session-Cleanup-Status'] ?? null);
+            $this->assertSame('POST_START', $headers['X-Session-Failure-Phase'] ?? null);
+            $this->assertSame('io_destroy', $headers['X-Session-Cleanup-Reason'] ?? null);
+            $this->assertSame('UNKNOWN', $headers['X-Session-Rollback-Status'] ?? null);
+            $this->assertSame('RESUMED', $headers['X-Session-Rollback-Classification'] ?? null);
+            $this->assertSame('io_destroy', $headers['X-Session-Rollback-Reason'] ?? null);
+            $this->assertSame('UNKNOWN', $headers['X-Session-Logout-Status'] ?? null);
+            $this->assertTrue($logout['jar_files']['A'] ?? false, 'the injected destroy returned false without deleting the file');
+            $this->assertTrue($logout['marker_preserved'] ?? false, 'automatic teardown must not write cleared request data after failed destruction');
+            $events = $logout['session_events'] ?? [];
+            $this->assertSame(1, count(array_keys($events, 'session_destroy', true)));
+            $this->assertSecurityHeaders($headers);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testCompositionFailuresAreContainedByASafeOuterBoundary(): void
     {
         try {

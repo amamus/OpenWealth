@@ -31,6 +31,7 @@ if (!is_array($job) || $repoRoot === '') {
 }
 
 $out = ['threw' => null, 'missing' => [], 'workflow' => []];
+require $repoRoot . '/tests/fixtures/session_operation_faults.php';
 require $repoRoot . '/src/bootstrap.php';
 
 final class CsrfPipelineScenariosExtractor implements \OpenWealth\Http\WorkDescriptorExtractor
@@ -142,6 +143,11 @@ try {
         if (!is_array($step)) {
             throw new \RuntimeException('invalid workflow step');
         }
+        $fault = $step['fault'] ?? '';
+        if (!is_string($fault)) {
+            throw new \RuntimeException('invalid workflow fault');
+        }
+        putenv($fault === '' ? 'OW_SESSION_FAULT' : 'OW_SESSION_FAULT=' . $fault);
         $activeTokenRef = (string)($step['token_ref'] ?? 'default');
         $method = (string)($step['method'] ?? 'GET');
         $path = (string)($step['path'] ?? '/csrf-form');
@@ -222,10 +228,27 @@ try {
             $jars[(string)$step['jar_ref']] = session_id();
         }
         $sessionActive = session_status() === PHP_SESSION_ACTIVE;
+        if ($sessionActive && array_key_exists('session_marker', $step)) {
+            if (!is_string($step['session_marker'])) {
+                throw new \RuntimeException('invalid workflow session marker');
+            }
+            $_SESSION['marker'] = $step['session_marker'];
+        }
         if ($sessionActive) {
             session_write_close();
         }
         $_SESSION = [];
+
+        $markerPreserved = null;
+        $expectedMarker = $step['expected_marker'] ?? null;
+        if ($expectedMarker !== null && !is_string($expectedMarker)) {
+            throw new \RuntimeException('invalid workflow expected marker');
+        }
+        if (is_string($expectedMarker) && is_string($resolvedInput) && $resolvedInput !== '') {
+            $file = rtrim($storagePath, '/\\') . '/sess_' . $resolvedInput;
+            $markerPreserved = is_file($file)
+                && str_contains((string)file_get_contents($file), $expectedMarker);
+        }
 
         $jarFiles = [];
         foreach ($jars as $ref => $jar) {
@@ -241,6 +264,8 @@ try {
             'files_after' => $sessionFileCount(),
             'jar_files' => $jarFiles,
             'session_id_changed' => $resolvedInput === null ? null : session_id() !== $resolvedInput,
+            'marker_preserved' => $markerPreserved,
+            'session_events' => \OpenWealth\Infrastructure\Session\ow_session_events(),
             'csrf' => $csrfEvidence[$activeTokenRef] ?? null,
             'plain' => $csrfEvidence['plain'] ?? null,
             'accessor_before' => $before,
