@@ -10,6 +10,8 @@ use OpenWealth\Http\Middleware\SecurityHeadersMiddleware;
 use OpenWealth\Http\Middleware\SessionBoundaryMiddleware;
 use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
+use OpenWealth\Infrastructure\I18n\LocaleNegotiator;
+use OpenWealth\Infrastructure\I18n\Translator;
 
 /**
  * The HTTP kernel (M2 Task 1; ADR-0011 and ADR-0013–0015).
@@ -23,6 +25,8 @@ use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
  *     cleanup, native start, checked release, then expiry and admitted CSRF scope.
  *     PRE_START failures are SATURATED; POST_START identity/release/expiry failures
  *     are contained 503 with classification-aware rollback and zero controller calls
+ *   → Locale request scope — read-only persisted-locale resolution inside that
+ *     admitted boundary; bounded header/default reset occurs before admission
  *   → SecurityHeadersMiddleware (HTTPS redirect + decoration)
  *   → RequestLimitMiddleware (bounded size/depth/JSON, size before parse)
  *   → Router::dispatch — matching produces 404/405 BEFORE the hook; the hook
@@ -38,6 +42,8 @@ use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
  */
 final class Kernel
 {
+    private readonly LocaleNegotiator $locales;
+
     public function __construct(
         private readonly SessionBoundaryMiddleware $sessionBoundary,
         private readonly SecurityHeadersMiddleware $securityHeaders,
@@ -48,12 +54,24 @@ final class Kernel
         private readonly CsrfMiddleware $csrf,
         private readonly ErrorController $errorController,
         private readonly CsrfTokenProvider $csrfTokens,
+        Translator $translator,
     ) {
+        $locales = $translator->localeNegotiator();
+        if (!$locales instanceof LocaleNegotiator) {
+            throw new \InvalidArgumentException('Kernel requires the shared negotiator-backed translator graph');
+        }
+        // Derive scope from the exact Translator instance shared by consumers;
+        // an optional/mismatched mutable locale graph is never accepted.
+        $this->locales = $locales;
     }
 
     public function handle(Request $request): Response
     {
         try {
+            // Bounded header/default reset before admission; no session access.
+            // This also prevents a reused kernel retaining the previous locale.
+            $this->locales->beginRequest($request->header('Accept-Language'));
+
             // Innermost: router. Matching produces 404/405 before the hook;
             // the hook runs matched-route descriptor validation, then CSRF,
             // then the controller.
@@ -66,6 +84,20 @@ final class Kernel
             $next = fn(Request $r): Response => $this->requestLimit->handle($r, $next);
             // HTTPS enforcement redirect (after session start, before routing).
             $next = fn(Request $r): Response => $this->securityHeaders->handle($r, $next);
+
+            // Locale scope is INSIDE SessionBoundary's downstream call: native
+            // start, checked release and expiry have completed, and the CSRF
+            // request scope is active. Entry is read-only; finally is idempotent.
+            $downstream = $next;
+            $next = function (Request $r) use ($downstream): Response {
+                $this->locales->enterRequestScope();
+                try {
+                    return $downstream($r);
+                } finally {
+                    $this->locales->exitRequestScope();
+                }
+            };
+
             // Pre-session boundary: bounded cleanup under the coordination
             // lock, native start while holding it, checked release, then expiry.
             // PRE_START SATURATED and POST_START contained-503 rejections are

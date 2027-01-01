@@ -14,14 +14,66 @@ namespace OpenWealth\Infrastructure\I18n;
  */
 final class LocaleNegotiator
 {
+    private const MAX_HEADER_BYTES = 1024;
+    private const MAX_HEADER_ENTRIES = 16;
+
+    private string $currentLocale;
+    private bool $requestScope = false;
+    private ?string $acceptLanguage = null;
+
     public function __construct(private readonly string $defaultLocale)
     {
         $this->requireSupported($defaultLocale);
+        $this->currentLocale = $defaultLocale;
     }
 
     public function defaultLocale(): string
     {
         return $this->defaultLocale;
+    }
+
+    public function locale(): string
+    {
+        // Retained request locale remains readable after scope exit/session
+        // destruction for logout and error rendering. Only the next beginRequest
+        // resets it; this method never reads or starts a session.
+        return $this->currentLocale;
+    }
+
+    public function beginRequest(?string $acceptLanguage): void
+    {
+        // Runs before admission: bounded, non-rejecting header/default
+        // negotiation only. No session superglobal is read and no state is written.
+        $this->requestScope = false;
+        $this->acceptLanguage = $acceptLanguage;
+        $this->currentLocale = $this->negotiate(null, null, $acceptLanguage);
+    }
+
+    public function enterRequestScope(): void
+    {
+        if ($this->requestScope) {
+            throw new \LogicException('Locale request scope is already active');
+        }
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            throw new \LogicException('Locale request scope requires an active admitted session');
+        }
+
+        $persisted = $_SESSION['locale'] ?? null;
+        if (!is_string($persisted)) {
+            $persisted = null;
+        }
+        // Read-only scope entry: invalid persisted values are ignored and are
+        // never normalized, rewritten, or used as dictionary paths here.
+        $this->currentLocale = $this->negotiate(null, $persisted, $this->acceptLanguage);
+        $this->requestScope = true;
+    }
+
+    public function exitRequestScope(): void
+    {
+        // Idempotent and session-free. The retained locale remains available to
+        // outer error rendering; beginRequest prevents cross-request leakage.
+        $this->requestScope = false;
+        $this->acceptLanguage = null;
     }
 
     public function negotiate(?string $explicit, ?string $persisted, ?string $acceptLanguage): string
@@ -37,7 +89,17 @@ final class LocaleNegotiator
 
     private function fromHeader(?string $acceptLanguage): ?string
     {
-        if ($acceptLanguage === null || trim($acceptLanguage) === '') {
+        if ($acceptLanguage === null) {
+            return null;
+        }
+        // Bound all pre-admission work before explode/regex processing. The
+        // length check short-circuits first, so huge headers are not scanned.
+        if (strlen($acceptLanguage) > self::MAX_HEADER_BYTES
+            || substr_count($acceptLanguage, ',') >= self::MAX_HEADER_ENTRIES
+        ) {
+            return null;
+        }
+        if (trim($acceptLanguage) === '') {
             return null;
         }
 

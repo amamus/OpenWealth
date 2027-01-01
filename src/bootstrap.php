@@ -20,6 +20,7 @@ use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
 use OpenWealth\Http\RouteWorkload;
 use OpenWealth\Http\Router;
+use OpenWealth\Infrastructure\I18n\LocaleNegotiator;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
 use OpenWealth\Infrastructure\Security\WorkloadHashKey;
@@ -376,7 +377,8 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     if (!is_string($locale)) {
         throw new \RuntimeException('app.default_locale must be a string');
     }
-    $translator = new Translator($locale, $projectRoot . '/translations');
+    $locales = new LocaleNegotiator($locale);
+    $translator = new Translator($locales, $projectRoot . '/translations');
     $errorTemplate = $projectRoot . '/templates/error.php';
     $pageTemplate = $projectRoot . '/templates/page.php';
 
@@ -445,7 +447,8 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         $router,
         new CsrfMiddleware($translator, $csrfTokens),
         new ErrorController($translator, 500, $errorTemplate),
-        $csrfTokens
+        $csrfTokens,
+        $translator
     );
 }
 

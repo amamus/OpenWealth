@@ -246,7 +246,11 @@ try {
 
     $out['status'] = $response->status();
     $out['headers'] = $response->headers();
-    $out['body'] = $response->body();
+    $out['body'] = preg_replace(
+        '~(name="_csrf"\s+value=")[0-9a-f]{64}(")~i',
+        '$1[REDACTED]$2',
+        $response->body()
+    ) ?? $response->body();
     $out['spy_calls'] = $spyCalls;
     $out['session_id'] = session_id();
     $out['session_active'] = session_status() === PHP_SESSION_ACTIVE;

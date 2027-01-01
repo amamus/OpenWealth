@@ -77,4 +77,28 @@ final class LocaleNegotiatorTest extends TestCase
             \InvalidArgumentException::class
         );
     }
+
+    public function testOverCeilingHeadersFallBackWithoutBeingParsedOrRejected(): void
+    {
+        $negotiator = new LocaleNegotiator('en-GB');
+        $sixteenEntries = implode(',', array_fill(0, 16, 'de-DE'));
+        $seventeenEntries = implode(',', array_fill(0, 17, 'de-DE'));
+
+        $this->assertSame('de-DE', $negotiator->negotiate(null, null, $sixteenEntries));
+        $this->assertSame('en-GB', $negotiator->negotiate(null, null, $seventeenEntries));
+        $this->assertSame('en-GB', $negotiator->negotiate(null, null, str_repeat('de-DE,', 200)));
+    }
+
+    public function testBeginRequestResetsCurrentLocaleWithoutSessionAccess(): void
+    {
+        $negotiator = new LocaleNegotiator('de-DE');
+
+        $this->assertSame('de-DE', $negotiator->locale());
+        $negotiator->beginRequest('en-GB');
+        $this->assertSame('en-GB', $negotiator->locale());
+        $this->assertSame(PHP_SESSION_NONE, session_status(), 'header negotiation must not start a session');
+        $negotiator->beginRequest(null);
+        $this->assertSame('de-DE', $negotiator->locale(), 'a reused negotiator must reset to the new request default');
+        $this->assertSame(PHP_SESSION_NONE, session_status());
+    }
 }

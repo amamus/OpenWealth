@@ -1238,6 +1238,112 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    public function testLocaleRuntimeIsRequestScopedAndPersistedStateIsReadOnly(): void
+    {
+        try {
+            $override = $this->override($this->tempDir(), $this->tempDir());
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
+                'config_override' => $override,
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/', 'jar_ref' => 'A', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'en-GB']],
+                    ['method' => 'GET', 'path' => '/', 'jar_ref' => 'B', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE']],
+                    // Seed persisted state only AFTER this response. The request
+                    // itself must still follow its new header, not the old one.
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE'], 'session_locale' => 'en-GB'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE']],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@B', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'en-GB'], 'session_locale' => ['fr-FR']],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@B', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'fr-FR']],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@B', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE'], 'session_locale' => 'fr-FR'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@B', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'en-GB']],
+                ],
+            ]);
+
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(8, $flow['workflow']);
+            [$aEnglish, $bGerman, $aHeaderNotPersisted, $aPersisted, $bArraySeed, $bArrayIgnored, $bStringSeed, $bStringIgnored] = $flow['workflow'];
+            foreach ($flow['workflow'] as $step) {
+                $this->assertSame(200, $step['status']);
+                $this->assertSecurityHeaders($step['headers']);
+            }
+
+            $this->assertTrue(str_contains($aEnglish['body'], '<html lang="en-GB">'));
+            $this->assertTrue(str_contains($aEnglish['body'], 'Welcome to OpenWealth'));
+            $this->assertSame(null, $aEnglish['locale'] ?? null, 'header negotiation must not persist locale');
+            $this->assertSame('unset', $aEnglish['locale_type'] ?? null);
+
+            $this->assertTrue(str_contains($bGerman['body'], '<html lang="de-DE">'));
+            $this->assertTrue(str_contains($bGerman['body'], 'Willkommen bei OpenWealth'));
+            $this->assertSame(null, $bGerman['locale'] ?? null);
+
+            $this->assertTrue(str_contains($aHeaderNotPersisted['body'], 'Willkommen bei OpenWealth'), 'the first header must not become persisted state');
+            $this->assertSame('en-GB', $aHeaderNotPersisted['locale'] ?? null, 'harness seeded this only after the response');
+            $this->assertTrue(str_contains($aPersisted['body'], 'Welcome to OpenWealth'), 'valid persisted locale must override the new header');
+            $this->assertSame('en-GB', $aPersisted['locale'] ?? null);
+
+            $this->assertTrue(str_contains($bArraySeed['body'], 'Welcome to OpenWealth'));
+            $this->assertSame(null, $bArraySeed['locale'] ?? null);
+            $this->assertSame('array', $bArraySeed['locale_type'] ?? null);
+            $this->assertTrue(str_contains($bArrayIgnored['body'], 'Willkommen bei OpenWealth'), 'invalid persisted arrays must be ignored without a rewrite');
+            $this->assertSame(null, $bArrayIgnored['locale'] ?? null);
+            $this->assertSame('array', $bArrayIgnored['locale_type'] ?? null);
+
+            $this->assertSame('fr-FR', $bStringSeed['locale'] ?? null);
+            $this->assertTrue(str_contains($bStringIgnored['body'], 'Welcome to OpenWealth'), 'invalid persisted strings must not become dictionary paths');
+            $this->assertSame('fr-FR', $bStringIgnored['locale'] ?? null, 'invalid persisted state must not be rewritten during scope entry');
+            $this->assertSame('string', $bStringIgnored['locale_type'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testBoundedLocaleHeadersCannotBypassAdmissionOrSessionBoundaries(): void
+    {
+        try {
+            $cases = [
+                'english_header' => ['en-GB', 'Too many requests'],
+                'over_ceiling_header' => [str_repeat('de-DE,', 200), 'Zu viele Anfragen'],
+            ];
+            foreach ($cases as $label => [$header, $expectedMessage]) {
+                $sessionStorage = $this->tempDir();
+                $workloadStorage = $this->tempDir();
+                $override = $this->override($sessionStorage, $workloadStorage);
+                $override['workload']['client_limit'] = 1;
+                $override['workload']['window_seconds'] = 3600;
+
+                $first = $this->runHarness([
+                    'mode' => 'run',
+                    'config_override' => $override,
+                    'spy_route' => true,
+                    'server' => $this->server('GET', '/spy'),
+                ]);
+                $this->assertSame(200, $first['status'], $label . ': setup request must be admitted');
+
+                $out = $this->runHarness([
+                    'mode' => 'run',
+                    'config_override' => $override,
+                    'spy_route' => true,
+                    'server' => $this->server('GET', '/spy', ['HTTP_ACCEPT_LANGUAGE' => $header]),
+                ]);
+                $this->assertNull($out['threw'], $label . ': ' . json_encode($out['threw']));
+                $this->assertSame(429, $out['status'], $label);
+                $this->assertSame('workload.rate_exceeded', $this->errorCode($out['body']), $label);
+                $this->assertTrue(str_contains($out['body'], $expectedMessage), $label . ': early error must use only the bounded header/default locale');
+                $this->assertSame(0, $out['spy_calls'], $label . ': admission rejection must not reach the controller');
+                $this->assertSame(0, $out['session_start_calls'], $label . ': locale handling must not start a session before admission');
+                $this->assertFalse($out['session_active'], $label);
+                $this->assertSecurityHeaders($out['headers']);
+                $this->assertTrue(isset($out['headers']['Retry-After']), $label);
+                $this->assertCount(1, glob($sessionStorage . '/sess_*') ?: [], $label . ': rejected request must not create or clean session files');
+
+                $global = json_decode((string)file_get_contents($workloadStorage . '/global.count'), true);
+                $this->assertSame(1, $global['count'] ?? null, $label . ': one allowed consume and one denied decision, never a bypass/double count');
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, string> $extra @return array<string, string> */

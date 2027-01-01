@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Tests\Unit\Infrastructure\I18n;
 
+use OpenWealth\Infrastructure\I18n\LocaleNegotiator;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Tests\Framework\TestCase;
 
@@ -112,5 +113,21 @@ final class TranslatorTest extends TestCase
             static fn() => new Translator('not a locale', $dir),
             \InvalidArgumentException::class
         );
+    }
+
+    public function testNegotiatorBackedTranslatorFollowsEachRequestWithoutSessionScope(): void
+    {
+        $negotiator = new LocaleNegotiator('de-DE');
+        $translator = new Translator($negotiator, dirname(__DIR__, 4) . '/translations');
+
+        $this->assertSame($negotiator, $translator->localeNegotiator());
+        $negotiator->beginRequest('en-GB');
+        $this->assertSame('en-GB', $translator->locale());
+        $this->assertSame('Welcome to OpenWealth', $translator->trans('route.home.heading'));
+
+        $negotiator->beginRequest('de-DE');
+        $this->assertSame('de-DE', $translator->locale());
+        $this->assertSame('Willkommen bei OpenWealth', $translator->trans('route.home.heading'));
+        $this->assertSame(PHP_SESSION_NONE, session_status(), 'translation reads must not require or start a session');
     }
 }

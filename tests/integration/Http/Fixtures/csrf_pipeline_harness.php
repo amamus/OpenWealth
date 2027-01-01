@@ -253,6 +253,20 @@ try {
             }
             $_SESSION['marker'] = $step['session_marker'];
         }
+        if ($sessionActive && array_key_exists('session_locale', $step)) {
+            // Test-only persisted-state seeding, including malformed values.
+            // This happens after the response and before the native write close.
+            $_SESSION['locale'] = $step['session_locale'];
+        }
+        $localeValue = $sessionActive && array_key_exists('locale', $_SESSION) ? $_SESSION['locale'] : null;
+        $locale = is_string($localeValue) ? $localeValue : null;
+        $localeType = $sessionActive && array_key_exists('locale', $_SESSION) ? gettype($localeValue) : 'unset';
+        $activeIssuedToken = $issuedTokens[$activeTokenRef] ?? null;
+        $csrfPreserved = null;
+        if ($sessionActive && is_string($activeIssuedToken)) {
+            $sessionToken = $_SESSION['csrf_token'] ?? null;
+            $csrfPreserved = is_string($sessionToken) && hash_equals($activeIssuedToken, $sessionToken);
+        }
         if ($sessionActive) {
             session_write_close();
         }
@@ -273,10 +287,19 @@ try {
         foreach ($jars as $ref => $jar) {
             $jarFiles[$ref] = is_file(rtrim($storagePath, '/\\') . '/sess_' . $jar);
         }
+        $responseBody = $response instanceof \OpenWealth\Http\Response ? $response->body() : '';
+        $responseBody = preg_replace(
+            '~(name="_csrf"\s+value=")[0-9a-f]{64}(")~i',
+            '$1[REDACTED]$2',
+            $responseBody
+        ) ?? $responseBody;
         $out['workflow'][] = [
             'status' => $response instanceof \OpenWealth\Http\Response ? $response->status() : null,
             'headers' => $response instanceof \OpenWealth\Http\Response ? $response->headers() : [],
-            'body' => $response instanceof \OpenWealth\Http\Response ? $response->body() : '',
+            'body' => $responseBody,
+            'locale' => $locale,
+            'locale_type' => $localeType,
+            'csrf_preserved' => $csrfPreserved,
             'spy_calls' => $spyCalls,
             'session_active' => $sessionActive,
             'files_before' => $filesBefore,
