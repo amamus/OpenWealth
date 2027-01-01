@@ -139,8 +139,11 @@ final class SessionCleanup
                         if (!$charge('stat')) {
                             return $saturated('budget');
                         }
-                        if ($iterator->isFile()) {
-                            $file = $iterator->getPathname();
+                        $file = $iterator->getPathname();
+                        $stat = @stat($file);
+                        if ($stat === false || !isset($stat['mode']) || !is_int($stat['mode'])) {
+                            $recordIoFailure('io_stat');
+                        } elseif (($stat['mode'] & 0170000) === 0100000) {
                             if (!$charge('clearstatcache')) {
                                 return $saturated('budget');
                             }

@@ -250,6 +250,7 @@ final class CleanupCliTest extends TestCase
     public function testRequiredCleanupIoFailuresExitNonzeroWithTruthfulStatus(): void
     {
         $faults = [
+            'stat' => 'io_stat',
             'filemtime' => 'io_filemtime',
             'cleanup_open' => 'io_open',
             'cleanup_unlink' => 'io_unlink',

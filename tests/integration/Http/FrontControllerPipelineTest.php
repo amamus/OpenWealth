@@ -998,6 +998,7 @@ final class FrontControllerPipelineTest extends TestCase
     {
         try {
             $faults = [
+                'stat' => 'io_stat',
                 'filemtime' => 'io_filemtime',
                 'cleanup_open' => 'io_open',
                 'cleanup_unlink' => 'io_unlink',

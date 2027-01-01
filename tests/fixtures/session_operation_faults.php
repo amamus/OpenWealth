@@ -25,6 +25,14 @@ namespace OpenWealth\Infrastructure\Session {
         return is_string($uri) && str_starts_with(\basename($uri), $prefix);
     }
 
+    function stat(string $filename): array|false
+    {
+        if (ow_session_fault('stat')) {
+            return false;
+        }
+        return \stat($filename);
+    }
+
     function filemtime(string $filename): int|false
     {
         if (ow_session_fault('filemtime')) {

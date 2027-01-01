@@ -785,6 +785,7 @@ final class SessionBoundaryTest extends TestCase
     public function testCleanupRequiredOperationFailuresAreNeverComplete(): void
     {
         $faults = [
+            'stat' => 'io_stat',
             'filemtime' => 'io_filemtime',
             'cleanup_open' => 'io_open',
             'cleanup_unlock' => 'io_unlock',
