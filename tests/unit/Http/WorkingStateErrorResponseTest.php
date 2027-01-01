@@ -9,20 +9,26 @@ use OpenWealth\Infrastructure\Session\WorkingStateException;
 use OpenWealth\Tests\Framework\TestCase;
 
 /**
- * Slice 3A controller ruling: the fixed controller-phase
- * WorkingStateException → Response mapper. Every allowlisted reason maps to
- * a fixed status, the stable "working_state.<reason>" body code, the fixed
- * X-Working-State-Reason / X-Working-State-Outcome headers (close failures
- * always UNKNOWN), Allow: POST only for method_not_allowed, and de/en
- * localized messages via ErrorResponse::localized. The exception message,
- * raw warning text, paths, session IDs, tokens, request bodies, snapshots
- * and financial data are never reflected.
+ * Slice 3A controller ruling: the controller-phase WorkingStateException →
+ * Response mapper. Every allowlisted reason maps to a fixed reason-based
+ * status, the stable "working_state.<reason>" body code, the
+ * X-Working-State-Reason header, and an X-Working-State-Outcome header that
+ * passes through the exception's own fixed-safe outcome EXACTLY (REJECTED or
+ * UNKNOWN — never rewritten or downgraded from the reason). Allow: POST only
+ * for method_not_allowed, and de/en localized messages via
+ * ErrorResponse::localized. The exception message, raw warning text, paths,
+ * session IDs, tokens, request bodies, snapshots and financial data are
+ * never reflected.
  */
 final class WorkingStateErrorResponseTest extends TestCase
 {
     /**
-     * The fixed ruling map: reason => [status, outcome]. "Every other
-     * allowlisted reason" maps to 422; close failures map to 500/UNKNOWN.
+     * The fixed ruling map: reason => [status, store-natural outcome]. The
+     * STATUS is reason-based and independent of the thrown outcome; the
+     * outcome element records how WorkingStateStore naturally throws each
+     * reason (close failures UNKNOWN, all others REJECTED) and is only used
+     * for store-natural construction — the mapper itself must pass through
+     * whatever outcome the exception carries.
      *
      * @return array<string, array{0: int, 1: string}>
      */
@@ -71,20 +77,36 @@ final class WorkingStateErrorResponseTest extends TestCase
         }
     }
 
-    public function testCloseFailuresUseUnknownOutcomeRegardlessOfTheThrownOutcome(): void
+    public function testOutcomeHeaderPassesThroughRejectedForEveryAllowlistedReason(): void
     {
-        // The ruling fixes close failures to UNKNOWN at the mapper; the
-        // header must not simply pass through a misconstructed exception.
-        foreach (['close_failed', 'close_warning'] as $reason) {
-            foreach (['REJECTED', 'UNKNOWN'] as $thrownOutcome) {
-                $response = WorkingStateErrorResponse::fromException(
-                    new WorkingStateException($reason, $thrownOutcome),
-                    null
-                );
-                $this->assertSame(500, $response->status(), "status for {$reason}/{$thrownOutcome}");
-                $this->assertSame('UNKNOWN', $response->headers()['X-Working-State-Outcome'] ?? null, "outcome for {$reason}/{$thrownOutcome}");
-                $this->assertSame($reason, $response->headers()['X-Working-State-Reason'] ?? null);
-            }
+        // Controller ruling: X-Working-State-Outcome must equal the thrown
+        // outcome exactly — including a close failure thrown as REJECTED,
+        // which must NOT be overridden to UNKNOWN. The status stays
+        // reason-based and independent of the outcome.
+        foreach ($this->fixedMap() as $reason => [$status]) {
+            $response = WorkingStateErrorResponse::fromException(
+                new WorkingStateException($reason, 'REJECTED'),
+                null
+            );
+            $this->assertSame($status, $response->status(), "status stays reason-based for {$reason}/REJECTED");
+            $this->assertSame($reason, $response->headers()['X-Working-State-Reason'] ?? null, "reason header for {$reason}/REJECTED");
+            $this->assertSame('REJECTED', $response->headers()['X-Working-State-Outcome'] ?? null, "outcome header must pass through the thrown outcome for {$reason}/REJECTED");
+        }
+    }
+
+    public function testOutcomeHeaderPassesThroughUnknownForEveryAllowlistedReason(): void
+    {
+        // Controller ruling: a non-close reason thrown as UNKNOWN must NOT be
+        // downgraded to REJECTED; the header passes the thrown outcome
+        // through exactly while the status stays reason-based.
+        foreach ($this->fixedMap() as $reason => [$status]) {
+            $response = WorkingStateErrorResponse::fromException(
+                new WorkingStateException($reason, 'UNKNOWN'),
+                null
+            );
+            $this->assertSame($status, $response->status(), "status stays reason-based for {$reason}/UNKNOWN");
+            $this->assertSame($reason, $response->headers()['X-Working-State-Reason'] ?? null, "reason header for {$reason}/UNKNOWN");
+            $this->assertSame('UNKNOWN', $response->headers()['X-Working-State-Outcome'] ?? null, "outcome header must pass through the thrown outcome for {$reason}/UNKNOWN (never downgraded from the reason)");
         }
     }
 

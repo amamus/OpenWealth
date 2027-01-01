@@ -498,7 +498,9 @@ final class WorkingStateTest extends TestCase
         // Slice 3A ruling matrix: reason => [expected outcome, expected
         // status]. Each case uses an isolated environment and establishes a
         // real session/CSRF jar via GET /csrf-form before POSTing the
-        // test-registrar-only probe route through the real kernel.
+        // test-registrar-only probe route through the real kernel. Outcomes
+        // are passed explicitly and are store-natural (close failures
+        // UNKNOWN, everything else REJECTED).
         $cases = [
             'revision_conflict' => ['REJECTED', 409],
             'admission_required' => ['REJECTED', 403],
@@ -516,6 +518,7 @@ final class WorkingStateTest extends TestCase
 
                 $out = $this->request($env, $jar, 'POST', '/working-state/controller-error', [], [
                     'controller_error_reason' => $reason,
+                    'controller_error_outcome' => $outcome,
                 ]);
                 $this->assertSame($status, $out['httpStatus'] ?? null, "controller-phase status for {$reason}");
                 $this->assertSame('ERROR', $out['_status'] ?? null, "result status for {$reason}");
@@ -525,6 +528,44 @@ final class WorkingStateTest extends TestCase
                 $this->assertSame('working_state.' . $reason, $out['httpError'] ?? null, "body code for {$reason}");
                 $this->assertTrue($out['controllerPhaseMapped'] ?? false, "controller phase must map {$reason}");
                 $this->assertTrue($out['securityHeadersPresent'] ?? false, "mandatory security headers for {$reason}");
+            } finally {
+                $this->cleanupTempDirs();
+            }
+        }
+    }
+
+    public function testControllerPhaseOutcomeHeaderPassesThroughThrownOutcome(): void
+    {
+        $this->assertStoreApi();
+        // Slice 3A passthrough proof (controller ruling): the
+        // X-Working-State-Outcome header must equal the thrown outcome
+        // exactly while the STATUS map stays reason-based. These inputs are
+        // deliberately NOT store-natural: a close failure thrown as REJECTED
+        // must not be overridden to UNKNOWN, and a non-close reason thrown as
+        // UNKNOWN must not be downgraded to REJECTED.
+        $cases = [
+            ['close_failed', 'REJECTED', 500],
+            ['invalid_state', 'UNKNOWN', 422],
+        ];
+        foreach ($cases as [$reason, $outcome, $status]) {
+            $env = $this->environment();
+            try {
+                $jar = [];
+                $form = $this->request($env, $jar, 'GET', '/csrf-form');
+                $this->assertSame(200, $form['httpStatus'] ?? null, "csrf-form setup for {$reason}/{$outcome}");
+
+                $out = $this->request($env, $jar, 'POST', '/working-state/controller-error', [], [
+                    'controller_error_reason' => $reason,
+                    'controller_error_outcome' => $outcome,
+                ]);
+                $this->assertSame($status, $out['httpStatus'] ?? null, "status stays reason-based for {$reason}/{$outcome}");
+                $this->assertSame('ERROR', $out['_status'] ?? null, "result status for {$reason}/{$outcome}");
+                $this->assertSame($reason, $out['reason'] ?? null, "mapped reason for {$reason}/{$outcome}");
+                $this->assertSame($reason, $out['_category'] ?? null, "error category for {$reason}/{$outcome}");
+                $this->assertSame($outcome, $out['_outcome'] ?? null, "outcome header must pass through the thrown outcome for {$reason}/{$outcome}");
+                $this->assertSame('working_state.' . $reason, $out['httpError'] ?? null, "body code for {$reason}/{$outcome}");
+                $this->assertTrue($out['controllerPhaseMapped'] ?? false, "controller phase must map {$reason}/{$outcome}");
+                $this->assertTrue($out['securityHeadersPresent'] ?? false, "mandatory security headers for {$reason}/{$outcome}");
             } finally {
                 $this->cleanupTempDirs();
             }

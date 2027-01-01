@@ -364,10 +364,15 @@ try {
             if (!is_string($reason)) {
                 throw new \InvalidArgumentException('Invalid private controller-error reason');
             }
-            // The constructor enforces the fixed allowlist; the default
-            // REJECTED outcome is intentional so the mapped close-failure
-            // UNKNOWN outcome proves the mapper's fixed rule end-to-end.
-            throw new WorkingStateException($reason);
+            $outcome = $job['request']['controller_error_outcome'] ?? 'REJECTED';
+            if (!is_string($outcome) || !in_array($outcome, ['REJECTED', 'UNKNOWN'], true)) {
+                throw new \InvalidArgumentException('Invalid private controller-error outcome');
+            }
+            // The constructor enforces the reason allowlist; the explicit
+            // allowlisted outcome lets the probe prove outcome-header
+            // passthrough end-to-end (store-natural inputs use UNKNOWN for
+            // close failures, REJECTED otherwise).
+            throw new WorkingStateException($reason, $outcome);
         }, RouteWorkload::nonCalculation());
 
         $router->add('GET', '/working-state/read', static function (Request $request) use ($store, $invoke, $job): Response {
