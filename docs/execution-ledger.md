@@ -585,3 +585,54 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   conflicting lengths and streamed chunks, native admission/header behavior, simultaneous
   real-native failures, other filesystems/locales/warning formats, and independent external
   reviews remain open. M2 simulation, M3 persistence, and M4 entry are not claimed.
+
+## M2 Task 2 candidate (2027-01-01; base `2814f30`, accepted candidate `09d4002`)
+
+- **Commits:** `807c4483cdf35b42cf06428e677d623865b9f5ff` (checked-cent parser),
+  `9c7855ba9c1cbaace15def73943efc181a31cba2` (integer-safe formatter/fallback),
+  `8019b0a306f359967d97680530b54d8e63e6ad5f` (pure locale negotiation),
+  `3fcc0946fd51268242f39adcedcbe8a5b34ba2d3` (bounded request-scoped runtime),
+  `64d7e4f0e9259b207d48ea895f3fb2a7a9e93bfd` (CSRF-protected switch), and
+  `09d40022931e9092b14d830bd807848cc0f0f3d7` (review remediation).
+- **Contract:** `parseDecimal()` returns arbitrary-precision canonical strings without
+  floats or the monetary envelope; `parseToCents()` retains two-digit and exact-cent
+  checks. Locale-valid grouped integers are accepted; only ungrouped single-decimal
+  three-fraction ambiguity remains rejected. Formatter uses exact major-unit intl
+  formatting plus a forced pure-PHP fallback. Locale precedence is explicit POST →
+  persisted session → bounded header → default. Header processing is capped at 1024
+  bytes/16 entries before admission; persisted scope entry is read-only inside the
+  post-expiry boundary. POST `/locale` requires CSRF and changes only `$_SESSION['locale']`.
+  Outer composition errors use the same bounded session-free negotiation when config and
+  dictionaries exist; fixed last-resort behavior is unchanged.
+- **TDD evidence:** each slice has focused RED/GREEN and full-suite records in local SDD
+  `task-2-*.md`. The original parser loading RED was a missing-`<?php` artifact and is
+  expressly INVALID, not proof of original order. Fresh independent redo commit
+  `92ed327577f63c6428e21a39fb655218ade35133`, parent `2814f30`, provides valid replacement
+  evidence: baseline 220/3972, nine class-absent RED errors, GREEN 9/77, full 229/4049,
+  all stderr 0. Candidate contract remediation has separate RED/GREEN at 9/77.
+- **Independent review:** fresh `/root/m2-task2-reviewer` turn 1 rejected `64d7e4f` with
+  three Important findings (general parser/grouped integers, outer-error locale, invalid
+  original RED) and one Minor disclosure observation. Turn 2 at `09d4002` returned
+  **ACCEPT TASK 2 CANDIDATE — 0 Critical, 0 Important, 0 new Minor**, marked all three
+  Important findings CLOSED, and approved Task 4 handoff. Publication still required
+  current live-ref and clean-archive evidence.
+- **Verification:** rejected candidate full suite was 246/4449; remediated candidate is
+  **251 tests / 4496 assertions, exit 0, stderr 0** (`/tmp/openwealth-task2-remediation-full.txt`),
+  exactly +5 tests/+47 assertions. Pipeline is 31/1029; parser 9/77; Translator 7/175.
+  Form-token disclosure scan found zero unredacted values. Evidence is local PHP 8.6.1,
+  not real-browser/Apache/PHP 8.3/actual no-intl/other-ICU/ALL-INKL proof.
+- **Dictionary ruling:** current Task 2 navigation/options/validation and Task 1
+  error/security/session consumers have exact de/en parity. Help, privacy, chart,
+  checklist and report keys remain incremental with their real Task 3/7/M7 surfaces;
+  no speculative keys were added.
+- **Publication and next gate:** live refs checked before this record were feature
+  `2814f30765fe3941b01196fa45751f5412166d6d` and main
+  `5109e60f3161a3ef1ad8be0257e1894a54e048df`; Task 2 candidate `09d4002` was local at
+  review time. Task 4 handoff is approved, with execution and publication requiring
+  exact-HEAD clean-archive/live-ref verification and publication review.
+- **Still open:** six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor
+  remain deferred. Legacy pipeline/session harnesses still emit session IDs or whole
+  session data and raw failure printers can disclose them; no comprehensive disclosure
+  claim is made. PHP 8.3, actual no-intl/other-ICU hosts, real browsers, Apache/real SAPI,
+  ALL-INKL, native admission/header behavior, measured resource use, M2 simulation, M3
+  persistence, M4 entry, and independent external reviews remain open.

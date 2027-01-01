@@ -7,9 +7,10 @@ planning and simulation platform for individuals and households. PHP + MariaDB,
 designed for ALL-INKL.COM Premium shared hosting. No registration, no tracking,
 no external runtime dependencies.
 
-Status: `main` remains at Milestone 1 / P01 engine 0.1.1. The M2 feature branch has an
-independently accepted whole-Task-1 candidate (baseline `b4452dc`) and Task 2 handoff;
-whole M2 and external/hosting verification remain incomplete. See `docs/project-status.md`.
+Status: `main` remains at Milestone 1 / P01 engine 0.1.1. The M2 feature branch has
+independently accepted Task 1 and Task 2 candidates (Task 2 baseline `09d4002`) and a
+Task 4 handoff; whole M2 and external/hosting verification remain incomplete. See
+`docs/project-status.md`.
 
 ## Requirements
 

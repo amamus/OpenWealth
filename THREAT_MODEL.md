@@ -57,6 +57,25 @@ independent external reviews remain open. `config/host/php.ini` is a template, n
 deployment evidence. This section records a remediation delta, not a completed
 threat-by-threat M8 reassessment.
 
+## M2 Task 2 candidate — feature branch only
+
+Independent reviewer turn 2 accepted candidate `09d40022931e9092b14d830bd807848cc0f0f3d7`
+with 0 Critical, 0 Important, and 0 new Minor findings and approved Task 4 handoff.
+Publication remains exact-HEAD evidence/review gated. The candidate adds arbitrary-
+precision decimal strings and checked-cent parsing, integer-safe EUR formatting with a
+pure-PHP fallback, bounded session-free header negotiation (including outer errors),
+read-only persisted-locale scope entry, and a CSRF-protected POST `/locale` that changes
+only the session locale. Form tokens are redacted in test evidence; query input never
+persists locale.
+
+The candidate full suite passed **251 tests / 4496 assertions** on local PHP 8.6.1. This
+is not real-browser, actual no-intl/other-ICU, Apache/real-SAPI, PHP 8.3, ALL-INKL, M8,
+M9, or independent external verification. The Task 2 legacy-harness disclosure Minor
+remains open: older pipeline/session harnesses still emit session IDs or whole-session
+data and raw failure printers can disclose them. No comprehensive disclosure claim is
+made. Current dictionary parity covers real Task 1/2 consumers; help, privacy, chart,
+checklist, and report translations remain with their later real surfaces.
+
 ## Historical M1 threat register
 
 “None (M1)” below means no implemented control beyond the M1 foundation and its

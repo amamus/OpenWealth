@@ -1,9 +1,9 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01T13:36:07.565Z (UTC), whole-Task-1 candidate accepted and Task 2 handoff recorded
-- **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main was re-verified after the accepted M2 feature-branch push and did not change.
-- **M2 branch:** the accepted whole-Task-1 baseline `b4452dcff6e38b3cc839a0cbb4fc93f4d941733c` was verified live on `feat/milestone-2-initial-usable-application`. Independent review turn 4 returned **ACCEPT WHOLE TASK 1 CANDIDATE — 0 Critical, 0 Important, 0 new Minor**, resolved D-1, and approved Task 2 handoff; six older Minor items remain deferred. Final-content suite: **220 tests/3972 assertions, exit 0**. Any later documentation HEAD requires separate exact-HEAD publication review.
-- **Task state:** Task 1 candidate acceptance and Task 2 handoff are feature-branch-only; Tasks 2 onward and M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
+- **Updated:** 2027-01-01T14:16:56.221Z (UTC), Task 2 candidate accepted and Task 4 handoff recorded
+- **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main was re-verified before this Task 2 documentation update and did not change.
+- **M2 branch:** the pre-publication live check recorded `feat/milestone-2-initial-usable-application` at Task 1 documentation HEAD `2814f30765fe3941b01196fa45751f5412166d6d`. Task 2 candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was local at review time and received **ACCEPT TASK 2 CANDIDATE — 0 Critical, 0 Important, 0 new Minor** from independent reviewer turn 2; all three turn-1 Important findings were closed and Task 4 handoff was approved. Candidate suite: **251 tests/4496 assertions, exit 0**. Publication remains exact-HEAD evidence/review gated.
+- **Task state:** Task 1 and Task 2 candidate acceptances and the Task 4 handoff are feature-branch-only; Tasks 4 onward and M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain deferred. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
 
 M1 delivered monthly financial primitives. The §72 integrated household simulation
 is confirmed for M2 under D-M2.1. The master design remains a draft; this decision
@@ -93,14 +93,15 @@ target-host verification.
 
 ## Next action
 
-M2 Task 2 is next under the accepted turn-4 handoff. Continue M2 only in the reviewed
-dependency order `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`, with strict TDD, one focused
-target per invocation, full regression, and independent task reviews. Publish only
-exact HEADs with independent acceptance; any documentation HEAD later than `b4452dc`
-needs its own publication review. Feature-branch publication is not `main` or whole-M2
-acceptance. M4 remains blocked until integrated/verified M2 simulation and M3 versioned
-persistence exist. P01’s deferred Minor line-anchoring observation remains assigned to
-final-review triage; M3+ decisions and M9 external gates remain separate.
+M2 Task 4 is next under the Task 2 reviewer turn-2 handoff. Continue M2 only in the
+reviewed dependency order `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`, with strict TDD, one
+focused target per invocation, full regression, and independent task reviews. Publish
+only exact HEADs with independent acceptance and current live-ref/clean-archive evidence;
+any documentation HEAD later than `09d4002` needs its own publication review.
+Feature-branch publication is not `main` or whole-M2 acceptance. M4 remains blocked until
+integrated/verified M2 simulation and M3 versioned persistence exist. P01’s deferred
+Minor line-anchoring observation remains assigned to final-review triage; M3+ decisions
+and M9 external gates remain separate.
 
 ### M2 entry requirements
 
@@ -117,6 +118,8 @@ controls when each surface is introduced.
 ## Open risks and verification items
 
 - ALL-INKL PHP, extensions, MariaDB, cron, document-root and HTTPS capabilities are unverified.
+- Actual no-intl/other-ICU hosts and real-browser locale/CSRF/session flows are unverified; forced local fallback evidence is not separate-host proof.
+- Legacy pipeline/session harnesses still emit session IDs or whole-session data and raw failure output can disclose them. The Task 2 disclosure Minor remains open; no comprehensive disclosure claim is made before opaque references, sanitized failure printers, and expanded scans.
 - Native SAPI request rejection can occur before application admission/security headers; real-SAPI omitted/false/duplicate/conflicting lengths, genuine streamed chunks, deployed host limits, and measured pre-SAPI resource use remain open despite the accepted Task 1 remediation candidate.
 - Legacy `.xls` (BIFF8) effort requires an explicit M7 implement-or-limit decision.
 - Local PHP 8.6 differs from the PHP 8.3 syntax floor and unverified production runtime.

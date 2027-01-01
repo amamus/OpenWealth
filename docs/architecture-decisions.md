@@ -899,6 +899,58 @@ with your recommanded option". No authority to merge to `main` was inferred.
    formats, and independent external reviews also remain open. Task 2 and M4 are
    not automatically started by this remediation acceptance.
 
+## ADR-0017 — General decimal parsing and request-scoped locale negotiation (M2 Task 2)
+
+**Status:** Candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` accepted by independent
+reviewer turn 2 on 2027-01-01 with 0 Critical, 0 Important, and 0 new Minor findings.
+Task 4 handoff approved. Publication remains subject to exact-HEAD clean-archive/live-ref
+verification and review; this is not `main`, whole-M2, M4, or external/hosting acceptance.
+
+1. **General decimals and money are distinct boundaries.** `parseDecimal()` returns an
+   arbitrary-precision canonical string without floats or the monetary envelope.
+   `parseToCents()` is the monetary adapter: at most two fraction digits, exact
+   ±`MonetaryMath::MAX_CENTS`, digit-string comparison before casting, and no rounding.
+   Locale-valid grouped integers are accepted. Only an ungrouped single decimal separator
+   with exactly three fractional digits remains cross-locale ambiguous; a grouped integer
+   plus explicit decimal separator is disambiguated. All-zero canonical output is `0`.
+2. **Formatter preserves integer cents.** EUR is the only Task 2 presentation currency;
+   no FX conversion or engine currency dependency is introduced. intl formats only the
+   absolute major-unit integer with zero fraction digits. That integer is below 2^53 over
+   the supported envelope, so the internal conversion is exact. Sign, fraction, currency
+   placement, and the documented pure-PHP fallback use integer/string operations.
+3. **Locale precedence and bounds.** Explicit canonical POST selection → valid persisted
+   session locale → supported Accept-Language by quality/order → configured default.
+   Header processing is capped at 1024 bytes/16 entries before any explode/regex work and
+   falls back without rejection. `beginRequest()` is session-free and resets reused
+   kernels before admission. Persisted scope entry is read-only inside SessionBoundary's
+   post-expiry downstream scope; invalid persisted values are ignored without rewrite.
+4. **One shared request graph and truthful exit behavior.** Kernel derives its scope from
+   the exact negotiator-backed Translator shared by consumers; mismatched optional mutable
+   graphs are not accepted. Scope exit is idempotent and session-free. `trans()`/`locale()`
+   retain the current locale after exit/destruction for logout and error rendering; only
+   the next `beginRequest()` resets it. Outer composition errors use bounded negotiation
+   when config/dictionaries exist, while total-failure last resorts remain fixed.
+5. **Explicit switching is CSRF-protected and locale-only.** POST `/locale` reaches the
+   controller only after existing CSRF validation, validates mixed input, and changes only
+   `$_SESSION['locale']`; marker, CSRF token, and created_at are preserved. GET/query never
+   persists. Home issues a form token only inside admitted scope; logout passes no form
+   variables and issues no fresh token. Test harnesses redact form tokens and retain
+   disclosure guards.
+6. **Evidence and review history.** Task 2 commits are `807c448`, `9c7855b`, `8019b0a`,
+   `3fcc094`, `64d7e4f`, and `09d4002`. Reviewer turn 1 rejected `64d7e4f` with three
+   Important findings; turn 2 closed all three at `09d4002`. Full candidate suite:
+   **251 tests / 4496 assertions, exit 0, stderr 0**. The original parser loading RED was
+   invalid and is expressly withdrawn; isolated fresh-implementer redo `92ed327` provides
+   valid replacement evidence (baseline 220/3972, nine class-absent RED errors, GREEN 9/77,
+   full 229/4049), not a claim about original order.
+7. **Incremental dictionaries and open gates.** Current navigation/options/validation and
+   Task 1 error/security/session consumers have exact de/en parity. Help, privacy, chart,
+   checklist, and report keys belong to their real Task 3/7/M7 surfaces. Six Task 1 Minor
+   items and the Task 2 legacy-harness disclosure Minor remain deferred; legacy session-ID
+   /whole-session output and raw failure printers are not claimed fixed. PHP 8.3, actual
+   no-intl/other-ICU hosts, real browsers, Apache/real SAPI, ALL-INKL, and independent
+   external reviews remain open.
+
 ## Review rulings log
 
 M1 was executed task-by-task under review; review and dispatch decisions were recorded
