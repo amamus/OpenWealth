@@ -787,6 +787,11 @@ final class SessionBoundaryTest extends TestCase
         if ($exit !== 0) {
             $this->fail("harness exited with code {$exit}\nstdout: {$stdout}\nstderr: {$stderr}");
         }
+        // Fix round 2, Minor 7: successful subprocess runs must not emit
+        // warnings — stderr is required empty so the zero-warning claim is
+        // continuously evidenced, not assumed. (The ini probe runner above
+        // classifies its expected header-warning lines explicitly.)
+        $this->assertSame('', trim($stderr), 'successful session harness run must not emit warnings/notices on stderr');
         return $out;
     }
 

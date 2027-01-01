@@ -577,6 +577,13 @@ final class WorkloadLimitTest extends TestCase
 
             // The pinned 5-argument construction remains valid (no public root
             // known: containment check skipped, privacy checks still enforced).
+            // DEFERRED Minor (fix round 2, re-review Minor 5) — recorded ruling:
+            // the addendum pins this backward-compatibility contract and the
+            // composition root (bootstrap buildWorkloadCounterStore) ALWAYS
+            // supplies the public root, so direct 5-argument consumers accept
+            // the containment-check skip by documented contract. Recorded in
+            // docs/execution-ledger.md and the fix-round-2 report; not silently
+            // ignored.
             $store = new WorkloadCounterStore($outside, 60, 1, 1, 1);
             $this->assertTrue($store instanceof WorkloadCounterStore);
         } finally {
@@ -1182,6 +1189,10 @@ final class WorkloadLimitTest extends TestCase
             if (!is_array($out) || $exit !== 0) {
                 $this->fail("workload harness failed (exit {$exit})\nstdout: {$stdout}\nstderr: {$stderr}");
             }
+            // Fix round 2, Minor 7: successful subprocess runs must not emit
+            // warnings — stderr is required empty so the zero-warning claim
+            // is continuously evidenced, not assumed.
+            $this->assertSame('', trim($stderr), 'successful workload harness run must not emit warnings/notices on stderr');
             $results[] = $out;
         }
         return $results;

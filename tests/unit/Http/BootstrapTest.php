@@ -59,6 +59,72 @@ final class BootstrapTest extends TestCase
         $this->assertSame('', \OpenWealth\readRawBody([]));
     }
 
+    public function testReadBoundedFailsClosedOnIoErrors(): void
+    {
+        // Fix round 2, Minor 1: an I/O fault during the bounded body read must
+        // NOT silently become a valid empty body. On PHP 8.6.1/macOS a failed
+        // underlying read surfaces as a notice plus an empty string (probed:
+        // a write-only descriptor -> "Read of 8192 bytes failed with
+        // errno=9 Bad file descriptor"), so the read runs inside a scoped
+        // error handler that converts any read-time error into a
+        // RuntimeException; run()'s safe outer boundary then contains it as
+        // a decorated 500 instead of processing an empty body.
+        $file = tempnam(sys_get_temp_dir(), 'ow_readfail_');
+        if ($file === false) {
+            $this->fail('could not create read-failure probe file');
+        }
+        $writeOnly = fopen($file, 'w');
+        $this->assertTrue(is_resource($writeOnly), 'probe stream must open');
+        try {
+            $this->assertThrows(
+                static fn() => \OpenWealth\readBounded($writeOnly, 100),
+                \RuntimeException::class,
+                'an I/O fault during the body read must throw, not return an empty body'
+            );
+        } finally {
+            fclose($writeOnly);
+            @unlink($file);
+        }
+        // Success path is unaffected (see also
+        // testReadBoundedReadsAtMostMaxPlusOneBytes).
+        $stream = $this->memoryStream('ok');
+        $this->assertSame('ok', \OpenWealth\readBounded($stream, 100));
+        fclose($stream);
+    }
+
+    public function testMalformedLocalConfigThrowsInsteadOfBeingIgnored(): void
+    {
+        // Fix round 2, Minor 6: a config/local.php that does not return an
+        // array must fail closed instead of being silently treated as absent
+        // (which would leave base security configuration silently in force).
+        $root = $this->fakeProjectRoot();
+        try {
+            file_put_contents($root . '/config/app.php', '<?php return ["app" => ["environment" => "production"]];');
+            // Control: a well-formed local override merges.
+            file_put_contents($root . '/config/local.php', '<?php return ["app" => ["default_locale" => "en-GB"]];');
+            $merged = \OpenWealth\config($root);
+            $this->assertSame('en-GB', $merged['app']['default_locale'] ?? null, 'a well-formed local override must merge');
+
+            // Malformed: returns a string -> throw, not silent ignore.
+            file_put_contents($root . '/config/local.php', '<?php return "not-an-array";');
+            $this->assertThrows(
+                static fn() => \OpenWealth\config($root),
+                \RuntimeException::class,
+                'a non-array config/local.php must throw, not be silently ignored'
+            );
+
+            // Malformed: returns null.
+            file_put_contents($root . '/config/local.php', '<?php return null;');
+            $this->assertThrows(
+                static fn() => \OpenWealth\config($root),
+                \RuntimeException::class,
+                'a null-returning config/local.php must throw'
+            );
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testMergeConfigReplacesListsAtomically(): void
     {
         // Clearing a list must remove ALL base entries (array_replace_recursive

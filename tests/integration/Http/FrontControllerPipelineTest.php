@@ -779,6 +779,10 @@ final class FrontControllerPipelineTest extends TestCase
         if (!is_array($out) || $exit !== 0) {
             $this->fail("pipeline harness failed (exit {$exit})\nstdout: {$stdout}\nstderr: {$stderr}");
         }
+        // Fix round 2, Minor 7: successful subprocess runs must not emit
+        // warnings — stderr is required empty so the zero-warning claim is
+        // continuously evidenced, not assumed.
+        $this->assertSame('', trim($stderr), 'successful pipeline harness run must not emit warnings/notices on stderr');
         return $out;
     }
 

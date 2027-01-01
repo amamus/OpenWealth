@@ -89,12 +89,32 @@ function mergeConfig(array $base, array $override): array
  * read itself stays bounded — no unbounded allocation ever happens
  * (review round 1, Critical 1).
  *
+ * Fix round 2, Minor 1: an I/O fault must NEVER silently become a valid
+ * empty body — on current PHP a failed underlying read surfaces as a notice
+ * plus an empty string (probed on PHP 8.6.1/macOS: write-only descriptor ->
+ * errno=9), so the read runs inside a scoped error handler that converts
+ * any read-time error into a RuntimeException. run()'s safe outer boundary
+ * contains the throw as a decorated 500. The exception message is fixed
+ * text (no paths, no underlying error text).
+ *
  * @param resource $stream
  */
 function readBounded($stream, int $maxBytes): string
 {
-    $data = stream_get_contents($stream, $maxBytes + 1);
-    return $data === false ? '' : $data;
+    $readError = null;
+    set_error_handler(static function (int $errno, string $errstr) use (&$readError): bool {
+        $readError = $errstr;
+        return true; // suppress normal handling; the caller throws below
+    });
+    try {
+        $data = stream_get_contents($stream, $maxBytes + 1);
+    } finally {
+        restore_error_handler();
+    }
+    if ($readError !== null || $data === false) {
+        throw new \RuntimeException('raw request body read failed; failing closed');
+    }
+    return $data;
 }
 
 /**
@@ -116,7 +136,11 @@ function readRawBody(array $config): string
     }
     $stream = @fopen('php://input', 'r');
     if ($stream === false) {
-        return '';
+        // Fix round 2, Minor 1: an open failure is an I/O fault, not an
+        // empty body — throw so the safe outer boundary returns a contained
+        // 500. (Not triggerable with php://input on the CLI SAPI; the
+        // read-failure path itself is proven via readBounded's tests.)
+        throw new \RuntimeException('raw request body stream cannot be opened; failing closed');
     }
     try {
         return readBounded($stream, $maxBytes);
@@ -144,9 +168,13 @@ function config(string $projectRoot): array
     $local = $projectRoot . '/config/local.php';
     if (is_file($local)) {
         $override = require $local;
-        if (is_array($override)) {
-            $config = mergeConfig($config, $override);
+        if (!is_array($override)) {
+            // Fix round 2, Minor 6: a malformed local override must fail
+            // closed instead of being silently treated as absent (which
+            // would leave base security configuration silently in force).
+            throw new \RuntimeException('config/local.php must return an array; failing closed');
         }
+        $config = mergeConfig($config, $override);
     }
     return $config;
 }

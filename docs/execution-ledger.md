@@ -270,3 +270,22 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   malformed non-array config/local.php throws, subprocess stderr empty/classified on
   success across all harness runners, deferred legacy 5-arg counter constructor note with
   reason) + R2-7 final docs and report task-1-fix-round-2-report.md.
+- Slice R2-6 committed (remaining minors): readBounded() runs the bounded read
+  inside a scoped error handler so any read-time I/O fault throws RuntimeException
+  (probed: PHP 8.6.1/macOS surfaces read faults as notice + empty string, never
+  false) instead of silently becoming a valid empty body; readRawBody() throws on
+  php://input open failure (CLI-not-triggerable, documented); config() throws on a
+  non-array config/local.php instead of silently ignoring it; all four subprocess
+  runners (pipeline, session, workload, csrf) now REQUIRE empty stderr on success
+  (ini probe classifies its expected header-warning lines) — the zero-warning claim
+  is continuously evidenced. Minor 5 (legacy 5-argument counter constructor without
+  public root) DEFERRED with recorded reason: the addendum pins that compatibility
+  contract and the composition root always supplies the public root; the pinning
+  test carries the deferral note. Mutations Q (read errors ignored) and R (local.php
+  silent ignore) killed and restored. Suite 148/2353 exit 0.
+- Minor disposition summary (re-review round 2): Minor 1 body-read -> FIXED (R2-6);
+  Minor 2 cleanup removed-count -> FIXED (R2-2b); Minor 3 future timestamps ->
+  FIXED (R2-2c); Minor 4 _translator key -> FIXED (R2-1, optional constructor
+  params); Minor 5 legacy constructor -> DEFERRED with reason (above); Minor 6
+  malformed local.php -> FIXED (R2-6); Minor 7 subprocess stderr -> FIXED (R2-6,
+  plus the R2-2a ini probe runner).
