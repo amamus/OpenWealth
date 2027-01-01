@@ -5,6 +5,7 @@ namespace OpenWealth\Domain\Property;
 
 use OpenWealth\Domain\Model\CanonicalCodec;
 use OpenWealth\Domain\Model\MoneyInput;
+use OpenWealth\Domain\Model\Provenance;
 use OpenWealth\Domain\Model\ScalarInput;
 
 /** Acquisition source inputs and explicit cost basis; derived values are kept separate. */
@@ -54,17 +55,28 @@ final class Acquisition
         if ($source !== null && !in_array($source, self::SOURCE_DIRECTIONS, true)) {
             throw new \InvalidArgumentException('Unsupported acquisition source direction');
         }
-        if ($source === 'purchase_price' && $purchasePriceCents->cents === null) {
-            throw new \InvalidArgumentException('Purchase-price source requires a known price');
+        if ($source === 'purchase_price') {
+            if ($purchasePriceCents->provenance === Provenance::NotApplicable) {
+                throw new \InvalidArgumentException('Purchase-price source must be applicable');
+            }
+            if ($totalBudgetCents->provenance === Provenance::NotApplicable) {
+                throw new \InvalidArgumentException('An applicable derivation target cannot be not applicable');
+            }
         }
-        if ($source === 'total_budget' && $totalBudgetCents->cents === null) {
-            throw new \InvalidArgumentException('Total-budget source requires a known budget');
+        if ($source === 'total_budget') {
+            if ($totalBudgetCents->provenance === Provenance::NotApplicable) {
+                throw new \InvalidArgumentException('Total-budget source must be applicable');
+            }
+            if ($purchasePriceCents->provenance === Provenance::NotApplicable) {
+                throw new \InvalidArgumentException('An applicable derivation target cannot be not applicable');
+            }
         }
         if (
             $source === 'both'
-            && ($purchasePriceCents->cents === null || $totalBudgetCents->cents === null)
+            && ($purchasePriceCents->provenance === Provenance::NotApplicable
+                || $totalBudgetCents->provenance === Provenance::NotApplicable)
         ) {
-            throw new \InvalidArgumentException('Dual acquisition source requires both values');
+            throw new \InvalidArgumentException('Dual acquisition sources must be applicable');
         }
 
         foreach ($this->nonNegativeMoneyInputs() as $money) {
@@ -89,8 +101,8 @@ final class Acquisition
             throw new \InvalidArgumentException('Itemised fixed costs cannot be mixed with an aggregate rate');
         }
         if ($basis === 'aggregate_rate') {
-            if ($rate === null) {
-                throw new \InvalidArgumentException('Aggregate cost basis requires a known rate');
+            if ($transactionCostRate->provenance === Provenance::NotApplicable) {
+                throw new \InvalidArgumentException('Aggregate cost basis requires an applicable rate');
             }
             foreach ($this->itemisedCostInputs() as $cost) {
                 if ($cost->cents !== null) {

@@ -26,7 +26,7 @@ final class AcquisitionTest extends TestCase
     public function testTotalBudgetSourceRemainsDistinctFromPriceSource(): void
     {
         $data = self::validData([
-            'purchasePriceCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
             'totalBudgetCents' => ['value' => 84300000, 'provenance' => 'confirmed'],
             'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
         ]);
@@ -62,7 +62,7 @@ final class AcquisitionTest extends TestCase
         );
         $this->assertThrows(
             static fn (): Acquisition => Acquisition::fromArray(self::validData([
-                'purchasePriceCents' => ['value' => null, 'provenance' => 'not_applicable'],
+                'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
                 'totalBudgetCents' => ['value' => 0, 'provenance' => 'confirmed'],
                 'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
             ])),
@@ -74,12 +74,14 @@ final class AcquisitionTest extends TestCase
     {
         $this->assertThrows(
             static fn (): Acquisition => Acquisition::fromArray(self::validData([
+                'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
                 'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
             ])),
             \InvalidArgumentException::class
         );
         $this->assertThrows(
             static fn (): Acquisition => Acquisition::fromArray(self::validData([
+                'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
                 'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
             ])),
             \InvalidArgumentException::class
@@ -169,7 +171,7 @@ final class AcquisitionTest extends TestCase
             'acquisitionType' => ['value' => 'existing_property', 'provenance' => 'confirmed'],
             'acquisitionDate' => ['value' => '2027-06-01', 'provenance' => 'estimated'],
             'purchasePriceCents' => ['value' => 80000000, 'provenance' => 'confirmed'],
-            'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'totalBudgetCents' => ['value' => null, 'provenance' => 'unknown'],
             'sourceDirection' => ['value' => 'purchase_price', 'provenance' => 'confirmed'],
             'costBasis' => ['value' => 'itemised_fixed_cents', 'provenance' => 'confirmed'],
             'transactionCostRate' => ['value' => null, 'provenance' => 'not_applicable'],

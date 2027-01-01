@@ -28,7 +28,7 @@ final class AcquisitionDerivationTest extends TestCase
             'sourceDirection' => 'purchase_price',
             'derivedField' => 'totalBudgetCents',
             'costBasis' => 'itemised_fixed_cents',
-            'engineVersion' => '0.3.0',
+            'engineVersion' => '0.3.1',
             'inputSchemaVersion' => 1,
         ], $result->toArray());
         $this->assertFalse(array_key_exists('estimatedMarketValueCents', $result->toArray()));
@@ -37,7 +37,7 @@ final class AcquisitionDerivationTest extends TestCase
     public function testItemisedBudgetDerivesExactPriceWithoutTreatingCostsAsMarketValue(): void
     {
         $result = $this->derivation()->derive(Acquisition::fromArray(self::validData([
-            'purchasePriceCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
             'totalBudgetCents' => ['value' => 84300000, 'provenance' => 'confirmed'],
             'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
         ])));
@@ -73,13 +73,13 @@ final class AcquisitionDerivationTest extends TestCase
     public function testAggregateRateComposesFixtureBInBothDirections(): void
     {
         $fromBudget = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
-            'purchasePriceCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
             'totalBudgetCents' => ['value' => 100000000, 'provenance' => 'confirmed'],
             'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
         ])));
         $fromPrice = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
             'purchasePriceCents' => ['value' => 92592593, 'provenance' => 'confirmed'],
-            'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'totalBudgetCents' => ['value' => null, 'provenance' => 'unknown'],
             'sourceDirection' => ['value' => 'purchase_price', 'provenance' => 'confirmed'],
         ])));
 
@@ -96,7 +96,7 @@ final class AcquisitionDerivationTest extends TestCase
     {
         $result = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
             'purchasePriceCents' => ['value' => 100000000, 'provenance' => 'confirmed'],
-            'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'totalBudgetCents' => ['value' => null, 'provenance' => 'unknown'],
             'sourceDirection' => ['value' => 'purchase_price', 'provenance' => 'confirmed'],
             'transactionCostRate' => ['value' => 0.0, 'provenance' => 'confirmed'],
         ])));
@@ -142,6 +142,88 @@ final class AcquisitionDerivationTest extends TestCase
         );
     }
 
+    public function testNotApplicableItemisedCostsSkipOnlyTheirOwnContribution(): void
+    {
+        $acquisition = Acquisition::fromArray(self::validData());
+
+        $result = $this->derivation()->derive($acquisition);
+
+        $this->assertSame(4300000, $result->costsCents);
+        $this->assertSame(84300000, $result->totalBudgetCents);
+        $this->assertSame(
+            ['value' => null, 'provenance' => 'not_applicable'],
+            $acquisition->renovationExpensesCents->toArray()
+        );
+        $this->assertSame(
+            ['value' => null, 'provenance' => 'not_applicable'],
+            $acquisition->constructionCostsCents->toArray()
+        );
+    }
+
+    public function testUnknownUnusedAlternateBasisValuesRemainIncomplete(): void
+    {
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+                'transferTaxCents' => ['value' => null, 'provenance' => 'unknown'],
+            ]))),
+            IncompleteInputException::class
+        );
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::knownCostData([
+                'transactionCostRate' => ['value' => null, 'provenance' => 'unknown'],
+            ]))),
+            IncompleteInputException::class
+        );
+    }
+
+    public function testDerivationTargetsDistinguishUnknownNotApplicableAndKnownValues(): void
+    {
+        $unknownTarget = Acquisition::fromArray(self::knownCostData());
+        $derived = $this->derivation()->derive($unknownTarget);
+        $this->assertSame('unknown', $unknownTarget->totalBudgetCents->provenance->value);
+        $this->assertSame('totalBudgetCents', $derived->derivedField);
+        $this->assertSame(84300000, $derived->totalBudgetCents);
+
+        $this->assertThrows(
+            fn (): mixed => Acquisition::fromArray(self::knownCostData([
+                'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            ])),
+            \InvalidArgumentException::class
+        );
+        $this->assertThrows(
+            fn (): mixed => Acquisition::fromArray(self::knownCostData([
+                'purchasePriceCents' => ['value' => null, 'provenance' => 'not_applicable'],
+                'totalBudgetCents' => ['value' => 84300000, 'provenance' => 'confirmed'],
+                'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
+            ])),
+            \InvalidArgumentException::class
+        );
+
+        $knownTarget = $this->derivation()->derive(Acquisition::fromArray(self::knownCostData([
+            'totalBudgetCents' => ['value' => 84300000, 'provenance' => 'confirmed'],
+        ])));
+        $this->assertNull($knownTarget->derivedField);
+        $this->assertSame(80000000, $knownTarget->purchasePriceCents);
+        $this->assertSame(84300000, $knownTarget->totalBudgetCents);
+
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::knownCostData([
+                'totalBudgetCents' => ['value' => 84300001, 'provenance' => 'confirmed'],
+            ]))),
+            AcquisitionConflictException::class
+        );
+    }
+
+    public function testUnknownRequiredSourceIsIncompleteRatherThanInvalid(): void
+    {
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::knownCostData([
+                'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
+            ]))),
+            IncompleteInputException::class
+        );
+    }
+
     public function testItemisedCostSumUsesCheckedCentArithmetic(): void
     {
         $this->assertThrows(
@@ -180,6 +262,17 @@ final class AcquisitionDerivationTest extends TestCase
     /** @param array<string, mixed> $overrides
      *  @return array<string, mixed>
      */
+    private static function knownCostData(array $overrides = []): array
+    {
+        return self::validData(array_merge([
+            'renovationExpensesCents' => ['value' => 0, 'provenance' => 'confirmed'],
+            'constructionCostsCents' => ['value' => 0, 'provenance' => 'confirmed'],
+        ], $overrides));
+    }
+
+    /** @param array<string, mixed> $overrides
+     *  @return array<string, mixed>
+     */
     private static function validData(array $overrides = []): array
     {
         return array_merge([
@@ -187,7 +280,7 @@ final class AcquisitionDerivationTest extends TestCase
             'acquisitionType' => ['value' => 'existing_property', 'provenance' => 'confirmed'],
             'acquisitionDate' => ['value' => '2027-06-01', 'provenance' => 'estimated'],
             'purchasePriceCents' => ['value' => 80000000, 'provenance' => 'confirmed'],
-            'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'totalBudgetCents' => ['value' => null, 'provenance' => 'unknown'],
             'sourceDirection' => ['value' => 'purchase_price', 'provenance' => 'confirmed'],
             'costBasis' => ['value' => 'itemised_fixed_cents', 'provenance' => 'confirmed'],
             'transactionCostRate' => ['value' => null, 'provenance' => 'not_applicable'],
@@ -195,8 +288,8 @@ final class AcquisitionDerivationTest extends TestCase
             'notaryCostsCents' => ['value' => 200000, 'provenance' => 'estimated'],
             'landRegistryCostsCents' => ['value' => 100000, 'provenance' => 'estimated'],
             'brokerFeesCents' => ['value' => 0, 'provenance' => 'confirmed'],
-            'renovationExpensesCents' => ['value' => 0, 'provenance' => 'confirmed'],
-            'constructionCostsCents' => ['value' => 0, 'provenance' => 'confirmed'],
+            'renovationExpensesCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'constructionCostsCents' => ['value' => null, 'provenance' => 'not_applicable'],
             'contingencyReservesCents' => ['value' => 0, 'provenance' => 'confirmed'],
             'otherAcquisitionCostsCents' => ['value' => 0, 'provenance' => 'confirmed'],
             'availableEquityCents' => ['value' => 20000000, 'provenance' => 'estimated'],

@@ -8,6 +8,7 @@ use OpenWealth\Domain\Finance\MonetaryMath;
 use OpenWealth\Domain\Model\CanonicalCodec;
 use OpenWealth\Domain\Model\IncompleteInputException;
 use OpenWealth\Domain\Model\MoneyInput;
+use OpenWealth\Domain\Model\Provenance;
 use OpenWealth\Domain\Model\SchemaVersion;
 
 /** Derives price/budget from explicit costs without reclassifying costs as market value. */
@@ -19,6 +20,12 @@ final class AcquisitionDerivation
 
     public function derive(Acquisition $acquisition): AcquisitionDerivationResult
     {
+        if (
+            $acquisition->sourceDirection->provenance === Provenance::NotApplicable
+            || $acquisition->costBasis->provenance === Provenance::NotApplicable
+        ) {
+            throw new \InvalidArgumentException('Acquisition source and cost basis must be applicable');
+        }
         $basis = CanonicalCodec::knownString($acquisition->costBasis);
         $source = CanonicalCodec::knownString($acquisition->sourceDirection);
         if ($basis === null || $source === null) {
@@ -34,20 +41,33 @@ final class AcquisitionDerivation
 
     private function deriveItemised(Acquisition $acquisition, string $source): AcquisitionDerivationResult
     {
+        if ($acquisition->transactionCostRate->provenance === Provenance::Unknown) {
+            throw new IncompleteInputException('Unused alternate-basis values must not be unknown');
+        }
+        if (CanonicalCodec::knownFloat($acquisition->transactionCostRate) !== null) {
+            throw new \InvalidArgumentException('Itemised fixed costs cannot be mixed with an aggregate rate');
+        }
+
         $costs = 0;
         foreach ($this->itemisedCosts($acquisition) as $cost) {
-            if ($cost->cents === null) {
-                throw new IncompleteInputException('Every itemised acquisition cost must be known');
+            if ($cost->provenance === Provenance::Unknown) {
+                throw new IncompleteInputException('Unknown itemised acquisition costs remain incomplete');
             }
-            $costs = MonetaryMath::add($costs, $cost->cents);
+            if ($cost->provenance === Provenance::NotApplicable) {
+                continue;
+            }
+            $costs = MonetaryMath::add($costs, $cost->requireKnownCents());
         }
 
         $derivedField = null;
         if ($source === 'purchase_price') {
             $price = $acquisition->purchasePriceCents->requireKnownCents();
             $budget = MonetaryMath::add($price, $costs);
-            $this->assertConsistent($acquisition->totalBudgetCents->cents, $budget);
-            $derivedField = 'totalBudgetCents';
+            $derivedField = $this->derivedFieldForTarget(
+                $acquisition->totalBudgetCents,
+                $budget,
+                'totalBudgetCents'
+            );
         } elseif ($source === 'total_budget') {
             $budget = $acquisition->totalBudgetCents->requireKnownCents();
             if ($costs >= $budget) {
@@ -55,8 +75,11 @@ final class AcquisitionDerivation
             }
             // Both operands are non-negative and costs < budget, so this difference is in range.
             $price = $budget - $costs;
-            $this->assertConsistent($acquisition->purchasePriceCents->cents, $price);
-            $derivedField = 'purchasePriceCents';
+            $derivedField = $this->derivedFieldForTarget(
+                $acquisition->purchasePriceCents,
+                $price,
+                'purchasePriceCents'
+            );
         } elseif ($source === 'both') {
             $price = $acquisition->purchasePriceCents->requireKnownCents();
             $budget = $acquisition->totalBudgetCents->requireKnownCents();
@@ -81,6 +104,17 @@ final class AcquisitionDerivation
 
     private function deriveAggregate(Acquisition $acquisition, string $source): AcquisitionDerivationResult
     {
+        foreach ($this->itemisedCosts($acquisition) as $cost) {
+            if ($cost->provenance === Provenance::Unknown) {
+                throw new IncompleteInputException('Unused alternate-basis values must not be unknown');
+            }
+            if ($cost->cents !== null) {
+                throw new \InvalidArgumentException('Aggregate rate cannot be mixed with itemised costs');
+            }
+        }
+        if ($acquisition->transactionCostRate->provenance === Provenance::NotApplicable) {
+            throw new \InvalidArgumentException('Aggregate cost basis requires an applicable rate');
+        }
         $rate = CanonicalCodec::knownFloat($acquisition->transactionCostRate);
         if ($rate === null) {
             throw new IncompleteInputException('Aggregate acquisition cost rate must be known');
@@ -92,15 +126,21 @@ final class AcquisitionDerivation
             $budget = $this->calculator->totalBudgetFromPrice($price, $rate);
             // The M1 rate is non-negative and rounding is monotonic, so budget >= price.
             $costs = $budget - $price;
-            $this->assertConsistent($acquisition->totalBudgetCents->cents, $budget);
-            $derivedField = 'totalBudgetCents';
+            $derivedField = $this->derivedFieldForTarget(
+                $acquisition->totalBudgetCents,
+                $budget,
+                'totalBudgetCents'
+            );
         } elseif ($source === 'total_budget') {
             $budget = $acquisition->totalBudgetCents->requireKnownCents();
             $derived = $this->calculator->priceFromTotalBudget($budget, $rate);
             $price = $derived['priceCents'];
             $costs = $derived['costsCents'];
-            $this->assertConsistent($acquisition->purchasePriceCents->cents, $price);
-            $derivedField = 'purchasePriceCents';
+            $derivedField = $this->derivedFieldForTarget(
+                $acquisition->purchasePriceCents,
+                $price,
+                'purchasePriceCents'
+            );
         } elseif ($source === 'both') {
             $price = $acquisition->purchasePriceCents->requireKnownCents();
             $budget = $acquisition->totalBudgetCents->requireKnownCents();
@@ -124,11 +164,21 @@ final class AcquisitionDerivation
         );
     }
 
-    private function assertConsistent(?int $actual, int $expected): void
-    {
-        if ($actual !== null && $actual !== $expected) {
+    private function derivedFieldForTarget(
+        MoneyInput $target,
+        int $expectedCents,
+        string $field
+    ): ?string {
+        if ($target->provenance === Provenance::NotApplicable) {
+            throw new \InvalidArgumentException('An applicable derivation target cannot be not applicable');
+        }
+        if ($target->provenance === Provenance::Unknown) {
+            return $field;
+        }
+        if ($target->cents !== $expectedCents) {
             throw new AcquisitionConflictException('Acquisition source values are inconsistent');
         }
+        return null;
     }
 
     /** @return list<MoneyInput> */

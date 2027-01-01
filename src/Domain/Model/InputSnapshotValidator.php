@@ -508,6 +508,12 @@ final class InputSnapshotValidator
         if ($source === 'total_budget' && !is_int($budget) && $budgetProvenance !== 'unknown') {
             $this->addError('acquisition.value.sourceDirection', 'cross_field_invariant');
         }
+        if ($source === 'purchase_price' && $budgetProvenance === 'not_applicable') {
+            $this->addError('acquisition.value.totalBudgetCents', 'cross_field_invariant');
+        }
+        if ($source === 'total_budget' && $priceProvenance === 'not_applicable') {
+            $this->addError('acquisition.value.purchasePriceCents', 'cross_field_invariant');
+        }
         if (
             $source === 'both'
             && ((!is_int($price) && $priceProvenance !== 'unknown')
@@ -552,7 +558,9 @@ final class InputSnapshotValidator
         try {
             $this->acquisitionDerivation->derive(Acquisition::fromArray($input['value']));
         } catch (AcquisitionConflictException) {
-            $this->addError('acquisition.value.totalBudgetCents', 'cross_field_invariant');
+            $source = $this->fieldValue($input['value'], 'sourceDirection');
+            $target = $source === 'total_budget' ? 'purchasePriceCents' : 'totalBudgetCents';
+            $this->addError('acquisition.value.' . $target, 'cross_field_invariant');
         } catch (IncompleteInputException) {
             $this->addMissing('acquisition.value', 'incomplete');
         } catch (\OverflowException) {

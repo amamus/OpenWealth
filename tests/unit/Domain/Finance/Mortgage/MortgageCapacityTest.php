@@ -18,7 +18,7 @@ final class MortgageCapacityTest extends TestCase
         $this->assertSame(12, $result->evaluatedThroughMonth);
         $this->assertNull($result->payoffMonth);
         $this->assertFalse($result->assumptionRequired);
-        $this->assertSame('0.3.0', $result->engineVersion);
+        $this->assertSame('0.3.1', $result->engineVersion);
         $this->assertCount(12, $result->entries);
         $this->assertSame(360000, $result->entries[0]->interestCents);
         $this->assertSame(127475, $result->entries[0]->principalCents);
@@ -54,7 +54,7 @@ final class MortgageCapacityTest extends TestCase
         $this->assertSame(9999999, $result->maximumPrincipalCents);
         $this->assertSame(9999999, $result->upperBoundCents);
         $this->assertSame(10000000, $result->nextCentPrincipalCents);
-        $this->assertSame('0.3.0', $result->engineVersion);
+        $this->assertSame('0.3.1', $result->engineVersion);
         $this->assertTrue($result->searchIterations > 0 && $result->searchIterations <= 64);
 
         $this->assertTrue($result->capacityEvaluation !== null);

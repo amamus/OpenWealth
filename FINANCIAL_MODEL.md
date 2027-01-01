@@ -1,22 +1,24 @@
 # OpenWealth Financial Model
 
-**Status:** M1 foundation plus local M2 Task 4 candidate; engine `0.3.0`; input schema `1`.
+**Status:** M1 foundation plus local M2 Task 4 candidate; engine `0.3.1`; input schema `1`.
 **Requirements baseline:** `MasterImplementationPrompt.md` and `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`.
 
 This document describes the calculations that exist in Tasks 2–7 and the rules for
 later modules. Engine `0.2.0` added the local Task 4 acquisition-source derivation
 described in §8; engine `0.3.0` adds capped-payment residual/capacity evaluation in §11.
-Task 4 is still in progress and has no independent acceptance or publication claim.
-The complete monthly planning engine, persistence, and later-milestone accounting flows
-do not yet exist.
+Engine `0.3.1` is a local PATCH candidate for independent-review remediation; it is not
+a published release. Task 4 remediation remains in progress, and no independent
+acceptance or publication is claimed. The complete monthly planning engine, persistence,
+and later-milestone accounting flows do not yet exist.
 
 ## 1. Scope and engine versioning
 
 The M1 engine covers mortgage annuity payments and schedules, investment projection,
 inflation adjustment, net-wealth snapshots, and acquisition-cost derivation. Engine
 `0.2.0` adds canonical itemised/dual-source acquisition derivation and `0.3.0` adds
-bounded mortgage residual/capacity calculations without changing the M1 formulas. The
-PHP domain engine is deterministic, presentation-free, and independent of the database.
+bounded mortgage residual/capacity calculations without changing the M1 formulas.
+Local candidate `0.3.1` contains PATCH remediation only; it adds no new calculation.
+The PHP domain engine is deterministic, presentation-free, and independent of the database.
 
 `EngineVersion::VERSION` follows semantic versioning independently of the application:
 
@@ -176,8 +178,8 @@ included in market value. Fixture B also round-trips exactly; no claim is made t
 independently rounded arbitrary inputs must always round-trip without a cent difference.
 
 Engine `0.2.0` adds the canonical `AcquisitionDerivation` service. For itemised fixed
-costs `C` (the checked sum of transfer tax, notary, registry, broker, renovation,
-construction, contingency, and other explicit costs), it uses:
+costs `C` (the checked sum of applicable transfer tax, notary, registry, broker,
+renovation, construction, contingency, and other explicit costs), it uses:
 
 ```text
 budget_from_price = MonetaryMath::add(X, C)
@@ -185,11 +187,23 @@ price_from_budget = B - C                 # requires B > C; bounded by construct
 price + costs = total budget              # exact integer-cent identity
 ```
 
-Every itemised cost must be known; explicit zero is valid, while unknown cost or source
-information raises `IncompleteInputException` and is never replaced by zero. Dual sources
-are accepted only when exactly consistent; a conflict raises
-`AcquisitionConflictException` and neither source is overwritten. Checked-sum overflow
-raises `OverflowException`.
+Confirmed or estimated itemised costs, including explicit zero, are added with checked
+cent arithmetic. An unknown required cost or source raises `IncompleteInputException`
+and is never replaced by zero. A `not_applicable` itemised cost skips only its own
+arithmetic contribution and retains its original provenance. Unused alternate-basis
+fields must be `not_applicable`: unknown remains incomplete and a known value is a
+conflict. Itemised dual sources are accepted only at the exact integer-cent identity; a
+conflict raises `AcquisitionConflictException` and neither source is overwritten.
+Checked-sum overflow raises `OverflowException`.
+
+An applicable derivation target marked `unknown` is derived only into the separate
+result; the raw snapshot remains incomplete while the derivation can be calculable.
+A `not_applicable` target is inconsistent and is rejected. A known target is compared
+without being overwritten. `derivedField` is non-null only when an unknown target was
+actually derived; null means that no missing value was derived, not that no consistency
+calculation occurred. A single authoritative source with a known consistent counterpart
+therefore retains its source direction, while two known consistent sources may use
+`sourceDirection=both`.
 
 For the aggregate-rate basis, the service composes `AcquisitionCostCalculator` rather
 than duplicating its formula. Dual aggregate sources use `totalBudgetFromPrice` as the

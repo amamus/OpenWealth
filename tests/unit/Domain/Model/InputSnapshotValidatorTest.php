@@ -350,6 +350,58 @@ final class InputSnapshotValidatorTest extends TestCase
         );
     }
 
+    public function testAcquisitionTargetProvenanceAndConflictFieldAreValidated(): void
+    {
+        $notApplicableTarget = CanonicalSnapshotFixtures::validData();
+        $notApplicableTarget['acquisition']['value']['sourceDirection'] = [
+            'value' => 'purchase_price',
+            'provenance' => 'confirmed',
+        ];
+        $notApplicableTarget['acquisition']['value']['totalBudgetCents'] = [
+            'value' => null,
+            'provenance' => 'not_applicable',
+        ];
+        $this->assertSingleIssue(
+            $this->validator()->validate($notApplicableTarget),
+            'acquisition.value.totalBudgetCents',
+            'validation.acquisition.value.total_budget_cents.cross_field_invariant'
+        );
+
+        $unknownTarget = CanonicalSnapshotFixtures::validData();
+        $unknownTarget['acquisition']['value']['sourceDirection'] = [
+            'value' => 'purchase_price',
+            'provenance' => 'confirmed',
+        ];
+        $unknownTarget['acquisition']['value']['totalBudgetCents'] = [
+            'value' => null,
+            'provenance' => 'unknown',
+        ];
+        $unknownResult = $this->validator()->validate($unknownTarget);
+        $this->assertSingleIssue(
+            $unknownResult,
+            'acquisition.value.totalBudgetCents',
+            'validation.acquisition.value.total_budget_cents.unknown',
+            'missing_information'
+        );
+        $this->assertTrue($unknownResult->isValid());
+        $this->assertFalse($unknownResult->isComplete());
+
+        $reverseConflict = CanonicalSnapshotFixtures::validData();
+        $reverseConflict['acquisition']['value']['sourceDirection'] = [
+            'value' => 'total_budget',
+            'provenance' => 'confirmed',
+        ];
+        $reverseConflict['acquisition']['value']['purchasePriceCents'] = [
+            'value' => 80000001,
+            'provenance' => 'confirmed',
+        ];
+        $this->assertSingleIssue(
+            $this->validator()->validate($reverseConflict),
+            'acquisition.value.purchasePriceCents',
+            'validation.acquisition.value.purchase_price_cents.cross_field_invariant'
+        );
+    }
+
     public function testPortfolioReturnWithdrawalAndPauseRulesAreValidated(): void
     {
         $effectiveLoss = CanonicalSnapshotFixtures::validData();
