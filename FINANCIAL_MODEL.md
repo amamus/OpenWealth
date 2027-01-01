@@ -337,3 +337,21 @@ requires real probe metadata with no maximum or next-cent claim. Reference check
 zero-rate capacity `9999999` with next-cent residual `1`, positive-rate capacity `9901`
 with next cent `9902` and residual `1`, early payoff month `2`/final payment `40000`,
 and the 12-month residual `88436194` cents under the existing documented tolerance.
+
+## 12. Canonical snapshot JSON boundary
+
+Canonical Domain PHP arrays retain strict field types. The outer
+`OpenWealth\Infrastructure\Input\JsonSnapshotCodec` handles JSON without relaxing those
+Domain contracts: on decode, an integer JSON token is converted to float only for a field
+whose `InputSchema` rule declares `float`. Integer scalars and integer-cent money fields
+remain strict, and semantic validation stays in `InputSnapshotValidator`. Unknown keys
+and malformed values are not silently discarded. The default decode bound is 65,536
+bytes and the decode/encode depth bound is 32; malformed, excessive, deep, non-object,
+and unencodable inputs fail with technical exceptions that do not include the payload.
+
+Encoding uses `JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION`, so integral floats such
+as `0.0`, `1.0`, and `500.0` remain floats on a round-trip instead of becoming JSON
+integer tokens. Integration tests exercise real PHP JSON encoding/decoding, canonical
+`InputSnapshot` restoration, and aggregate validation with integral and non-integral
+values. These are local CLI tests, not evidence for Apache, a production SAPI, ALL-INKL,
+or independent external verification.
