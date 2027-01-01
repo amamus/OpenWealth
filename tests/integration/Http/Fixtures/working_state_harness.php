@@ -466,7 +466,24 @@ try {
         }, RouteWorkload::nonCalculation());
     };
 
-    $kernel = OpenWealth\createKernel($config, $repoRoot, $registrar, $close);
+    $kernelRegistrar = $registrar;
+    if (($requestJob['legacy_registrar'] ?? false) === true) {
+        $kernelRegistrar = static function (
+            Router $router,
+            Translator $translator,
+            CsrfTokenProvider $csrfTokens,
+        ) use (&$storeShared): void {
+            // Exactly three declared parameters; argument four is optional info.
+            $store = func_get_arg(3) ?? null;
+            $storeShared = $store instanceof WorkingStateStore;
+            $router->add('GET', '/legacy-callback', static function () use ($csrfTokens): Response {
+                $csrfTokens->token();
+                return new Response(200);
+            }, RouteWorkload::nonCalculation());
+        };
+    }
+    $closeArgument = ($requestJob['native_close_default'] ?? false) === true ? null : $close;
+    $kernel = OpenWealth\createKernel($config, $repoRoot, $kernelRegistrar, $closeArgument);
     $response = $kernel->handle($request);
 
     $state = is_array($domainResult) ? $domainResult : null;
@@ -511,6 +528,9 @@ try {
         'topLevelKeyCount' => count($_SESSION),
         'workingStateKeyCount' => count($rawWorking),
     ];
+    if (($requestJob['legacy_registrar'] ?? false) === true) {
+        $result['legacyCallbackCompatible'] = $storeShared && $response->status() === 200;
+    }
     if (is_bool($freshResponse)) {
         $result['fresh'] = $freshResponse;
     }

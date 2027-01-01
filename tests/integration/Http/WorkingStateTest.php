@@ -1063,6 +1063,59 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testLegacyThreeArgumentRouteRegistrarRemainsCompatible(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $out = $this->request($env, $jar, 'GET', '/legacy-callback', [], [
+                'legacy_registrar' => true,
+            ]);
+            $this->assertSame(200, $out['httpStatus'] ?? null);
+            $this->assertTrue($out['legacyCallbackCompatible'] ?? false, 'three declared parameters must remain compatible');
+            $this->assertTrue($out['storeShared'] ?? false, 'argument four still carries the shared store');
+            $this->assertSame(1, $out['sessionFileCount'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testDefaultNativeCloseCompositionNeedsNoTestSubstitution(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = (new JsonSnapshotCodec())->encode($data);
+            $this->request($env, $jar, 'GET', '/csrf-form');
+            $write = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => $json,
+                'mode' => 'quick',
+                'expected_revision' => 0,
+                'client_sequence' => 1,
+            ], [
+                'expected_snapshot' => $data,
+                'expected_json' => $json,
+                'native_close_default' => true,
+            ]);
+            $this->assertSame(1, $write['revision'] ?? null);
+            $this->assertFalse($write['sessionActive'] ?? true, 'default NativeSessionClose must close the real session');
+            $this->assertSame(0, $write['closeCalls'] ?? null, 'no test close port is substituted');
+            $this->assertTrue($write['storeShared'] ?? false);
+            $this->assertTrue($write['canonicalMatch'] ?? false);
+
+            $read = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], ['expected_snapshot' => $data, 'expected_json' => $json]);
+            $this->assertSame(1, $read['revision'] ?? null);
+            $this->assertTrue($read['canonicalMatch'] ?? false, 'default close must persist canonical bytes');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     private function assertSimulationApi(): void
     {
         $this->assertStoreApi();
