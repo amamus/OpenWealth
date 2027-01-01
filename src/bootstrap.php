@@ -406,6 +406,13 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         $sessionClose
     );
     $workingStateBoundaryGuard = static function (Request $request) use ($workingStateStore): void {
+        // Only the exact logout route bypasses working-state validation so a
+        // valid-CSRF logout can destroy corrupt state. Expiry cleanup has
+        // already run; CSRF and checked destruction remain fully enforced.
+        if ($request->method() === 'POST' && $request->path() === '/logout') {
+            return;
+        }
+
         // The storage increment opts in its explicit /working-state/ surface
         // and every request resuming a working_state. Legacy Task 1 routes
         // without that state keep their existing compatibility behavior.

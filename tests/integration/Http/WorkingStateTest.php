@@ -636,6 +636,62 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testCorruptTopLevelStateValidCsrfLogoutDestroysSession(): void
+    {
+        $this->assertCorruptStateValidCsrfLogoutDestroys([
+            'top_level_key' => 'logout_corrupt_top',
+            'top_level_value' => 'private-canary',
+        ]);
+    }
+
+    public function testCorruptNestedStateValidCsrfLogoutDestroysSession(): void
+    {
+        $this->assertCorruptStateValidCsrfLogoutDestroys([
+            'nested_key' => 'logout_corrupt_nested',
+            'nested_value' => 'private-canary',
+        ]);
+    }
+
+    public function testCorruptStateInvalidCsrfLogoutPreservesState(): void
+    {
+        $this->assertCorruptStateRejectedLogoutWithoutDestruction(
+            str_repeat('0', 64),
+            'csrf.token_invalid'
+        );
+    }
+
+    public function testCorruptStateMissingCsrfLogoutPreservesState(): void
+    {
+        $this->assertCorruptStateRejectedLogoutWithoutDestruction(null, 'csrf.token_missing');
+    }
+
+    public function testLogoutGuardBypassIsLimitedToExactPostPath(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $seed = $this->request($env, $jar, 'POST', '/working-state/seed', [], [
+                'inject' => [
+                    'top_level_key' => 'logout_lookalike_corrupt',
+                    'top_level_value' => 'private-canary',
+                ],
+            ]);
+            $this->assertSame(200, $seed['httpStatus'] ?? null);
+
+            foreach ([['POST', '/logout/'], ['GET', '/logout']] as [$method, $path]) {
+                $out = $this->request($env, $jar, $method, $path);
+                $this->assertSame(422, $out['httpStatus'] ?? null, 'only exact POST /logout may bypass the guard');
+                $this->assertSame('invalid_state', $out['_category'] ?? null);
+                $this->assertSame('validation.working_state_invalid', $out['httpError'] ?? null);
+                $this->assertSame(1, $out['sessionFileCount'] ?? null, 'lookalike rejection must not destroy state');
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testLogoutCleanupAndRetiredCookieNonResurrection(): void
     {
         $this->assertStoreApi();
@@ -1323,6 +1379,83 @@ final class WorkingStateTest extends TestCase
         ]);
         $this->assertSame(1, $out['revision'] ?? null, 'isolated setup must commit revision 1');
         return $json;
+    }
+
+    /** @param array<string, mixed> $inject */
+    private function assertCorruptStateValidCsrfLogoutDestroys(array $inject): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $seed = $this->request($env, $jar, 'POST', '/working-state/seed', [], [
+                'inject' => $inject,
+            ]);
+            $this->assertSame(200, $seed['httpStatus'] ?? null, 'corrupt fixture must be persisted before logout');
+            $retiredId = $jar['session_id'];
+
+            $logout = $this->request($env, $jar, 'POST', '/logout');
+            $this->assertSame(200, $logout['httpStatus'] ?? null, 'valid-CSRF logout must reach destruction despite corrupt working state');
+            $this->assertTrue($logout['logoutCleanup'] ?? false);
+            $this->assertSame(0, $logout['sessionFileCount'] ?? null);
+            $this->assertSame(0, $logout['retiredSessionFileCount'] ?? null);
+            $this->assertSame(0, $logout['revision'] ?? null);
+            $this->assertFalse($logout['snapshotPresent'] ?? true);
+
+            $retired = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], ['session_id' => $retiredId, 'csrf_token' => null]);
+            $this->assertSame(200, $retired['httpStatus'] ?? null);
+            $this->assertSame(0, $retired['revision'] ?? null, 'retired cookie must not resurrect corrupt working state');
+            $this->assertFalse($retired['snapshotPresent'] ?? true);
+            $this->assertTrue($retired['idRegenerated'] ?? false);
+            $this->assertFalse($retired['presentedIdAccepted'] ?? true);
+            $this->assertSame(0, $retired['retiredSessionFileCount'] ?? null);
+            $this->assertTrue($retired['retiredCookieRejected'] ?? false);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    private function assertCorruptStateRejectedLogoutWithoutDestruction(
+        ?string $providedToken,
+        string $expectedError
+    ): void {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $seed = $this->request($env, $jar, 'POST', '/working-state/seed', [], [
+                'inject' => [
+                    'nested_key' => 'logout_rejected_corrupt',
+                    'nested_value' => 'private-canary',
+                ],
+            ]);
+            $this->assertSame(200, $seed['httpStatus'] ?? null);
+            $validToken = $jar['csrf_token'];
+
+            $out = $this->request($env, $jar, 'POST', '/logout', [], [
+                'csrf_token' => $providedToken,
+            ]);
+            $this->assertSame(403, $out['httpStatus'] ?? null, 'CSRF rejection must still precede logout destruction');
+            $this->assertSame($expectedError, $out['httpError'] ?? null);
+            $this->assertSame(1, $out['sessionFileCount'] ?? null, 'rejected logout must not destroy the native file');
+            $this->assertSame(1, $out['retiredSessionFileCount'] ?? null);
+            $this->assertSame(1, $out['revision'] ?? null);
+            $this->assertSame(4, $out['workingStateKeyCount'] ?? null, 'corrupt nested fixture must remain present');
+            $this->assertTrue($out['snapshotPresent'] ?? false);
+            $this->assertFalse($out['logoutCleanup'] ?? true);
+            $this->assertSame($validToken, $jar['csrf_token'], 'rejected logout must not rotate CSRF');
+
+            $cleanup = $this->request($env, $jar, 'POST', '/logout');
+            $this->assertSame(200, $cleanup['httpStatus'] ?? null, 'a later valid-CSRF logout must still clean up');
+            $this->assertTrue($cleanup['logoutCleanup'] ?? false);
+            $this->assertSame(0, $cleanup['sessionFileCount'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
     }
 
     /** @param array<string, mixed> $inject */
