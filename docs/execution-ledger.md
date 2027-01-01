@@ -520,3 +520,52 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   double faults); remote exploitability and hosting/production readiness. Task 2 remains
   blocked. Nothing is ready to push without controller verification and fresh independent
   re-review; no push, merge or subagents.
+
+## M2 Task 1 remediation candidate (2027-01-01; rejected base `e33bf06`, accepted candidate `1644c07`)
+
+- **Authority and review:** after the user asked for an actual fix, the controller used the
+  existing isolated M2 worktree and strict TDD. Fresh reviewer `m2-remediation-reviewer`
+  first returned NEEDS FIXES for residual raw-empty request admission and suffix-only
+  absence-warning matching. Both were fixed with new RED tests and re-reviewed. Turn 2:
+  **ACCEPT REMEDIATION — Critical 0 open, Important 0 open, Minor 0 new**. The six older
+  deferred Minor items remain unchanged; withdrawn I-1/M-1 rationale was not resurrected.
+- **Commits:** `07a3e61575c3dd5893a616f6b202c10447368dc6` (checked logout),
+  `718038d51186e488a0f935a1bd0abbb981b2763e` (request framing/host template),
+  `0c022f750b6ebc0665edf0190b1102710cf57231` (bounded absence proof),
+  `3098d6b96ba9d1dec9774de7c78222498a3884fb` (all raw-empty parsed/multipart rejection),
+  and `1644c0738ddfc8f803b1bbd01c7cb58e0734059c` (native diagnostic/path validation).
+- **TDD evidence:** intended RED cases covered admitted logout destroy failure, seven
+  initial request-framing failures, silent post-unlink absence failure, three residual
+  raw-empty request paths, and three residual diagnostic level/operation/path paths.
+  Focused GREEN targets and fixture repairs are recorded in SDD files
+  `task-1-c1-remediation.md`, `task-1-c2-remediation.md`, `task-1-i2-remediation.md`,
+  and `task-1-residual-remediation.md`. Final full suite at `1644c07` content:
+  **220 tests / 3972 assertions, exit 0, stderr 0**. The earlier 208/3937 to 220/3972
+  delta is exactly twelve new tests and 35 assertions; no unexplained count change remains.
+- **Real-SAPI evidence:** C-1 control/fault probes at `0c022f75` returned
+  `C1_REAL_SAPI_CONTROL_VALID=true` and `C1_REAL_SAPI_FAULT_FIX_VALID=true`; the fault
+  returned 503 `session.logout_failed`, UNKNOWN telemetry and preserved the file. Fresh
+  C-2 probes at `1644c073` returned exit 0 under both 8M and 64K configurations:
+  application contract/host bound/upload cleanup markers true and `failures=[]`.
+  Native 64K cases are explicitly listed with zero admission and no application headers;
+  `NATIVE_SAPI_ADMISSION_HEADER_GATE_OPEN=true`. Sanitized evidence directories are
+  `/tmp/openwealth-c1-remediation-evidence/` and
+  `/tmp/openwealth-c2-final-head-evidence/`; disposable snapshots and local keys were deleted.
+- **Publication:** independent review approved the feature branch only. Live
+  `feat/milestone-2-initial-usable-application` was verified at `1644c0738ddfc8f803b1bbd01c7cb58e0734059c`;
+  live `main` remained `5109e60f3161a3ef1ad8be0257e1894a54e048df`, and the older rejected
+  candidate remains isolated on `review/m2-task1-rejected-e33bf06`. Local upstream tracking
+  was corrected from `origin/main` to the feature branch after publication.
+- **Documentation candidate:** the package accompanying this entry adds ADR-0016 and
+  reconciles README, project status, traceability, and the historical-M1 versus M2-candidate
+  threat-model labels. It changes no PHP files. Pre-commit `git diff --check` returned exit
+  0; the full-suite rerun returned **220 tests / 3972 assertions, exit 0, stderr 0** (log
+  `/tmp/openwealth-m2-task1-docs-full.txt`). This is controller verification, not the still
+  required independent whole-Task-1/documentation verdict.
+- **Still open / next gate:** whole-Task-1 documentation and independent review are still
+  required before Task 2 is started; no M2 task is marked complete by this entry. PHP 8.3,
+  Apache/production SAPI, deployed host limits, real browsers/cookies, ALL-INKL, measured
+  memory/pre-SAPI allocation and host-wide exhaustion, genuine omitted/false/duplicate/
+  conflicting lengths and streamed chunks, native admission/header behavior, simultaneous
+  real-native failures, other filesystems/locales/warning formats, and independent external
+  reviews remain open. M2 simulation, M3 persistence, and M4 entry are not claimed.

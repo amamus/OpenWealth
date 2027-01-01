@@ -1,12 +1,9 @@
 # OpenWealth Project Status
 
-- **Updated:** 2026-12-31 (UTC), M2 entry gate confirmed; implementation starting
-- **Current main:** `5109e60` includes the reviewed M2–M9 plans and published P01
-  engine 0.1.1 integration. Local and remote main were verified at this SHA.
-- **M2 branch:** `feat/milestone-2-initial-usable-application` starts from `5109e60`
-  with baseline **56 tests/934 assertions, exit 0**. D-M2.1–D-M2.5 and the bounded
-  private-session exception were owner-confirmed at `2026-12-31T23:47:28.988Z`.
-  No M2 production task is complete yet.
+- **Updated:** 2027-01-01T13:28:45.111Z (UTC), M2 Task 1 remediation documentation pending whole-task review
+- **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main was re-verified after the M2 feature-branch push and did not change.
+- **M2 branch:** `feat/milestone-2-initial-usable-application` is live at `1644c0738ddfc8f803b1bbd01c7cb58e0734059c`. Independent review returned **ACCEPT REMEDIATION — 0 Critical, 0 Important, 0 new Minor** for the Task 1 candidate; six older Minor items remain deferred. Final-content suite: **220 tests/3972 assertions, exit 0**.
+- **Task state:** no M2 task is marked complete. Task 1 is a reviewed remediation candidate pending whole-task documentation/review; Tasks 2 onward and M3–M9 remain unfinished. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
 
 M1 delivered monthly financial primitives. The §72 integrated household simulation
 is confirmed for M2 under D-M2.1. The master design remains a draft; this decision
@@ -31,7 +28,7 @@ is not represented as master-design approval or as an M2 implementation claim.
   focused RunnerTest 6 tests/39 assertions and fixture cleanup at `602fc60` and
   `13eeb3a`. One Minor line-anchoring observation is deferred to whole-branch triage.
 
-## Commit history (Task 8 onward)
+## M1 commit history (Task 8 onward)
 
 Task 8 commit: `1dd6f9c968ebeb7a0c6328b00b6ace2379431d45` (`1dd6f9c`),
 “docs: independent reference fixtures, financial model doc, threat model draft, and
@@ -80,7 +77,7 @@ Per-commit totals above were re-verified during the cleanup pass by read-only
 current suite. This is local PHP 8.6 evidence (8.6.1 at cleanup-pass time), not
 target-host verification.
 
-## Completed tasks
+## Completed M1 tasks (historical)
 
 | Task | State | Primary commit(s) |
 |---|---|---|
@@ -96,11 +93,15 @@ target-host verification.
 
 ## Next action
 
-Execute M2 in the reviewed dependency order `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`
-with strict TDD, one focused target per invocation, full regression, and independent
-task reviews. Publish only verified reviewed increments under the existing owner
-authorisation. P01’s deferred Minor line-anchoring observation remains assigned to
-final-review triage; M3+ decisions and M9 external gates remain separate.
+Complete the whole-Task-1 documentation and independent review of the accepted
+remediation candidate before starting Task 2. Then continue M2 only in the reviewed
+dependency order `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`, with strict TDD, one focused
+target per invocation, full regression, and independent task reviews. Publish only
+verified reviewed increments under the existing owner authorisation; the current
+feature-branch publication is not `main` or whole-M2 acceptance. M4 remains blocked
+until integrated/verified M2 simulation and M3 versioned persistence exist. P01’s
+deferred Minor line-anchoring observation remains assigned to final-review triage;
+M3+ decisions and M9 external gates remain separate.
 
 ### M2 entry requirements
 
@@ -117,6 +118,7 @@ controls when each surface is introduced.
 ## Open risks and verification items
 
 - ALL-INKL PHP, extensions, MariaDB, cron, document-root and HTTPS capabilities are unverified.
+- Native SAPI request rejection can occur before application admission/security headers; real-SAPI omitted/false/duplicate/conflicting lengths, genuine streamed chunks, deployed host limits, and measured pre-SAPI resource use remain open despite the accepted Task 1 remediation candidate.
 - Legacy `.xls` (BIFF8) effort requires an explicit M7 implement-or-limit decision.
 - Local PHP 8.6 differs from the PHP 8.3 syntax floor and unverified production runtime.
 - The design records a local/host MariaDB version risk; portable SQL and host verification remain required.

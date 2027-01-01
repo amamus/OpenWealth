@@ -2,13 +2,16 @@
 
 - **Baseline:** `MasterImplementationPrompt.md` (§ references below)
 - **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
-- **Updated:** 2026-12-31 (UTC), M2 entry gate confirmed on main `5109e60`
+- **Updated:** 2027-01-01 (UTC), M2 Task 1 remediation candidate `1644c07` independently accepted on its feature branch
 
 Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
 artifact and its observed evidence; **planned** means no implementation or verification
 claim is made. Main `5109e60` contains published P01 engine 0.1.1 and the reviewed
 M2–M9 plans. M2 starts from that SHA with baseline 56/934 and owner-confirmed
-D-M2.1–D-M2.5 at `2026-12-31T23:47:28.988Z`; no M2 production task is complete yet.
+D-M2.1–D-M2.5 at `2026-12-31T23:47:28.988Z`. Task 1 now has an independently accepted
+remediation candidate at `1644c0738ddfc8f803b1bbd01c7cb58e0734059c` (0 Critical /
+0 Important / 0 new Minor; 220 tests/3972 assertions), but whole Task 1 and every later
+task remain uncompleted. Six older Minor items and all external gates remain explicit.
 The [master plan](superpowers/plans/2026-12-31-milestones-2-9-master-plan.md)
 maps P01–P13 to the individual tasks and acceptance checks. Later rows remain planned
 until the execution ledger records their actual results.
@@ -48,13 +51,13 @@ requirements for the named milestone, not evidence that those tests already exis
 | §1 | Mission, product value, and boundaries | M2/M9 tasks; `templates/`, `translations/`, product documentation | M2 product acceptance checks; M9 final requirements review | Boundaries designed in M1; planned M2–M9 |
 | §2 | Mandatory Superpowers methodology | All milestone specs/plans; `docs/execution-ledger.md` | M1 commit/test ledger; repeat evidence each milestone | M1 executed; continue M2–M9 |
 | §2.1 | Brainstorming and validated architecture | `docs/superpowers/specs/2026-12-31-openwealth-master-design.md` | Design review record; product-owner decision | M1 draft exists; approval pending; revisit M2–M9 |
-| §2.2 | Implementation planning | `docs/superpowers/plans/` | M1 plan exists with Tasks 1–9; future milestone plans | M1 done; M2–M9 planned |
+| §2.2 | Implementation planning | `docs/superpowers/plans/` | M1 plan with Tasks 1–9 plus reviewed M2–M9 master/milestone plans | Planning done through M9; M2 implementation in progress and later implementation planned |
 | §2.3 | Git isolation | Isolated branch/worktree; `docs/project-status.md` | `git status`, branch and commit history | M1 done; continue M2–M9 |
-| §2.4 | Controlled execution mode | M1 Tasks 1–9 plus cleanup `536c55e`; `docs/execution-ledger.md` | Task commits and reports summarized in ledger | M1 done; M2–M9 planned |
-| §2.5 | Test-driven development | Engine classes and `tests/unit/` | RED/GREEN evidence in execution ledger; Task 8 characterization explicitly immediate PASS | M1 done; continue M2–M9 |
+| §2.4 | Controlled execution mode | M1 Tasks 1–9 plus cleanup `536c55e`; M2 Task 1 candidate in ADR-0016; `docs/execution-ledger.md` | M1 task commits/reports and M2 remediation RED/GREEN, full-suite, review, and publication evidence summarized in ledger | M1 done; M2 Task 1 remediation candidate accepted for feature-branch publication, whole-task review pending; later milestones planned |
+| §2.5 | Test-driven development | M1 engine classes; M2 candidate `src/Http/`, `src/Infrastructure/`; `tests/unit/`, `tests/integration/` | M1 ledger evidence plus M2 C-1/C-2/I-2 and residual RED/GREEN records; Task 8 characterization explicitly immediate PASS | M1 done; M2 remediation candidate has focused and full-suite TDD evidence; continue remaining M2–M9 tasks |
 | §2.6 | Systematic debugging | Task 1 runner fix; Task 9 known numerical guards | `RunnerTest`; Task 9 RED-first evidence in `docs/execution-ledger.md` (commits `d4dfe0c`, `4d0ab07`, `8cd6e3d`) | M1 examples done; apply as needed M2–M9 |
-| §2.7 | Independent review | M1 audit F1–F5 and roadmap P01–P13 | P01 task review clean after fix round 1/5 at `13eeb3a`; one Minor observation deferred | Task gate passed; whole-branch gate pending at this evidence commit |
-| §2.8 | Verification | Master execution checks | `42be3af` 55/929; `13eeb3a` 56/934 plus nine decimal schedules/1,359 postings and empty-target exit checks | Local P01 candidate verified; publication and target-host verification pending |
+| §2.7 | Independent review | M1 audit F1–F5 and roadmap P01–P13; M2 Task 1 remediation in ADR-0016 | P01 task review clean after fix round 1/5 at `13eeb3a`; M2 remediation reviewer turn 2 returned ACCEPT REMEDIATION at `1644c07` with 0 Critical / 0 Important / 0 new Minor | M1 task gate passed with one deferred Minor; M2 remediation feature-branch gate passed, but whole-Task-1/documentation review and external reviews remain pending |
+| §2.8 | Verification | Master execution checks; M2 candidate ADR-0016 | `42be3af` 55/929; `13eeb3a` 56/934 plus decimal schedules/1,359 postings and runner-exit checks; M2 candidate `1644c07` 220/3972 plus labeled local SAPI probes | P01 verified and published on main `5109e60`; M2 remediation candidate verified locally on its feature branch; target-host and independent external verification pending |
 | §2.9 | Long-running persistent state | Task 8 `docs/` state files | Status, ledger, ADRs, traceability, model and limitations exist | M1 set done; maintain M2–M9 |
 | §3 | Product positioning and non-goals | M2/M9 tasks; UI, translations, user documentation | M2 scope acceptance; M9 claims/content review | Designed in M1; planned M2–M9 |
 | §4 | Fourteen-module product inventory | Module rows below; `src/Domain/`, `src/Application/` | Module-level acceptance tests in each named milestone | M1 foundations only; modules planned M2–M7 |
@@ -130,21 +133,21 @@ requirements for the named milestone, not evidence that those tests already exis
 | §55 | Session recovery | M3; `src/Infrastructure/Security/`, `src/Http/` | Planned valid/invalid/expiry/fixation/cross-device tests | planned M3; verify M8 |
 | §56 | Immutable version history | M3; `src/Infrastructure/Persistence/`; M1 policy in `FINANCIAL_MODEL.md` | Planned immutability/compare/restore/concurrency/labelling tests | M1 versioning policy documented; implementation planned M3 |
 | §57 | MariaDB schema, migrations, and precision | M3; `migrations/`, `src/Infrastructure/Database/` | Planned portable SQL/migration/integrity/integration tests | M1 integer-cent rules done; database planned M3 |
-| §58 | Security requirements and controls | M2/M3/M7; `src/Http/`, `src/Infrastructure/Security/`; M8 verification | Planned injection/XSS/CSRF/access/encryption/header/error tests | M1 threat draft only; controls at relevant milestones; verify M8 |
+| §58 | Security requirements and controls | M2 Task 1 candidate in `src/Http/`, `src/Infrastructure/Security/`; M3/M7 surfaces; M8 verification | M2 candidate focused/integration/full-suite evidence and local PHP 8.6 `cli-server` probes; injection/XSS/CSRF/access/encryption/header/error coverage continues at relevant milestones | M1 threat draft plus independently accepted M2 remediation candidate `1644c07`; not whole-Task-1, M8, browser, Apache, PHP 8.3, ALL-INKL, or external-review verification |
 | §59 | Application-layer abuse/DDoS limits | M3/M8/M9; `src/Http/`, `OPERATIONS.md` | Planned abuse tests and separate provider-capability review | planned M3/M8/M9; no network-DDoS claim |
 | §60 | Rate limiting | M3/M8; `src/Http/`, `src/Infrastructure/`, `rate_limit_buckets` | Planned atomicity/expiry/429/503/proxy/global-ceiling tests | planned M3; verify/harden M8 |
-| §61 | Resource limits and maintenance mode | M2–M8; `config/`, `src/Http/`, `src/Application/`, `OPERATIONS.md` | Planned body/depth/item/horizon/report/time/concurrency limit tests | planned as surfaces arrive; verify M8 |
+| §61 | Resource limits and maintenance mode | M2 Task 1 candidate in `config/host/php.ini`, `src/Http/`; remaining M2–M8 surfaces in `src/Application/`, `OPERATIONS.md` | M2 candidate request-framing/body-limit tests and 8M/64K local `cli-server` boundary probes; planned depth/item/horizon/report/time/concurrency limit tests | Request-body remediation candidate accepted at `1644c07`; host file is a template, native pre-application 413/header behavior and measured resource exhaustion remain open; other limits planned; verify M8/M9 |
 | §62 | Privacy by design and retention | M2–M9; `templates/`, `translations/`, `src/Infrastructure/`, `PRIVACY.md` | Planned local-asset/log/retention/export/deletion/notice reviews | planned M2–M9; no GDPR-compliance claim |
-| §63 | Comprehensive automated verification | M2–M9; `tests/unit/`, `tests/integration/`, `tests/fixtures/` | Future feature/security/report/i18n/accessibility/performance evidence | M1 runner and foundation tests done; remainder planned M2–M9 |
+| §63 | Comprehensive automated verification | M2–M9; `tests/unit/`, `tests/integration/`, `tests/fixtures/` | M2 candidate focused/integration/full-suite and labeled local SAPI evidence; future feature/security/report/i18n/accessibility/performance evidence | M1 runner/foundation tests done; M2 Task 1 candidate is partial evidence only; remainder planned M2–M9 with external verification separate |
 | §64 | Further independent fixtures and all invariants | M2–M6; `tests/fixtures/`, domain modules | Planned sale-vs-retain, multi-offer, bridge, Bauspar, restricted-pension, eligible-capital-release, contribution-suspension, and retirement-income derivations plus invariants | A/B/C and M1 subset done; remainder planned M2–M6; M9 review |
 | §65 | Performance verification | M2–M9; `bin/`, `tests/`, benchmark documentation | Planned local benchmarks, query-count/loop checks, and distinct host measurements | No performance claim in M1; planned M2–M9 |
 | §66 | Accessibility verification | M2/M7/M9; `templates/`, `public/assets/`, reports | Planned keyboard/screen-reader/contrast/mobile/report manual reviews | planned M2–M9; no scanner-only compliance claim |
 | §67 | Operational maintenance | M3/M8/M9; `bin/`, `migrations/`, `OPERATIONS.md` | Planned CLI/migration/cleanup/integrity/backup/restore/cron tests | M1 test CLI only; remainder planned M3–M9 |
 | §68 | Deployment package | M8/M9; deployment scripts and `DEPLOYMENT.md` | Planned package-content/secret-exclusion and installation checks | planned M8/M9 |
 | §69 | Bilingual ALL-INKL deployment documentation | M9; `DEPLOYMENT.md`, `DEPLOYMENT.de.md` | Planned step-by-step bilingual and target-KAS verification | planned M9 |
-| §70 | Complete project documentation set | M2–M9; root documentation and `docs/` | Planned formula/source/version/security/operations/release/known-limitation reviews | M1 architecture/financial/threat-draft/ADR set done; remainder planned M2–M9 |
+| §70 | Complete project documentation set | M2–M9; root documentation and `docs/` | M2 candidate ADR-0016, ledger, status, traceability, README, and threat-model reconciliation; planned formula/source/version/security/operations/release/known-limitation reviews | M1 set done; M2 Task 1 documentation candidate pending whole-task review; remainder planned M2–M9 |
 | §71 | Licensing and dependency inventory | M8/M9; `LICENSE`, dependency/licence inventory | Planned licence preservation and dependency review | Existing Apache-2.0 preserved in M1; inventory/review planned M8/M9 |
-| §72 | Milestone delivery | M1/P01 primitives; integrated M2 simulation confirmed under D-M2.1 at `2026-12-31T23:47:28.988Z` | M2 branch from `5109e60`; baseline 56/934; ADR-0008 and execution ledger | M2 entry confirmed; production tasks in progress, none complete |
+| §72 | Milestone delivery | M1/P01 primitives; M2 Task 1 remediation candidate `1644c07`; integrated M2 simulation remains planned under D-M2.1 (`2026-12-31T23:47:28.988Z`) | M2 branch from `5109e60`; baseline 56/934; candidate 220/3972; ADR-0016 and execution ledger | M2 entry confirmed and remediation candidate accepted for its feature branch only; whole Task 1 review is pending, no M2 task is complete, and live main remains `5109e60` |
 | §73 | Final acceptance criteria | M9; complete source/tests/docs and this matrix | Planned criterion-by-criterion evidence with external-verification labels | Not claimed complete; planned M9 |
 | §74 | Final delivery and honest readiness assessment | M9; complete delivery package and documentation | Planned implemented/verified/unverified/blocked/owner-confirmation assessment | M1 artifacts are partial only; final delivery planned M9 |
 | §75 | Start-now instructions and authoritative baseline | M1 initiation; all later milestone plans | M1 skills/repository/design/plan evidence; future baseline-change review | Initiation done; complete delivery planned M2–M9 |

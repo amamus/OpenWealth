@@ -834,6 +834,68 @@ shutdown release is accepted as a success mechanism. Task 2 remains blocked.
 Nothing is ready to push unless controller verification and fresh independent
 re-review pass; no push, merge or subagent was performed.
 
+## ADR-0016 — Checked logout, fail-closed request framing, and proven rollback absence (M2 Task 1 remediation)
+
+**Status:** Remediation candidate accepted by independent review at
+`1644c0738ddfc8f803b1bbd01c7cb58e0734059c` on 2027-01-01. Feature-branch
+publication only; this is not whole-Task-1, M2, or `main` acceptance. **Amends the
+evidence/publication status of ADR-0013–0015, not their technical contracts.**
+
+**Source:** fresh read-only reviewer `m2-remediation-reviewer`, turn 2:
+`ACCEPT REMEDIATION`, Critical 0 open, Important 0 open, Minor 0 new. Turn 1 had
+rejected the first remediation for one residual C-2 and one residual I-2; those
+findings were fixed with new RED/GREEN evidence before this acceptance. The six
+previously deferred Minor items remain tracked and unchanged. Withdrawn I-1 and
+the M-1 held-lock rationale remain withdrawn.
+
+**Authority:** the user's explicit go-ahead for a focused local fix after the
+C-1/C-2/I-2 explanation, under the standing rule "do not ask again, go allways
+with your recommanded option". No authority to merge to `main` was inferred.
+
+1. **Logout (C-1):** cookie expiration and native `session_destroy()` results are
+   checked and retained as path-free reasons. Request data is cleared only after
+   successful destruction, so failed destruction cannot write cleared logout data
+   during automatic teardown. `SessionLogoutException` is contained inside the
+   session boundary as localized 503 `session.logout_failed` with FAILED/UNKNOWN
+   telemetry, never a 200 confirmation or COMPLETE response. Normal logout remains
+   covered by control tests.
+2. **Request bodies (C-2):** Content-Length is strictly parsed and checked against
+   available raw bytes; Transfer-Encoding/Content-Length conflicts fail closed.
+   Streamed max+1 enforcement remains authoritative where raw bytes exist. Every
+   raw-empty request with parsed fields/files and every raw-empty multipart request
+   is rejected with 413 `http.body_too_large` / `raw_body_unavailable`; only a
+   genuinely empty non-multipart request with consistent zero/absent framing may
+   proceed. More specific declared overflow and mismatch reasons remain distinct.
+   An untrusted length never substitutes for unavailable raw bytes. No current
+   production form requires multipart; future multipart needs a separately reviewed
+   bounded parser. `config/host/php.ini` is a template, not deployment evidence.
+3. **Rollback absence (I-2):** a bounded one-byte read replaces unconditional
+   `is_file === false` success. Proven absence requires exactly one native
+   `E_WARNING`, an entirely anchored `file_get_contents` operation/reason message,
+   and a matching call frame whose first argument is the identical path. Silent
+   false, wrong level/operation/path, missing arguments, multiple or unrecognized/
+   localized diagnostics, readable files, and exceptions remain UNKNOWN. Warning
+   text and trace arguments are never logged. The operation replaces the final
+   `is_file` reserve at equal cost, leaving the reserve total unchanged.
+4. **Evidence:** five remediation commits are `07a3e615`, `718038d5`, `0c022f75`,
+   `3098d6b9`, and `1644c073`. Final-content full suite: **220 tests / 3972
+   assertions, exit 0, stderr 0**. Fresh C-2 real-SAPI evidence at `1644c073`
+   covers 8M application responses and 64K native host rejection, exact field/file
+   boundaries, valid-CSRF logout, and upload cleanup. C-1 real-SAPI control/fault
+   evidence was captured at `0c022f75` and is labeled with that HEAD, not silently
+   reattributed to `1644c073`. Evidence is PHP 8.6.1 loopback `cli-server` with
+   manual cookie replay, not browser/Apache/PHP 8.3/ALL-INKL proof.
+5. **Publication and open gates:** the reviewed candidate at `1644c073` was pushed
+   to `feat/milestone-2-initial-usable-application`; live `main` remained
+   `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Native 64K `cli-server` 413 responses
+   have zero application admission and no application security headers; that gate
+   remains open. PHP 8.3, Apache/production SAPI, deployed host limits, real
+   browsers/cookies, ALL-INKL, measured memory/pre-SAPI allocation and host-wide
+   exhaustion, genuine omitted/false/duplicate/conflicting lengths and streamed
+   chunks, simultaneous real-native failures, other filesystems/locales/warning
+   formats, and independent external reviews also remain open. Task 2 and M4 are
+   not automatically started by this remediation acceptance.
+
 ## Review rulings log
 
 M1 was executed task-by-task under review; review and dispatch decisions were recorded

@@ -5,22 +5,52 @@
 ## Scope and honest current status
 
 This draft covers every threat bullet in `MasterImplementationPrompt.md` section 58 and
-uses the planned controls in master design section 9. **M1 implements none of these
-web, session, database, rate-limiting, export, or infrastructure controls yet**; M1 is a
-financial/test foundation only. Session and database controls arrive in M3, with rate
-limiting introduced for relevant M3 flows and verified/hardened in M8. Earlier UI and
-report milestones must implement their relevant controls when those surfaces are added,
-not wait until M8.
+uses the planned controls in master design section 9. The register below is the
+**historical M1 baseline**: at that baseline none of these web, session, database,
+rate-limiting, export, or infrastructure controls was implemented. The current M2
+feature branch has a separately described Task 1 remediation candidate; the historical
+“None (M1)” cells must not be read as its current status. Session and database controls
+arrive in M3, with rate limiting introduced for relevant M3 flows and verified/hardened
+in M8. Earlier UI and report milestones must implement their relevant controls when
+those surfaces are added, not wait until M8.
 
 The target is relevant OWASP ASVS Level 2 requirements without claiming certification.
 Application-layer mitigation is not network-level DDoS protection; no hosting-provider
 capability is claimed without independent confirmation.
 
-## Threat register
+## M2 Task 1 remediation candidate — feature branch only
 
-“None (M1)” below means no implemented control beyond this foundation and its documentation.
+At code HEAD `1644c0738ddfc8f803b1bbd01c7cb58e0734059c`, independent review returned
+**ACCEPT REMEDIATION** with 0 Critical, 0 Important, and 0 new Minor findings. This is
+not whole-Task-1, whole-M2, M8, M9, or `main` acceptance; six older Minor items remain
+deferred and the whole-Task-1/documentation review is pending.
 
-| Threat | Planned controls (master design §9) | Current status | Implementation / verification owner |
+The remediation delta is:
+
+- checked cookie/native logout destruction with contained localized 503 failure rather
+  than false confirmation;
+- fail-closed Content-Length/Transfer-Encoding and raw-versus-parsed request-body
+  accounting, including rejection of unproven raw-empty parsed or multipart input;
+- bounded rollback-absence proof requiring a matching native diagnostic and call path,
+  with all unproven cases retained as UNKNOWN.
+
+The candidate full suite passed **220 tests / 3972 assertions** on local PHP 8.6.1.
+Fresh C-2 loopback `cli-server` probes passed at `1644c073`; C-1 control/fault probes
+were captured at `0c022f75` and are not reattributed to the later HEAD. These are not
+real-browser, Apache/production-SAPI, PHP 8.3, or ALL-INKL evidence. In particular,
+native 64K `cli-server` rejection occurred before application admission and without
+application security headers; that gate, deployed host limits, measured pre-SAPI
+resource use, genuine streamed/ambiguous framing, other diagnostic environments, and
+independent external reviews remain open. `config/host/php.ini` is a template, not
+deployment evidence. This section records a remediation delta, not a completed
+threat-by-threat M8 reassessment.
+
+## Historical M1 threat register
+
+“None (M1)” below means no implemented control beyond the M1 foundation and its
+documentation at that historical baseline.
+
+| Threat | Planned controls (master design §9) | M1 baseline status | Implementation / verification owner |
 |---|---|---|---|
 | Recovery credential guessing | Generate 256-bit random recovery IDs; store only keyed HMAC-SHA-256 digests; per-client, per-session, endpoint and global recovery-attempt limits; early rejection with 429/`Retry-After`; do not trust arbitrary forwarding headers. | None (M1) | M3 implement; M8 verify |
 | Recovery credential theft | HTTPS POST recovery only; keep credentials out of URLs, logs, referrers, reports and localStorage; `Cache-Control: no-store`; secure cookies; explicit close/deletion and retention controls. | None (M1) | M3 implement; M8 verify |
