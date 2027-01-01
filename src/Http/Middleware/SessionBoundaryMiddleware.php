@@ -187,9 +187,26 @@ final class SessionBoundaryMiddleware
             return $this->saturated($primaryReason, $telemetry, $releaseReason, $releaseReasons);
         }
 
-        // Working-state validation is read-only and runs BEFORE expiry can
-        // update Task 1 activity. Rejection is not COMPLETE and never reaches
-        // CSRF scope or the controller; no rollback mutation is attempted.
+        // First perform fresh/corrupt/future/expired cleanup WITHOUT touching
+        // activity for a valid unexpired session. Expiry therefore takes
+        // precedence over working-state validation and cannot be blocked by it.
+        try {
+            $this->sessions->enforceExpiry(false);
+        } catch (\Throwable) {
+            return $this->rollbackResponse(
+                $budget,
+                'io_expiry',
+                is_array($result) ? $result : $this->telemetry($budget, 'io_expiry', 1),
+                $presented,
+                $started,
+                null,
+                []
+            );
+        }
+
+        // Validate surviving unexpired state before any activity touch, CSRF
+        // scope, or controller. Rejection preserves Task 1 timestamps and is
+        // not COMPLETE; no rollback mutation is attempted.
         if ($this->preExpiryGuard !== null) {
             try {
                 ($this->preExpiryGuard)($request);
@@ -200,11 +217,10 @@ final class SessionBoundaryMiddleware
             }
         }
 
-        // Expiry is intentionally after checked release and before CSRF scope.
-        // Its failure uses the amended post-start taxonomy and never reaches
-        // the downstream controller.
+        // Recheck the inclusive boundaries, then perform the legacy activity
+        // touch only after the guard. Failures retain the post-start taxonomy.
         try {
-            $this->sessions->enforceExpiry();
+            $this->sessions->touchActivity();
         } catch (\Throwable) {
             return $this->rollbackResponse(
                 $budget,

@@ -42,11 +42,13 @@ final class SessionMiddleware
     }
 
     /**
-     * Enforce idle/absolute expiry without invoking downstream code. The
-     * admitted boundary calls this separately so an expiry failure can be
-     * contained and rolled back before CSRF scope or controller execution.
+     * Enforce idle/absolute expiry without invoking downstream code. With
+     * $touchActivity=false, fresh/corrupt/future/expired cleanup still runs but
+     * a valid unexpired session keeps its previous last_activity timestamp.
+     * The admitted boundary uses that mode before its working-state guard so
+     * expiry failure can be contained before CSRF scope or controller execution.
      */
-    public function enforceExpiry(): void
+    public function enforceExpiry(bool $touchActivity = true): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
             throw new \LogicException('SessionMiddleware requires an active session; SessionConfig::apply() must run first');
@@ -74,9 +76,21 @@ final class SessionMiddleware
             // Expired (inclusive boundary): discard all server-side state and
             // regenerate the id so a stale cookie can never resurrect data.
             $this->discardAndRegenerate($now);
-        } else {
+        } elseif ($touchActivity) {
             $_SESSION['last_activity'] = $now;
         }
+    }
+
+    /**
+     * Recheck inclusive boundaries after working-state validation, then touch
+     * activity only for a valid unexpired session. Direct legacy callers of
+     * enforceExpiry() retain the default cleanup-plus-touch behavior.
+     *
+     * @internal Called by the admitted session boundary after its guard.
+     */
+    public function touchActivity(): void
+    {
+        $this->enforceExpiry();
     }
 
     /**

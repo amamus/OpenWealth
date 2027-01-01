@@ -708,6 +708,25 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testIdleExpiredCorruptStateIsRegeneratedBeforeValidation(): void
+    {
+        $this->assertExpiredCorruptStateIsRegenerated([
+            'nested_key' => 'idle_expired_corrupt',
+            'nested_value' => 'private-canary',
+            'last_activity' => time() - 1800,
+        ]);
+    }
+
+    public function testAbsoluteExpiredCorruptStateIsRegeneratedBeforeValidation(): void
+    {
+        $this->assertExpiredCorruptStateIsRegenerated([
+            'top_level_key' => 'absolute_expired_corrupt',
+            'top_level_value' => 'private-canary',
+            'created_at' => time() - 28800,
+            'last_activity' => time(),
+        ]);
+    }
+
     public function testPreExistingUnknownTopLevelKeyIsRejectedBeforeExpiryMutation(): void
     {
         $this->assertStoreApi();
@@ -1304,6 +1323,38 @@ final class WorkingStateTest extends TestCase
         ]);
         $this->assertSame(1, $out['revision'] ?? null, 'isolated setup must commit revision 1');
         return $json;
+    }
+
+    /** @param array<string, mixed> $inject */
+    private function assertExpiredCorruptStateIsRegenerated(array $inject): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $seed = $this->request($env, $jar, 'POST', '/working-state/seed', [], [
+                'inject' => $inject,
+            ]);
+            $this->assertSame(200, $seed['httpStatus'] ?? null, 'corrupt fixture must be persisted before the probe');
+
+            $out = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ]);
+            $this->assertSame(200, $out['httpStatus'] ?? null, 'expiry cleanup must precede corrupt-state validation');
+            $this->assertSame(null, $out['_category'] ?? null, 'fresh replacement state must not retain the corruption category');
+            $this->assertSame(0, $out['revision'] ?? null, 'expired snapshot revision must not resurrect');
+            $this->assertSame(null, $out['mode'] ?? null, 'fresh replacement has no mode');
+            $this->assertFalse($out['snapshotPresent'] ?? true, 'expired canonical bytes must not resurrect');
+            $this->assertTrue($out['idRegenerated'] ?? false, 'expired corrupt state must regenerate the native id');
+            $this->assertFalse($out['presentedIdAccepted'] ?? true, 'retired cookie must not be adopted');
+            $this->assertSame(0, $out['retiredSessionFileCount'] ?? null, 'old native file must be destroyed');
+            $this->assertTrue($out['retiredCookieRejected'] ?? false);
+            $this->assertSame(1, $out['sessionFileCount'] ?? null, 'only the fresh replacement file may remain');
+            $this->assertSame(0, $out['backupCount'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
     }
 
     private function validator(): InputSnapshotValidator

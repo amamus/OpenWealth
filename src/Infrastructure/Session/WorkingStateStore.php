@@ -192,11 +192,12 @@ final class WorkingStateStore
     }
 
     /**
-     * Read-only validation for the Task 1 boundary after native start but
-     * BEFORE expiry/activity mutation and before CSRF request scope. Every
-     * present snapshot still undergoes the full bounded canonical read.
+     * Read-only validation after native start and expiry cleanup, but BEFORE
+     * activity touch, CSRF request scope, or controller execution. Every
+     * surviving snapshot still undergoes the full bounded canonical read.
      *
-     * @internal Called only by the composed pre-expiry boundary guard.
+     * @internal Called only by the composed boundary guard; the historical
+     * method name is retained for composition compatibility.
      */
     public function validateBeforeExpiry(): void
     {
