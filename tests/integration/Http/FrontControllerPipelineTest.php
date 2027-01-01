@@ -1543,6 +1543,58 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    public function testOuterCompositionErrorUsesHeaderLocaleWithoutSession(): void
+    {
+        try {
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => [
+                    'session' => ['storage_path' => $this->tempDir()],
+                    'workload' => ['storage_path' => $this->tempDir()],
+                ],
+                'server' => $this->server('GET', '/', ['HTTP_ACCEPT_LANGUAGE' => 'en-GB']),
+            ]);
+
+            $this->assertNull($out['threw'], json_encode($out['threw']));
+            $this->assertSame(500, $out['status']);
+            $this->assertTrue(str_contains($out['body'], 'An error occurred'), 'outer error must use the request header locale');
+            $this->assertTrue(str_contains($out['body'], 'The request could not be processed'));
+            $this->assertSame(0, $out['session_start_calls']);
+            $this->assertFalse($out['session_active']);
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertFalse(str_contains($out['body'], 'RuntimeException'));
+            $this->assertFalse(str_contains($out['body'], 'hash'));
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testOuterCompositionErrorIgnoresOverCeilingHeaderWithoutSession(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => [
+                    'session' => ['storage_path' => $sessionStorage],
+                    'workload' => ['storage_path' => $this->tempDir()],
+                ],
+                'server' => $this->server('GET', '/', ['HTTP_ACCEPT_LANGUAGE' => str_repeat('de-DE,', 200)]),
+            ]);
+
+            $this->assertNull($out['threw'], json_encode($out['threw']));
+            $this->assertSame(500, $out['status']);
+            $this->assertTrue(str_contains($out['body'], 'Ein Fehler ist aufgetreten'), 'over-ceiling header must fall back to the configured default');
+            $this->assertTrue(str_contains($out['body'], 'Die Anfrage konnte nicht verarbeitet werden'));
+            $this->assertSame(0, $out['session_start_calls']);
+            $this->assertFalse($out['session_active']);
+            $this->assertSame([], glob($sessionStorage . '/sess_*') ?: []);
+            $this->assertSecurityHeaders($out['headers']);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, string> $extra @return array<string, string> */

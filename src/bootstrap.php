@@ -561,7 +561,9 @@ function safeErrorResponse(string $projectRoot, ?array $config, array $server, a
         if (!is_string($locale)) {
             $locale = 'de-DE';
         }
-        $translator = new Translator($locale, $projectRoot . '/translations');
+        $locales = new LocaleNegotiator($locale);
+        $locales->beginRequest($request->header('Accept-Language'));
+        $translator = new Translator($locales, $projectRoot . '/translations');
         $response = (new ErrorController($translator, 500, $projectRoot . '/templates/error.php'))($request);
         return (new SecurityHeadersMiddleware($config))->decorate($response, $request);
     } catch (\Throwable) {
