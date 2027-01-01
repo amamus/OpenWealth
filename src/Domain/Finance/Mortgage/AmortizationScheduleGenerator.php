@@ -79,7 +79,9 @@ final class AmortizationScheduleGenerator
             }
             if ($paymentCents <= $interestCents) {
                 throw new NegativeAmortizationException(
-                    "Payment {$paymentCents} does not cover interest {$interestCents} in month {$month}"
+                    "Payment {$paymentCents} does not cover interest {$interestCents} in month {$month}",
+                    new MortgageFailureEvidence($month, $balance, $interestCents),
+                    $entries
                 );
             }
             $principalPart = $paymentCents - $interestCents;
@@ -112,7 +114,9 @@ final class AmortizationScheduleGenerator
 
             if ($paymentCents <= $interestCents) {
                 throw new NegativeAmortizationException(
-                    "Payment {$paymentCents} does not cover interest {$interestCents} in month {$month}"
+                    "Payment {$paymentCents} does not cover interest {$interestCents} in month {$month}",
+                    new MortgageFailureEvidence($month, $balance, $interestCents),
+                    $entries
                 );
             }
             if ($paymentCents >= $settlement) {

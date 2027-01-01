@@ -6,6 +6,7 @@ namespace OpenWealth\Tests\Unit\Domain\Finance\Mortgage;
 use OpenWealth\Domain\Finance\MonetaryMath;
 use OpenWealth\Domain\Finance\Mortgage\AmortizationScheduleGenerator;
 use OpenWealth\Domain\Finance\Mortgage\MortgageCapacity;
+use OpenWealth\Domain\Finance\Mortgage\MortgageEvidenceLimits;
 use OpenWealth\Tests\Framework\TestCase;
 
 final class MortgageCapacityTest extends TestCase
@@ -124,7 +125,32 @@ final class MortgageCapacityTest extends TestCase
             $this->assertNull($result->payoffMonth);
             $this->assertNull($result->evaluatedThroughMonth);
             $this->assertCount(0, $result->entries);
+            $this->assertSame(10000000, $result->principalCents);
+            $this->assertSame(0.12, $result->annualNominalRate);
+            $this->assertSame($payment, $result->paymentCents);
+            $this->assertSame(1, $result->failure?->month);
+            $this->assertSame(10000000, $result->failure?->openingBalanceCents);
+            $this->assertSame(100000, $result->failure?->interestCents);
         }
+    }
+
+    public function testMonthOneInfeasibleEvidenceDoesNotEmitPhpDeprecations(): void
+    {
+        set_error_handler(
+            static function (int $severity, string $message): never {
+                throw new \ErrorException($message, 0, $severity);
+            }
+        );
+        try {
+            $result = $this->capacity()->evaluateResidual(10000000, 0.12, 50000, 360);
+        } finally {
+            restore_error_handler();
+        }
+
+        $this->assertSame('infeasible', $result->state);
+        $this->assertCount(0, $result->entries);
+        $this->assertSame(1, $result->failure?->month);
+        $this->assertNull($result->evaluatedThroughMonth);
     }
 
     public function testCapacityWithNoFeasiblePositivePrincipalIsNotReportedAsUnknownZero(): void
@@ -263,6 +289,14 @@ final class MortgageCapacityTest extends TestCase
 
     public function testSearchIterationAndHorizonWorkBoundsAreEnforced(): void
     {
+        $this->assertThrows(
+            static fn (): mixed => new MortgageCapacity(
+                new AmortizationScheduleGenerator(),
+                MortgageEvidenceLimits::MAX_TERM_MONTHS + 1,
+                1
+            ),
+            \InvalidArgumentException::class
+        );
         $this->assertThrows(
             fn (): mixed => $this->capacity()->largestPrincipal(100, 0.0, 601),
             \InvalidArgumentException::class

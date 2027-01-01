@@ -306,14 +306,28 @@ It never calls `generate()` to force an adjusted maturity payment at a reporting
 Regular payments remain capped; early payoff returns the actual adjusted final payment
 and first zero-balance month. Positive residual states are `beyond_horizon`; payment at
 or below interest returns `infeasible` with null residual rather than numeric zero.
-Engine `0.3.0` introduced these calculations; `0.3.1` remediates fixation probes and
-result metadata without adding a successor-rate calculation.
+Engine `0.3.0` introduced these calculations; the unpublished local `0.3.1` candidate
+remediates fixation probes, result metadata, and self-contained evidence without adding
+a successor-rate calculation.
 
 Fixation input is limited to whole monthly posting periods, and no posting beyond
 fixation is emitted. A loan repaid within fixation returns `repaid`. A positive residual
 when fixation ends before the requested reporting month returns `fixation_limited` with
 `assumptionRequired=true`. Successor-rate, refinancing, partial-period, and
 special-repayment behavior remain M4 scope rather than an implicit Task 4 assumption.
+
+Every residual result retains its initial principal, nominal rate, configured payment,
+original fixation, exact supported engine version, and schedule entries. Public
+construction recomputes canonical monthly interest and checked accounting identities.
+Regular entries use exactly the configured payment, lie strictly between interest and
+settlement, and leave a positive balance. A final entry equals opening balance plus
+interest, clears the balance, and does not exceed the configured payment. `repaid`
+requires clearance by the effective horizon; `beyond_horizon` must reach the requested
+month; and `fixation_limited` must reach an original fixation shorter than that request.
+Truncated or reclassified entries are rejected. Infeasibility retains the failure month,
+opening balance, and canonical interest and proves `payment <= interest`; month-one
+failure therefore has zero entries but still has affirmative evidence. Failure month is
+not included in `evaluatedThroughMonth`, which describes posted entries only.
 
 `largestPrincipal()` uses the checked upper bound `U = min(payment × term, policy cap,
 MonetaryMath::MAX_CENTS)`. The product is guarded with integer division before multiply.
@@ -337,19 +351,41 @@ no successor assumption. Policy takes deterministic precedence if both caps bind
 unrepaid upper probe remains `fixation_limited`; no natural-bound `optimal` branch or
 fabricated beyond-fixation next-cent evaluation exists.
 
-The default horizon is 600 months and at most 64 candidate evaluations, including both
-fixation probes, are allowed; configured `term × iteration` work is capped at 1,000,000
-postings. `searchIterations` counts actual evaluations. `evaluatedThroughMonth` is the
-maximum month in actual entries across every evaluation, including discarded binary-
-search candidates; it is not a claim that every candidate reached that month, and null
-means no evaluation retained an entry. `MortgageCapacityResult` enforces state-specific evidence:
-caps require a repaid proven maximum, `optimal` requires an actual failed next-cent
-evaluation, `infeasible` requires failed one-cent evidence, and `fixation_limited`
-requires real probe metadata with no maximum or next-cent claim. Reference checks include
-zero-rate capacity `9999999` with next-cent residual `1`, positive-rate capacity `9901`
-with next cent `9902` and residual `1`, early payoff month `2`/final payment `40000`,
-and the 12-month residual `88436194` cents. The automated PHP/Decimal comparison recorded
-exact delta `0` on local PHP 8.6.1; the section-2 tolerance remains for other runtimes.
+Every completed candidate evaluation is retained in an ordered log, including discarded
+binary-search candidates and duplicate evaluations. A `middle === 0` correction consumes
+no candidate; full-term infeasibility evaluates one cent again; and fixation with `U = 1`
+reuses the minimum probe. `MortgageCapacityResult` retains the complete rate, payment,
+term, original fixation, policy-cap, and exact engine-version scenario. It recomputes the
+guarded upper bound and replays the deterministic search, deriving the state, best/next
+evaluation object identity, iteration count, maximum evaluated month, and assumption
+metadata. Missing, extra, reordered, detached, or different-scenario evidence is rejected.
+Original fixation is passed through even when it is at least the term. The next-cent
+addition is checked, and `optimal` cannot be constructed at the monetary envelope. This proves a
+mathematically valid schedule/search path, not physical execution.
+
+`searchIterations` counts actual completed evaluations. `evaluatedThroughMonth` is the
+maximum entry-derived month across every logged evaluation, including discarded
+candidates; it is not a claim that every candidate reached that month, and null means no
+evaluation retained an entry. Caps require a repaid proven maximum, `optimal` an actual
+failed next-cent evaluation, `infeasible` failed one-cent evidence, and `fixation_limited`
+the retained minimum and any required upper probe without a maximum/next-cent claim.
+
+The default configured horizon is 600 months with at most 64 candidates. The absolute
+evidence horizon is `floor(1_000_000 / (64 × 2)) = 7_812` months, applied to the effective
+horizon `min(requested month, original fixation)`; longer original fixation metadata does
+not increase work. Retained entries plus a failure marker may not exceed that effective
+horizon. Candidate count is checked before iteration, and aggregate retained entries plus
+failure markers are checked before replay. The 1,000,000 limit covers canonical
+interest/posting calculations for **both generation and verification** (the factor two),
+including failure interest once in each pass. Identity checks, comparisons, and replay
+arithmetic are additional constant-factor work and are not included in that exact operation
+count. Configured service bounds use division guards rather than overflowing products.
+
+Reference checks include zero-rate capacity `9999999` with next-cent residual `1`,
+positive-rate capacity `9901` with next cent `9902` and residual `1`, early payoff month
+`2`/final payment `40000`, and the 12-month residual `88436194` cents. The automated
+PHP/Decimal comparison recorded exact delta `0` on local PHP 8.6.1; the section-2
+tolerance remains for other runtimes.
 
 ## 12. Canonical snapshot JSON boundary
 

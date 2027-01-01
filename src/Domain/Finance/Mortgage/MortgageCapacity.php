@@ -9,18 +9,26 @@ use OpenWealth\Domain\Finance\MonetaryMath;
 /** Capped-payment residual evaluation and bounded integer-principal capacity search. */
 final class MortgageCapacity
 {
-    private const MAX_TOTAL_POSTINGS = 1_000_000;
-
     public function __construct(
         private readonly AmortizationScheduleGenerator $generator,
         private readonly int $maxTermMonths = 600,
         private readonly int $maxSearchIterations = 64,
     ) {
-        if ($maxTermMonths <= 0 || $maxSearchIterations <= 0 || $maxSearchIterations > 64) {
+        if (
+            $maxTermMonths <= 0
+            || $maxTermMonths > MortgageEvidenceLimits::MAX_TERM_MONTHS
+            || $maxSearchIterations <= 0
+            || $maxSearchIterations > MortgageEvidenceLimits::MAX_CANDIDATES
+        ) {
             throw new \InvalidArgumentException('Invalid mortgage capacity work bounds');
         }
-        if ($maxTermMonths > intdiv(self::MAX_TOTAL_POSTINGS, $maxSearchIterations)) {
-            throw new \InvalidArgumentException('Mortgage capacity work bound is too large');
+        if (
+            $maxTermMonths > intdiv(
+                MortgageEvidenceLimits::MAX_TOTAL_POSTING_CALCULATIONS,
+                2 * $maxSearchIterations
+            )
+        ) {
+            throw new \InvalidArgumentException('Mortgage capacity generation and verification work bound is too large');
         }
     }
 
@@ -49,17 +57,27 @@ final class MortgageCapacity
                 $paymentCents,
                 $horizon
             );
-        } catch (NegativeAmortizationException) {
+        } catch (NegativeAmortizationException $error) {
+            $entries = $error->entries;
+            $last = $entries === [] ? null : $entries[array_key_last($entries)];
+            if ($last !== null && !$last instanceof AmortizationEntry) {
+                throw new \RuntimeException('Mortgage failure evidence contains an invalid entry');
+            }
             return new MortgageResidualResult(
                 state: 'infeasible',
                 residualCents: null,
                 payoffMonth: null,
                 finalPaymentCents: null,
                 requestedMonth: $reportingMonth,
-                evaluatedThroughMonth: null,
+                evaluatedThroughMonth: $last?->month,
                 assumptionRequired: false,
-                entries: [],
+                entries: $entries,
                 engineVersion: EngineVersion::VERSION,
+                principalCents: $principalCents,
+                annualNominalRate: $annualNominalRate,
+                paymentCents: $paymentCents,
+                fixationMonths: $fixationMonths,
+                failure: $error->failure,
             );
         }
 
@@ -78,6 +96,11 @@ final class MortgageCapacity
                 assumptionRequired: false,
                 entries: $entries,
                 engineVersion: EngineVersion::VERSION,
+                principalCents: $principalCents,
+                annualNominalRate: $annualNominalRate,
+                paymentCents: $paymentCents,
+                fixationMonths: $fixationMonths,
+                failure: null,
             );
         }
 
@@ -92,6 +115,11 @@ final class MortgageCapacity
             assumptionRequired: $fixationLimited,
             entries: $entries,
             engineVersion: EngineVersion::VERSION,
+            principalCents: $principalCents,
+            annualNominalRate: $annualNominalRate,
+            paymentCents: $paymentCents,
+            fixationMonths: $fixationMonths,
+            failure: null,
         );
     }
 
@@ -118,6 +146,7 @@ final class MortgageCapacity
         }
         $iterations = 0;
         $evaluatedThroughMonth = null;
+        $candidates = [];
 
         // No capped-payment schedule can repay more than payment * term in principal.
         $productExceedsEnvelope = $termMonths > intdiv(MonetaryMath::MAX_CENTS, $paymentCents);
@@ -138,6 +167,7 @@ final class MortgageCapacity
                 $termMonths,
                 $iterations,
                 $evaluatedThroughMonth,
+                $candidates,
                 $fixationMonths
             );
             if ($minimumEvaluation->state === 'infeasible') {
@@ -152,6 +182,12 @@ final class MortgageCapacity
                     evaluatedThroughMonth: $evaluatedThroughMonth,
                     assumptionRequired: false,
                     engineVersion: EngineVersion::VERSION,
+                    annualNominalRate: $annualNominalRate,
+                    paymentCents: $paymentCents,
+                    termMonths: $termMonths,
+                    fixationMonths: $fixationMonths,
+                    policyCapCents: $policyCapCents,
+                    candidates: $candidates,
                 );
             }
 
@@ -166,6 +202,7 @@ final class MortgageCapacity
                         $termMonths,
                         $iterations,
                         $evaluatedThroughMonth,
+                        $candidates,
                         $fixationMonths
                     );
             }
@@ -189,6 +226,12 @@ final class MortgageCapacity
                     evaluatedThroughMonth: $evaluatedThroughMonth,
                     assumptionRequired: false,
                     engineVersion: EngineVersion::VERSION,
+                    annualNominalRate: $annualNominalRate,
+                    paymentCents: $paymentCents,
+                    termMonths: $termMonths,
+                    fixationMonths: $fixationMonths,
+                    policyCapCents: $policyCapCents,
+                    candidates: $candidates,
                 );
             }
 
@@ -203,6 +246,12 @@ final class MortgageCapacity
                 evaluatedThroughMonth: $evaluatedThroughMonth,
                 assumptionRequired: true,
                 engineVersion: EngineVersion::VERSION,
+                annualNominalRate: $annualNominalRate,
+                paymentCents: $paymentCents,
+                termMonths: $termMonths,
+                fixationMonths: $fixationMonths,
+                policyCapCents: $policyCapCents,
+                candidates: $candidates,
             );
         }
 
@@ -222,7 +271,9 @@ final class MortgageCapacity
                 $paymentCents,
                 $termMonths,
                 $iterations,
-                $evaluatedThroughMonth
+                $evaluatedThroughMonth,
+                $candidates,
+                $fixationMonths
             );
             if ($evaluation->state === 'repaid') {
                 $best = $middle;
@@ -244,9 +295,11 @@ final class MortgageCapacity
                 $paymentCents,
                 $termMonths,
                 $iterations,
-                $evaluatedThroughMonth
+                $evaluatedThroughMonth,
+                $candidates,
+                $fixationMonths
             );
-            if ($nextEvaluation->state === 'repaid') {
+            if ($nextEvaluation->state === 'repaid' || $nextEvaluation->assumptionRequired) {
                 throw new \RuntimeException('Capacity search invariant failed at one cent');
             }
         } elseif ($policyCapCents !== null && $best === $policyCapCents) {
@@ -255,16 +308,18 @@ final class MortgageCapacity
             $state = 'envelope_capped';
         } else {
             $state = 'optimal';
-            $nextPrincipal = $best + 1;
+            $nextPrincipal = MonetaryMath::add($best, 1);
             $nextEvaluation = $this->evaluateCandidate(
                 $nextPrincipal,
                 $annualNominalRate,
                 $paymentCents,
                 $termMonths,
                 $iterations,
-                $evaluatedThroughMonth
+                $evaluatedThroughMonth,
+                $candidates,
+                $fixationMonths
             );
-            if ($nextEvaluation->state === 'repaid') {
+            if ($nextEvaluation->state === 'repaid' || $nextEvaluation->assumptionRequired) {
                 throw new \RuntimeException('Capacity search invariant failed at the next cent');
             }
         }
@@ -280,9 +335,16 @@ final class MortgageCapacity
             evaluatedThroughMonth: $evaluatedThroughMonth,
             assumptionRequired: false,
             engineVersion: EngineVersion::VERSION,
+            annualNominalRate: $annualNominalRate,
+            paymentCents: $paymentCents,
+            termMonths: $termMonths,
+            fixationMonths: $fixationMonths,
+            policyCapCents: $policyCapCents,
+            candidates: $candidates,
         );
     }
 
+    /** @param list<MortgageCapacityCandidate> $candidates */
     private function evaluateCandidate(
         int $principalCents,
         float $annualNominalRate,
@@ -290,6 +352,7 @@ final class MortgageCapacity
         int $termMonths,
         int &$iterations,
         ?int &$evaluatedThroughMonth,
+        array &$candidates,
         ?int $fixationMonths = null,
     ): MortgageResidualResult {
         if ($iterations >= $this->maxSearchIterations) {
@@ -303,10 +366,12 @@ final class MortgageCapacity
             $termMonths,
             $fixationMonths
         );
-        foreach ($evaluation->entries as $entry) {
-            if ($evaluatedThroughMonth === null || $entry->month > $evaluatedThroughMonth) {
-                $evaluatedThroughMonth = $entry->month;
-            }
+        $candidates[] = new MortgageCapacityCandidate($principalCents, $evaluation);
+        if (
+            $evaluation->evaluatedThroughMonth !== null
+            && ($evaluatedThroughMonth === null || $evaluation->evaluatedThroughMonth > $evaluatedThroughMonth)
+        ) {
+            $evaluatedThroughMonth = $evaluation->evaluatedThroughMonth;
         }
         return $evaluation;
     }

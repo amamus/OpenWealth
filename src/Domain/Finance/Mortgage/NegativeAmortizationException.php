@@ -9,4 +9,12 @@ namespace OpenWealth\Domain\Finance\Mortgage;
  */
 final class NegativeAmortizationException extends \RuntimeException
 {
+    /** @param list<AmortizationEntry> $entries */
+    public function __construct(
+        string $message,
+        public readonly MortgageFailureEvidence $failure,
+        public readonly array $entries,
+    ) {
+        parent::__construct($message);
+    }
 }

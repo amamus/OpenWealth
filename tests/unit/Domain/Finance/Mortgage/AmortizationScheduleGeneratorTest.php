@@ -63,10 +63,15 @@ final class AmortizationScheduleGeneratorTest extends TestCase
         $generator = new AmortizationScheduleGenerator();
         // EUR 100,000 at 12% nominal: month-1 interest is EUR 1,000; a EUR 500
         // payment does not cover interest -> negative amortisation must be detected.
-        $this->assertThrows(
-            static fn() => $generator->generateWithPayment(10000000, 0.12, 50000, 360),
-            NegativeAmortizationException::class
-        );
+        try {
+            $generator->generateWithPayment(10000000, 0.12, 50000, 360);
+            $this->fail('Negative amortisation was accepted');
+        } catch (NegativeAmortizationException $error) {
+            $this->assertSame(1, $error->failure->month);
+            $this->assertSame(10000000, $error->failure->openingBalanceCents);
+            $this->assertSame(100000, $error->failure->interestCents);
+            $this->assertCount(0, $error->entries);
+        }
     }
 
     public function testGenerateWithPaymentReportsResidualDebtAtSelectedDate(): void
