@@ -121,6 +121,33 @@ final class RequestLimitMiddlewareTest extends TestCase
         $this->assertSame(1, $calls);
     }
 
+    /**
+     * Fix round 1 (Important 8): with a translator wired, rejections carry the
+     * localized equivalent message from the external dictionaries alongside
+     * the stable technical code; without one they stay code-only.
+     */
+    public function testRejectionsCarryLocalizedMessagesWhenATranslatorIsWired(): void
+    {
+        $root = dirname(__DIR__, 3);
+        $translator = new \OpenWealth\Infrastructure\I18n\Translator('de-DE', $root . '/translations');
+        $middleware = new RequestLimitMiddleware($this->config(100, 32), $translator);
+        $calls = 0;
+        $next = $this->spy($calls);
+
+        $response = $middleware->handle($this->jsonRequest(str_repeat('x', 101)), $next);
+        $decoded = json_decode($response->body(), true);
+        $this->assertSame(413, $response->status());
+        $this->assertSame('http.body_too_large', $decoded['error']['code'] ?? null, 'the technical code must stay stable');
+        $this->assertSame($translator->trans('http.body_too_large'), $decoded['error']['message'] ?? null, 'the localized message must come from the external dictionary');
+        $this->assertSame(0, $calls);
+
+        // Without a translator the response stays code-only.
+        $plain = new RequestLimitMiddleware($this->config(100, 32));
+        $response = $plain->handle($this->jsonRequest(str_repeat('x', 101)), $next);
+        $decoded = json_decode($response->body(), true);
+        $this->assertSame(['error' => ['code' => 'http.body_too_large']], $decoded, 'no translator must mean code-only');
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, mixed> $http */

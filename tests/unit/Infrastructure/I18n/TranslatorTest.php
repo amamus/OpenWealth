@@ -33,6 +33,46 @@ final class TranslatorTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 1 (Important 8): every client-facing technical error code must
+     * have an equivalent, non-empty external dictionary entry in BOTH locales,
+     * so the localized-message rendering never falls back to code-only output
+     * in practice. The codes themselves remain stable machine identifiers.
+     */
+    public function testEveryClientFacingErrorCodeHasEquivalentDeAndEnEntries(): void
+    {
+        $dir = dirname(__DIR__, 4) . '/translations';
+        $de = new Translator('de-DE', $dir);
+        $en = new Translator('en-GB', $dir);
+
+        $codes = [
+            'csrf.token_missing',
+            'csrf.token_invalid',
+            'http.body_too_large',
+            'http.json_depth_exceeded',
+            'http.invalid_json',
+            'http.not_found',
+            'http.method_not_allowed',
+            'workload.invalid_calculation',
+            'workload.too_many_scenarios',
+            'workload.term_out_of_range',
+            'workload.rate_out_of_range',
+            'workload.amount_out_of_range',
+            'workload.invalid_date',
+            'workload.too_many_items',
+            'workload.work_exceeded',
+            'workload.rate_exceeded',
+            'workload.capacity_exceeded',
+        ];
+        foreach ($codes as $code) {
+            $deText = $de->trans($code);
+            $enText = $en->trans($code);
+            $this->assertTrue($deText !== '', "de dictionary must carry {$code}");
+            $this->assertTrue($enText !== '', "en dictionary must carry {$code}");
+            $this->assertTrue($deText !== $enText, "de/en texts for {$code} must be equivalent translations, not the same string");
+        }
+    }
+
     public function testMissingKeyFailsLoudly(): void
     {
         $translator = new Translator('de-DE', dirname(__DIR__, 4) . '/translations');

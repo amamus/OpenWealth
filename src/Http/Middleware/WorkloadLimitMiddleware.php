@@ -7,6 +7,7 @@ use OpenWealth\Domain\Finance\MonetaryMath;
 use OpenWealth\Http\ErrorResponse;
 use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
+use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
 
 /**
@@ -59,6 +60,7 @@ final class WorkloadLimitMiddleware
     private readonly array $trustedProxies;
     /** @var list<string> */
     private readonly array $nonCalculationPaths;
+    private readonly ?Translator $translator;
 
     /** @param array<string, mixed> $config full application config (uses the 'workload' section) */
     public function __construct(array $config, private readonly WorkloadCounterStore $store)
@@ -112,22 +114,33 @@ final class WorkloadLimitMiddleware
             }
         }
         $this->nonCalculationPaths = array_values($nonCalculation);
+
+        // Optional translator for localized rejection messages (fix round 1,
+        // Important 8). The constructor signature is controller-pinned to
+        // (array $config, WorkloadCounterStore), so the translator arrives
+        // through the reserved '_translator' config key, wired by the
+        // composition root. Absent means code-only responses.
+        $translator = $config['_translator'] ?? null;
+        if ($translator !== null && !$translator instanceof Translator) {
+            throw new \InvalidArgumentException("the reserved '_translator' config key must hold a Translator instance");
+        }
+        $this->translator = $translator;
     }
 
     public function handle(Request $request, callable $next): Response
     {
         $violation = $this->validateWorkload($request);
         if ($violation !== null) {
-            return ErrorResponse::withCode(422, $violation);
+            return ErrorResponse::localized(422, $violation, $this->translator);
         }
 
         $clientKey = hash_hmac('sha256', $this->clientAddress($request), $this->clientHashKey);
         $decision = $this->store->consume($clientKey, time());
         if ($decision->capacityExceeded()) {
-            return ErrorResponse::withCode(503, 'workload.capacity_exceeded');
+            return ErrorResponse::localized(503, 'workload.capacity_exceeded', $this->translator);
         }
         if (!$decision->allowed()) {
-            return ErrorResponse::withCode(429, 'workload.rate_exceeded', [
+            return ErrorResponse::localized(429, 'workload.rate_exceeded', $this->translator, [
                 'Retry-After' => (string)max(1, $decision->retryAfterSeconds()),
             ]);
         }

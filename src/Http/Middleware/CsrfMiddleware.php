@@ -6,6 +6,7 @@ namespace OpenWealth\Http\Middleware;
 use OpenWealth\Http\ErrorResponse;
 use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
+use OpenWealth\Infrastructure\I18n\Translator;
 
 /**
  * Session-bound CSRF protection (M2 Task 1; prompt §58).
@@ -26,6 +27,15 @@ final class CsrfMiddleware
     private const SESSION_KEY = 'csrf_token';
     private const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
+    /**
+     * @param Translator|null $translator optional; when wired, rejections
+     *        carry the localized dictionary message alongside the stable code
+     *        (fix round 1, Important 8)
+     */
+    public function __construct(private readonly ?Translator $translator = null)
+    {
+    }
+
     public function handle(Request $request, callable $next): Response
     {
         $rejection = $this->validate($request);
@@ -45,10 +55,10 @@ final class CsrfMiddleware
         $token = $this->token();
         $provided = $request->header('X-CSRF-Token') ?? $this->bodyToken($request);
         if (!is_string($provided) || $provided === '') {
-            return ErrorResponse::withCode(403, 'csrf.token_missing');
+            return ErrorResponse::localized(403, 'csrf.token_missing', $this->translator);
         }
         if (!hash_equals($token, $provided)) {
-            return ErrorResponse::withCode(403, 'csrf.token_invalid');
+            return ErrorResponse::localized(403, 'csrf.token_invalid', $this->translator);
         }
         return null;
     }

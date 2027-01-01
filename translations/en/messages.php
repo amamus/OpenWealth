@@ -17,4 +17,25 @@ return [
     'route.home.title' => 'OpenWealth – Private financial planning',
     'route.home.heading' => 'Welcome to OpenWealth',
     'route.logout.confirmation' => 'You have been signed out. Your session data has been deleted.',
+    // Client-facing rejection messages, keyed by their stable technical
+    // codes (fix round 1, Important 8). Equivalent de-DE entries exist in
+    // translations/de/messages.php; coverage is regression-pinned by
+    // TranslatorTest::testEveryClientFacingErrorCodeHasEquivalentDeAndEnEntries.
+    'csrf.token_missing' => 'Your session token is missing. Please reload the page and try again.',
+    'csrf.token_invalid' => 'Your session token is invalid. Please reload the page and try again.',
+    'http.body_too_large' => 'The request is too large.',
+    'http.json_depth_exceeded' => 'The request is nested too deeply.',
+    'http.invalid_json' => 'The request contains invalid JSON.',
+    'http.not_found' => 'The requested page was not found.',
+    'http.method_not_allowed' => 'This method is not allowed for the requested page.',
+    'workload.invalid_calculation' => 'The calculation input is invalid.',
+    'workload.too_many_scenarios' => 'The request contains too many scenarios.',
+    'workload.term_out_of_range' => 'The term is outside the allowed range.',
+    'workload.rate_out_of_range' => 'The rate is outside the allowed range.',
+    'workload.amount_out_of_range' => 'An amount is outside the allowed range.',
+    'workload.invalid_date' => 'A date in the request is invalid.',
+    'workload.too_many_items' => 'The request contains too many items.',
+    'workload.work_exceeded' => 'The requested calculation exceeds the allowed work bound.',
+    'workload.rate_exceeded' => 'Too many requests. Please try again later.',
+    'workload.capacity_exceeded' => 'Request capacity has been reached. Please try again later.',
 ];

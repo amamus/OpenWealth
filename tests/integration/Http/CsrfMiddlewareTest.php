@@ -70,6 +70,56 @@ final class CsrfMiddlewareTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 1 (Important 8): with a translator wired (job locale), CSRF
+     * rejections carry the localized equivalent message from the external
+     * dictionaries alongside the stable technical code — in both locales;
+     * without one they stay code-only.
+     */
+    public function testCsrfRejectionsCarryLocalizedMessages(): void
+    {
+        try {
+            $storage = $this->tempDir();
+            $override = ['session' => ['storage_path' => $storage]];
+            $first = $this->runHarness(['config_override' => $override, 'action' => 'token']);
+            $jar = $first['session_id'];
+            $this->assertTrue($jar !== '');
+
+            foreach (['de-DE' => 'de', 'en-GB' => 'en'] as $locale => $lang) {
+                $missing = $this->runHarness([
+                    'config_override' => $override,
+                    'session_id' => $jar,
+                    'action' => 'validate',
+                    'method' => 'POST',
+                    'locale' => $locale,
+                ]);
+                $this->assertNull($missing['threw']);
+                $this->assertSame(['status' => 403, 'code' => 'csrf.token_missing'], $missing['result'], 'the technical code must stay stable');
+                $this->assertTrue(is_string($missing['message']) && $missing['message'] !== '', "{$locale} rejection must carry a localized message");
+                $translator = new \OpenWealth\Infrastructure\I18n\Translator($locale, dirname(__DIR__, 3) . '/translations');
+                $this->assertSame($translator->trans('csrf.token_missing'), $missing['message'], "the message must come from the external {$lang} dictionary");
+
+                $invalid = $this->runHarness([
+                    'config_override' => $override,
+                    'session_id' => $jar,
+                    'action' => 'validate',
+                    'method' => 'POST',
+                    'header_token' => str_repeat('0', 64),
+                    'locale' => $locale,
+                ]);
+                $this->assertSame(['status' => 403, 'code' => 'csrf.token_invalid'], $invalid['result']);
+                $this->assertSame($translator->trans('csrf.token_invalid'), $invalid['message']);
+            }
+
+            // Without a wired translator the response stays code-only.
+            $plain = $this->runHarness(['config_override' => $override, 'session_id' => $jar, 'action' => 'validate', 'method' => 'POST']);
+            $this->assertSame(['status' => 403, 'code' => 'csrf.token_missing'], $plain['result']);
+            $this->assertNull($plain['message'], 'no translator must mean code-only');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testCsrfTokenIsSessionBoundAndRequiresAnActiveSession(): void
     {
         try {

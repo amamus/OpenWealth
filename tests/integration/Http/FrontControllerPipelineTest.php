@@ -377,6 +377,60 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 1 (Important 8): client-facing rejections carry the localized
+     * equivalent message from the external dictionaries (wired at composition)
+     * alongside the stable technical code — German by default, English with an
+     * en-GB override.
+     */
+    public function testErrorResponsesCarryLocalizedMessages(): void
+    {
+        try {
+            $override = $this->override($this->tempDir(), $this->tempDir());
+
+            // 403 CSRF rejection, default locale (de-DE).
+            $post = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('POST', '/spy'),
+            ]);
+            $this->assertSame(403, $post['status']);
+            $decoded = json_decode($post['body'], true);
+            $this->assertSame('csrf.token_missing', $decoded['error']['code'] ?? null, 'the technical code must stay stable');
+            $this->assertTrue(is_string($decoded['error']['message'] ?? null) && $decoded['error']['message'] !== '', 'the rejection must carry a localized message');
+            $this->assertTrue(str_contains((string)$decoded['error']['message'], 'Sitzungstoken'), 'default locale must render German: ' . $post['body']);
+
+            // 413 request-limit rejection, default locale.
+            $oversized = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('POST', '/spy'),
+                'raw_body' => str_repeat('a', 70000),
+            ]);
+            $this->assertSame(413, $oversized['status']);
+            $decoded = json_decode($oversized['body'], true);
+            $this->assertSame('http.body_too_large', $decoded['error']['code'] ?? null);
+            $this->assertTrue(is_string($decoded['error']['message'] ?? null) && $decoded['error']['message'] !== '');
+
+            // English override: equivalent en-GB rendering, same stable codes.
+            $enOverride = array_replace_recursive($override, ['app' => ['default_locale' => 'en-GB']]);
+            $enPost = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $enOverride,
+                'spy_route' => true,
+                'server' => $this->server('POST', '/spy'),
+            ]);
+            $this->assertSame(403, $enPost['status']);
+            $decoded = json_decode($enPost['body'], true);
+            $this->assertSame('csrf.token_missing', $decoded['error']['code'] ?? null, 'codes must be locale-independent');
+            $this->assertTrue(str_contains((string)($decoded['error']['message'] ?? ''), 'session token'), 'en-GB override must render English: ' . $enPost['body']);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, string> $extra @return array<string, string> */

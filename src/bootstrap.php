@@ -302,7 +302,7 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         return (string)ob_get_clean();
     };
 
-    $router = new Router(new NotFoundHandler($translator, $errorTemplate));
+    $router = new Router(new NotFoundHandler($translator, $errorTemplate), $translator);
     $router->add('GET', '/', static function (Request $request) use ($translator, $pageTemplate, $renderPage): Response {
         $body = $renderPage($pageTemplate, [
             'title' => $translator->trans('route.home.title'),
@@ -326,19 +326,23 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     }
 
     // Inject the resolved HMAC key into the config copy the middleware sees
-    // (the file config carries null; resolution happened above, fail-closed).
+    // (the file config carries null; resolution happened above, fail-closed),
+    // plus the reserved '_translator' key for localized rejection messages
+    // (fix round 1, Important 8 — the workload middleware constructor
+    // signature is controller-pinned).
     $workloadSection = is_array($config['workload'] ?? null) ? $config['workload'] : [];
     $workloadSection['client_hash_key'] = $hashKey;
     $kernelConfig = $config;
     $kernelConfig['workload'] = $workloadSection;
+    $kernelConfig['_translator'] = $translator;
 
     return new Kernel(
         $sessionMiddleware,
         new SecurityHeadersMiddleware($kernelConfig),
-        new RequestLimitMiddleware($kernelConfig),
+        new RequestLimitMiddleware($kernelConfig, $translator),
         new WorkloadLimitMiddleware($kernelConfig, $store),
         $router,
-        new CsrfMiddleware(),
+        new CsrfMiddleware($translator),
         new ErrorController($translator, 500, $errorTemplate)
     );
 }

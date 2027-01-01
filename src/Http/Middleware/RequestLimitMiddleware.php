@@ -6,6 +6,7 @@ namespace OpenWealth\Http\Middleware;
 use OpenWealth\Http\ErrorResponse;
 use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
+use OpenWealth\Infrastructure\I18n\Translator;
 
 /**
  * Rejects excessive request bodies and JSON nesting before any controller
@@ -31,7 +32,7 @@ final class RequestLimitMiddleware
     private readonly int $maxJsonDepth;
 
     /** @param array<string, mixed> $config full application config (uses the 'http' section) */
-    public function __construct(array $config)
+    public function __construct(array $config, private readonly ?Translator $translator = null)
     {
         $http = $config['http'] ?? [];
         if (!is_array($http)) {
@@ -45,7 +46,7 @@ final class RequestLimitMiddleware
     {
         // Size FIRST: oversize is rejected before any JSON parsing.
         if (strlen($request->rawBody()) > $this->maxBodyBytes) {
-            return ErrorResponse::withCode(413, 'http.body_too_large');
+            return ErrorResponse::localized(413, 'http.body_too_large', $this->translator);
         }
 
         $contentType = $request->header('Content-Type');
@@ -57,14 +58,15 @@ final class RequestLimitMiddleware
                 $decoded = json_decode($request->rawBody(), true, $this->maxJsonDepth + 1, JSON_THROW_ON_ERROR);
             } catch (\JsonException $e) {
                 $isDepth = str_contains(strtolower($e->getMessage()), 'depth');
-                return ErrorResponse::withCode(
+                return ErrorResponse::localized(
                     $isDepth ? 413 : 422,
-                    $isDepth ? 'http.json_depth_exceeded' : 'http.invalid_json'
+                    $isDepth ? 'http.json_depth_exceeded' : 'http.invalid_json',
+                    $this->translator
                 );
             }
             if (!is_array($decoded)) {
                 // Valid JSON that is not an object/array (scalar, null).
-                return ErrorResponse::withCode(422, 'http.invalid_json');
+                return ErrorResponse::localized(422, 'http.invalid_json', $this->translator);
             }
             $request = $request->withBody($decoded);
         }
@@ -72,7 +74,7 @@ final class RequestLimitMiddleware
         // Depth guard for already-parsed (form) bodies; for JSON bodies the
         // decoder cap above already guarantees this cannot fire.
         if ($this->depth($request->body()) > $this->maxJsonDepth) {
-            return ErrorResponse::withCode(413, 'http.json_depth_exceeded');
+            return ErrorResponse::localized(413, 'http.json_depth_exceeded', $this->translator);
         }
         return $next($request);
     }

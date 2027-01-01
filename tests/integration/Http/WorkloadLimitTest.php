@@ -87,6 +87,24 @@ final class WorkloadLimitTest extends TestCase
             $this->assertSame(1000, $appConfig['workload']['global_limit'] ?? null);
             $this->assertSame(1000, $appConfig['workload']['max_client_buckets'] ?? null);
 
+            // Immediate-pass characterization (fix round 1, Minor 3 declared
+            // fix): the committed cookie flags, storage paths, key default and
+            // route declarations are NOW regression-pinned too — the original
+            // report overstated this as already pinned for the numeric values
+            // only. These assertions pass against the committed config as it
+            // stands after fix rounds 1–4 and pin it against regression.
+            $projectRoot = dirname(__DIR__, 3);
+            $this->assertSame(true, $appConfig['session']['cookie_secure'] ?? null);
+            $this->assertSame(true, $appConfig['session']['cookie_httponly'] ?? null);
+            $this->assertSame('Strict', $appConfig['session']['cookie_samesite'] ?? null);
+            $this->assertSame($projectRoot . '/storage/sessions', $appConfig['session']['storage_path'] ?? null);
+            $this->assertSame($projectRoot . '/storage/workload', $appConfig['workload']['storage_path'] ?? null);
+            $this->assertFalse(str_starts_with((string)$appConfig['session']['storage_path'], $projectRoot . '/public'), 'session storage must be outside public/');
+            $this->assertFalse(str_starts_with((string)$appConfig['workload']['storage_path'], $projectRoot . '/public'), 'workload storage must be outside public/');
+            $this->assertTrue(array_key_exists('client_hash_key', $appConfig['workload'] ?? []), 'the key slot must exist explicitly');
+            $this->assertNull($appConfig['workload']['client_hash_key'], 'no silent public key default may be committed');
+            $this->assertSame(['/logout'], $appConfig['workload']['non_calculation_paths'] ?? null);
+
             $dir = $this->tempDir();
             $config = $this->config($this->http(), $this->workload($dir));
             // High counter limits so only calculation bounds are under test.
@@ -686,6 +704,42 @@ final class WorkloadLimitTest extends TestCase
             $this->assertSame(200, $response->status(), 'declared non-calculation routes must skip body validation');
             $this->assertSame($before + 1, $engineCalls);
             $this->assertTrue(count(glob($dir . '/client_*.count') ?: []) >= 1, 'counters must still be consumed on non-calculation routes');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 1 (Important 8): with a translator provided through the
+     * reserved '_translator' config key (the constructor signature is
+     * controller-pinned), rejections carry the localized dictionary message
+     * alongside the stable technical code.
+     */
+    public function testRejectionsCarryLocalizedMessagesWhenATranslatorIsWired(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            $store = new WorkloadCounterStore($dir, 60, 100000, 100000, 100);
+            $root = dirname(__DIR__, 3);
+            $translator = new \OpenWealth\Infrastructure\I18n\Translator('de-DE', $root . '/translations');
+            $config = $this->config($this->http(), $this->workload($dir));
+            $config['_translator'] = $translator;
+            $middleware = new WorkloadLimitMiddleware($config, $store);
+            $engineCalls = 0;
+            $next = $this->spy($engineCalls);
+
+            $response = $middleware->handle($this->request('POST', '/calculate', ['unrelated' => 'value'], ''), $next);
+            $this->assertSame(422, $response->status());
+            $decoded = json_decode($response->body(), true);
+            $this->assertSame('workload.invalid_calculation', $decoded['error']['code'] ?? null, 'the technical code must stay stable');
+            $this->assertSame($translator->trans('workload.invalid_calculation'), $decoded['error']['message'] ?? null, 'the localized message must come from the external dictionary');
+            $this->assertSame(0, $engineCalls);
+
+            // Without the reserved key the response stays code-only.
+            $plain = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
+            $response = $plain->handle($this->request('POST', '/calculate', ['unrelated' => 'value'], ''), $next);
+            $decoded = json_decode($response->body(), true);
+            $this->assertSame(['error' => ['code' => 'workload.invalid_calculation']], $decoded, 'no translator must mean code-only');
         } finally {
             $this->cleanupTempDirs();
         }

@@ -30,7 +30,7 @@ if (!is_array($job) || $repoRoot === '') {
     exit(2);
 }
 
-$out = ['threw' => null, 'missing' => [], 'token' => null, 'tokens' => [], 'session_token' => null, 'result' => null, 'session_id' => ''];
+$out = ['threw' => null, 'missing' => [], 'token' => null, 'tokens' => [], 'session_token' => null, 'result' => null, 'message' => null, 'session_id' => ''];
 
 $bootstrap = $repoRoot . '/src/bootstrap.php';
 if (!is_file($bootstrap)) {
@@ -62,7 +62,16 @@ try {
         $sessionConfig->apply();
     }
 
-    $csrf = new OpenWealth\Http\Middleware\CsrfMiddleware();
+    $csrf = null;
+    if (isset($job['locale']) && is_string($job['locale']) && $job['locale'] !== '') {
+        // Fix round 1 (Important 8): wire the external-dictionary translator
+        // so rejections carry localized messages. Pre-fix the constructor
+        // ignores the extra argument (code-only responses).
+        $translator = new OpenWealth\Infrastructure\I18n\Translator((string)$job['locale'], $repoRoot . '/translations');
+        $csrf = new OpenWealth\Http\Middleware\CsrfMiddleware($translator);
+    } else {
+        $csrf = new OpenWealth\Http\Middleware\CsrfMiddleware();
+    }
 
     if ($action === 'token') {
         $calls = max(1, (int)($job['token_calls'] ?? 1));
@@ -84,6 +93,7 @@ try {
         if ($result instanceof OpenWealth\Http\Response) {
             $decoded = json_decode($result->body(), true);
             $out['result'] = ['status' => $result->status(), 'code' => is_array($decoded) ? ($decoded['error']['code'] ?? null) : null];
+            $out['message'] = is_array($decoded) ? ($decoded['error']['message'] ?? null) : null;
         }
     }
 

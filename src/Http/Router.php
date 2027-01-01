@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace OpenWealth\Http;
 
+use OpenWealth\Infrastructure\I18n\Translator;
+
 /**
  * Explicit method/path router (M2 Task 1).
  *
@@ -12,14 +14,19 @@ namespace OpenWealth\Http;
  * happens first; an optional before-handler hook (used by the front
  * controller for CSRF) runs after matching and before the controller, and a
  * Response returned by the hook short-circuits dispatch.
+ *
+ * JSON rejections carry the stable technical code plus, when a translator is
+ * wired, the localized dictionary message (fix round 1, Important 8).
  */
 final class Router
 {
     /** @var array<string, array<string, callable>> path => (method => handler) */
     private array $routes = [];
 
-    public function __construct(private readonly ?NotFoundHandler $notFoundHandler = null)
-    {
+    public function __construct(
+        private readonly ?NotFoundHandler $notFoundHandler = null,
+        private readonly ?Translator $translator = null,
+    ) {
     }
 
     public function add(string $method, string $path, callable $handler): void
@@ -44,7 +51,7 @@ final class Router
         }
         $handlers = $this->routes[$path];
         if (!isset($handlers[$method])) {
-            return ErrorResponse::withCode(405, 'http.method_not_allowed', [
+            return ErrorResponse::localized(405, 'http.method_not_allowed', $this->translator, [
                 'Allow' => implode(', ', array_keys($handlers)),
             ]);
         }
@@ -68,6 +75,6 @@ final class Router
         if ($this->notFoundHandler !== null) {
             return ($this->notFoundHandler)($request);
         }
-        return ErrorResponse::withCode(404, 'http.not_found');
+        return ErrorResponse::localized(404, 'http.not_found', $this->translator);
     }
 }

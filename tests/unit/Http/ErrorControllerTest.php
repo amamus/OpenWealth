@@ -35,6 +35,9 @@ final class ErrorControllerTest extends TestCase
             foreach (['/internal/secret/path', 'abc123', 'hunter2', 'raw-secret-body', 'Stack trace', 'stack trace', '.php on line', 'SELECT ', 'SQL', 'exception', 'Exception'] as $forbidden) {
                 $this->assertFalse(str_contains($body, $forbidden), "error page must not disclose '{$forbidden}'");
             }
+            // Fix round 1 (Important 8): no hardcoded user-facing template
+            // text may remain — all text comes from the external dictionaries.
+            $this->assertFalse(str_contains($body, 'Status:'), 'hardcoded template text must be removed');
         }
     }
 
