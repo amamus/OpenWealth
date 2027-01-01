@@ -45,6 +45,7 @@ final class Kernel
         private readonly Router $router,
         private readonly CsrfMiddleware $csrf,
         private readonly ErrorController $errorController,
+        private readonly CsrfTokenProvider $csrfTokens,
     ) {
     }
 
@@ -90,11 +91,12 @@ final class Kernel
     }
 
     /**
-     * CSRF token accessor for form rendering and tests (delegates to the
-     * CSRF middleware; never logs the token).
+     * Request-scoped CSRF accessor for an admitted controller/form flow.
+     * Pre-handle and post-handle issuance is intentionally unsupported and
+     * fails closed without side effects; never starts/logs a session/token.
      */
     public function csrfToken(): string
     {
-        return $this->csrf->token();
+        return $this->csrfTokens->token();
     }
 }

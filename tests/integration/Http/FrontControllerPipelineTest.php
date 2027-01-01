@@ -57,45 +57,32 @@ final class FrontControllerPipelineTest extends TestCase
             $this->assertTrue(str_contains($get['body'], 'Willkommen bei OpenWealth'), 'German home text must be rendered: ' . $get['body']);
             $this->assertSecurityHeaders($get['headers']);
 
-            // 3. Token flow across two isolated client contexts: the token
-            // issued in context A validates in context B (same cookie jar),
-            // proving the session was active before CSRF in both.
-            $contextA = $this->runHarness([
-                'mode' => 'kernel',
+            // 3. Token flow across admitted request contexts sharing one
+            // cookie jar. The form controller issues the token in request
+            // scope; logout validates it, destroys the file, and reuse of the
+            // destroyed jar fails closed. No token or session ID is emitted.
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
                 'config_override' => $override,
-                'server' => $this->server('GET', '/'),
-                'get_csrf_token' => true,
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                    ['method' => 'POST', 'path' => '/logout', 'session_id' => '@A', 'use_token' => 'A', 'token_target' => 'header'],
+                    ['method' => 'POST', 'path' => '/logout', 'session_id' => '@A', 'use_token' => 'A', 'token_target' => 'header'],
+                ],
             ]);
-            $this->assertNull($contextA['threw']);
-            $this->assertSame(200, $contextA['status']);
-            $token = $contextA['csrf_token'];
-            $jar = $contextA['session_id'];
-            $this->assertTrue(is_string($token) && $token !== '');
-            $this->assertTrue($jar !== '');
-            $this->assertTrue(is_file($sessionStorage . '/sess_' . $jar), 'context A session file must exist');
-
-            $logout = $this->runHarness([
-                'mode' => 'kernel',
-                'config_override' => $override,
-                'session_id' => $jar,
-                'server' => $this->server('POST', '/logout', ['HTTP_X_CSRF_TOKEN' => $token]),
-            ]);
-            $this->assertNull($logout['threw'], 'valid-token logout must not throw: ' . json_encode($logout['threw']));
-            $this->assertSame(200, $logout['status'], 'valid CSRF token must reach the controller');
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(3, $flow['workflow']);
+            [$form, $logout, $reuse] = $flow['workflow'];
+            $this->assertSame(200, $form['status']);
+            $this->assertTrue($form['csrf']['bound'] ?? false);
+            $this->assertTrue($form['jar_files']['A'] ?? false, 'admitted form request creates the native session file');
+            $this->assertSame(200, $logout['status'], 'valid CSRF token must reach the logout controller');
             $this->assertTrue(str_contains($logout['body'], 'Sitzungsdaten wurden gelöscht'), 'logout confirmation must be rendered');
-            $this->assertFalse(is_file($sessionStorage . '/sess_' . $jar), 'logout must destroy the server-side session file');
-
-            // Reusing the destroyed jar: strict mode issues a fresh session
-            // and the old token is invalid — server state stays destroyed.
-            $reuse = $this->runHarness([
-                'mode' => 'kernel',
-                'config_override' => $override,
-                'session_id' => $jar,
-                'server' => $this->server('POST', '/logout', ['HTTP_X_CSRF_TOKEN' => $token]),
-            ]);
-            $this->assertNull($reuse['threw']);
+            $this->assertFalse($logout['jar_files']['A'] ?? true, 'logout must destroy the server-side session file');
             $this->assertSame(403, $reuse['status']);
             $this->assertSame('csrf.token_invalid', $this->errorCode($reuse['body']));
+            $this->assertFalse($reuse['jar_files']['A'] ?? true, 'the destroyed jar stays destroyed');
+            $this->assertTrue($reuse['session_id_changed'] ?? false, 'strict mode issues a fresh id for the destroyed jar');
 
             // 4. Logout without a token is rejected and destroys nothing.
             $freshDir = $this->tempDir();
@@ -951,28 +938,22 @@ final class FrontControllerPipelineTest extends TestCase
             $this->assertSame(0, $out['spy_calls']);
 
             // Valid descriptor AND valid CSRF token → the controller runs.
-            // Token flow across two isolated client contexts (same jar).
-            $contextA = $this->runHarness([
-                'mode' => 'kernel',
+            // The token is issued inside an admitted form controller and used
+            // in a second admitted request with the same local cookie jar.
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
                 'config_override' => $override,
                 'calc_route' => true,
-                'server' => $this->server('GET', '/'),
-                'get_csrf_token' => true,
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                    ['method' => 'POST', 'path' => '/calc', 'session_id' => '@A', 'use_token' => 'A', 'token_target' => 'header', 'post' => ['scenarios' => [['term_months' => 12]]]],
+                ],
             ]);
-            $this->assertNull($contextA['threw']);
-            $token = $contextA['csrf_token'];
-            $jar = $contextA['session_id'];
-            $this->assertTrue(is_string($token) && $token !== '' && $jar !== '');
-
-            $out = $this->runHarness([
-                'mode' => 'kernel',
-                'config_override' => $override,
-                'calc_route' => true,
-                'session_id' => $jar,
-                'server' => $this->server('POST', '/calc', ['HTTP_X_CSRF_TOKEN' => $token]),
-                'post' => ['scenarios' => [['term_months' => 12]]],
-            ]);
-            $this->assertNull($out['threw']);
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(2, $flow['workflow']);
+            $this->assertSame(200, $flow['workflow'][0]['status']);
+            $this->assertTrue($flow['workflow'][0]['csrf']['bound'] ?? false);
+            $out = $flow['workflow'][1];
             $this->assertSame(200, $out['status'], 'valid descriptor + valid token must reach the controller');
             $this->assertSame('calc-ok', $out['body']);
             $this->assertSame(1, $out['spy_calls']);
@@ -1188,8 +1169,11 @@ final class FrontControllerPipelineTest extends TestCase
             $this->fail('could not create pipeline job file');
         }
         file_put_contents($jobFile, (string)json_encode($job));
+        $harness = ($job['harness'] ?? null) === 'csrf_pipeline'
+            ? __DIR__ . '/Fixtures/csrf_pipeline_harness.php'
+            : __DIR__ . '/Fixtures/pipeline_harness.php';
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/Fixtures/pipeline_harness.php', $jobFile, dirname(__DIR__, 3)],
+            [PHP_BINARY, $harness, $jobFile, dirname(__DIR__, 3)],
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes
         );

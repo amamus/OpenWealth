@@ -20,7 +20,6 @@ declare(strict_types=1);
  *   query, post, raw_body  raw_body may be null/absent → run() reads the
  *                   bounded php://input itself (empty in CLI)
  *   session_id      cookie-jar id adopted before the session starts
- *   get_csrf_token  also call $kernel->csrfToken() (kernel mode)
  *   spy_route       register GET/POST /spy routes with a call counter
  *   spy_echo_body   spy handler returns json_encode($request->body())
  *   boom_route      register GET /boom whose handler throws with a secret
@@ -62,7 +61,6 @@ $out = [
     'headers' => [],
     'body' => '',
     'session_id' => '',
-    'csrf_token' => null,
     'spy_calls' => 0,
     'session_active' => false,
     'session_ini_unchanged' => null,
@@ -205,9 +203,6 @@ try {
         $kernel = OpenWealth\createKernel($config, $repoRoot, $registerRoutes);
         $request = OpenWealth\Http\Request::fromGlobals($server, $query, $post, $rawBody ?? '');
         $response = $kernel->handle($request);
-        if (!empty($job['get_csrf_token'])) {
-            $out['csrf_token'] = $kernel->csrfToken();
-        }
     } else {
         // 'project_root' overrides the project root passed to run() while the
         // bootstrap is loaded from the real repo root (fix round 2,

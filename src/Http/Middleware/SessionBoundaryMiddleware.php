@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Http\Middleware;
 
+use OpenWealth\Http\CsrfTokenProvider;
 use OpenWealth\Http\ErrorResponse;
 use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
@@ -37,6 +38,7 @@ final class SessionBoundaryMiddleware
         private readonly SessionConfig $config,
         private readonly SessionCleanup $cleanup,
         private readonly SessionMiddleware $sessions,
+        private readonly CsrfTokenProvider $csrfTokens,
         private readonly ?Translator $translator = null,
     ) {
     }
@@ -108,7 +110,19 @@ final class SessionBoundaryMiddleware
                 return $response;
             }
 
-            $response = $this->sessions->handle($request, $next);
+            $response = $this->sessions->handle(
+                $request,
+                function (Request $inner) use ($next): Response {
+                    // SessionMiddleware has completed idle/absolute expiry.
+                    // Scope covers only the admitted downstream pipeline.
+                    $this->csrfTokens->enterRequestScope();
+                    try {
+                        return $next($inner);
+                    } finally {
+                        $this->csrfTokens->exitRequestScope();
+                    }
+                }
+            );
             return $this->complete($response, is_array($result) ? $result : $this->telemetry($budget, null));
         } finally {
             if (is_resource($lock) && !$released && is_string($releasePackage)) {

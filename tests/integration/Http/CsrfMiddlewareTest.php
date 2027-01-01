@@ -6,11 +6,12 @@ namespace OpenWealth\Tests\Integration\Http;
 use OpenWealth\Tests\Framework\TestCase;
 
 /**
- * CSRF middleware integration tests (M2 Task 1, slice 1C).
+ * Full-pipeline CSRF integration tests (M2 Task 1 fix round 4, Risk B).
  *
- * CsrfMiddleware fail-closes without an active native session, so these
- * tests drive it through isolated PHP subprocesses against real session
- * storage (see Fixtures/csrf_harness.php).
+ * Tokens are issued by an injected provider INSIDE an admitted controller
+ * flow. Every session is established by createKernel()->handle() through
+ * counter admission; no harness manually applies SessionConfig or starts a
+ * session. Token and session-ID values are never emitted by the harness.
  */
 final class CsrfMiddlewareTest extends TestCase
 {
@@ -20,101 +21,101 @@ final class CsrfMiddlewareTest extends TestCase
     public function testCsrfRejectsMissingAndInvalidTokens(): void
     {
         try {
-            $storage = $this->tempDir();
-            $override = ['session' => ['storage_path' => $storage]];
-
-            // Establish a session and its token.
-            $first = $this->runHarness(['config_override' => $override, 'action' => 'token']);
-            $this->assertNull($first['threw'], 'token issuance must not throw: ' . json_encode($first['threw']));
-            $this->assertSame([], $first['missing']);
-            $token = $first['token'];
-            $this->assertTrue(is_string($token) && preg_match('/^[0-9a-f]{64}$/', $token) === 1, 'token must be 256-bit hex');
-            $this->assertSame($token, $first['session_token'], 'token must be bound to the server-side session');
-            $jar = $first['session_id'];
-            $this->assertTrue($jar !== '');
-
-            // Missing token on a state-changing request: 403.
-            $missing = $this->runHarness(['config_override' => $override, 'session_id' => $jar, 'action' => 'validate', 'method' => 'POST']);
-            $this->assertNull($missing['threw']);
-            $this->assertSame(['status' => 403, 'code' => 'csrf.token_missing'], $missing['result']);
-
-            // Invalid token: 403.
-            $invalid = $this->runHarness(['config_override' => $override, 'session_id' => $jar, 'action' => 'validate', 'method' => 'POST', 'header_token' => str_repeat('0', 64)]);
-            $this->assertNull($invalid['threw']);
-            $this->assertSame(['status' => 403, 'code' => 'csrf.token_invalid'], $invalid['result']);
-
-            // Valid token via header: passes (result null).
-            $validHeader = $this->runHarness(['config_override' => $override, 'session_id' => $jar, 'action' => 'validate', 'method' => 'POST', 'header_token' => $token]);
-            $this->assertNull($validHeader['threw']);
-            $this->assertNull($validHeader['result'], 'valid header token must pass');
-
-            // Valid token via form body field: passes.
-            $validBody = $this->runHarness(['config_override' => $override, 'session_id' => $jar, 'action' => 'validate', 'method' => 'POST', 'body_token' => $token]);
-            $this->assertNull($validBody['threw']);
-            $this->assertNull($validBody['result'], 'valid body token must pass');
-
-            // Safe methods never require a token.
-            foreach (['GET', 'HEAD', 'OPTIONS'] as $method) {
-                $safe = $this->runHarness(['config_override' => $override, 'session_id' => $jar, 'action' => 'validate', 'method' => $method]);
-                $this->assertNull($safe['threw']);
-                $this->assertNull($safe['result'], "{$method} must be exempt from CSRF");
+            [$override, $sessionStorage, $workloadStorage] = $this->stores();
+            $validHeader = $this->runWorkflow($override, [
+                ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                ['method' => 'POST', 'path' => '/csrf-submit', 'session_id' => '@A', 'use_token' => 'A', 'token_target' => 'header'],
+            ]);
+            $this->assertNull($validHeader['threw'], json_encode($validHeader['threw']));
+            $this->assertCount(2, $validHeader['workflow']);
+            [$form, $post] = $validHeader['workflow'];
+            $this->assertSame(200, $form['status']);
+            $this->assertSame(200, $post['status'], 'valid header token must pass through the admitted POST pipeline');
+            foreach (['format', 'stable', 'bound', 'active', 'not_in_body'] as $evidence) {
+                $this->assertTrue($form['csrf'][$evidence] ?? false, "form evidence {$evidence} must be true");
             }
+            $this->assertSame(1, $post['spy_calls']);
+            $this->assertSame(1, $post['files_after'], 'both admitted requests share one native session file');
+            $this->assertTrue($post['jar_files']['A'] ?? false);
+            $global = json_decode((string)file_get_contents($workloadStorage . '/global.count'), true);
+            $this->assertSame(2, $global['count'] ?? null, 'each form/POST flow consumed exactly one admission');
 
-            // Other state-changing methods require the token.
+            [$bodyOverride] = $this->stores();
+            $validBody = $this->runWorkflow($bodyOverride, [
+                ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                ['method' => 'POST', 'path' => '/csrf-submit', 'session_id' => '@A', 'use_token' => 'A', 'token_target' => 'body'],
+            ]);
+            $this->assertNull($validBody['threw']);
+            $this->assertSame(200, $validBody['workflow'][0]['status']);
+            $this->assertSame(200, $validBody['workflow'][1]['status'], 'valid form-body token must pass');
+            $this->assertSame(1, $validBody['workflow'][1]['files_after']);
+
+            $missing = $this->runWorkflow($override, [
+                ['method' => 'POST', 'path' => '/csrf-submit'],
+            ]);
+            $this->assertSame(403, $missing['workflow'][0]['status']);
+            $this->assertSame('csrf.token_missing', $this->errorCode($missing['workflow'][0]['body']));
+            $this->assertSame(0, $missing['workflow'][0]['spy_calls']);
+            $this->assertTrue($missing['workflow'][0]['session_active'], 'session is established through admission before CSRF');
+
+            $invalid = $this->runWorkflow($override, [
+                ['method' => 'POST', 'path' => '/csrf-submit', 'server' => ['HTTP_X_CSRF_TOKEN' => str_repeat('0', 64)]],
+            ]);
+            $this->assertSame(403, $invalid['workflow'][0]['status']);
+            $this->assertSame('csrf.token_invalid', $this->errorCode($invalid['workflow'][0]['body']));
+            $this->assertSame(0, $invalid['workflow'][0]['spy_calls']);
+
+            foreach (['GET', 'HEAD', 'OPTIONS'] as $method) {
+                $safe = $this->runWorkflow($override, [
+                    ['method' => $method, 'path' => '/csrf-submit'],
+                ]);
+                $this->assertSame(200, $safe['workflow'][0]['status'], "{$method} must be CSRF-exempt after admission");
+                $this->assertSame(1, $safe['workflow'][0]['spy_calls']);
+            }
             foreach (['PUT', 'PATCH', 'DELETE'] as $method) {
-                $stateChanging = $this->runHarness(['config_override' => $override, 'session_id' => $jar, 'action' => 'validate', 'method' => $method]);
-                $this->assertSame(['status' => 403, 'code' => 'csrf.token_missing'], $stateChanging['result'], "{$method} must require a token");
+                $stateChanging = $this->runWorkflow($override, [
+                    ['method' => $method, 'path' => '/csrf-submit'],
+                ]);
+                $this->assertSame(403, $stateChanging['workflow'][0]['status'], "{$method} must require a token");
+                $this->assertSame('csrf.token_missing', $this->errorCode($stateChanging['workflow'][0]['body']));
+                $this->assertSame(0, $stateChanging['workflow'][0]['spy_calls']);
             }
         } finally {
             $this->cleanupTempDirs();
         }
     }
 
-    /**
-     * Fix round 1 (Important 8): with a translator wired (job locale), CSRF
-     * rejections carry the localized equivalent message from the external
-     * dictionaries alongside the stable technical code — in both locales;
-     * without one they stay code-only.
-     */
     public function testCsrfRejectionsCarryLocalizedMessages(): void
     {
         try {
-            $storage = $this->tempDir();
-            $override = ['session' => ['storage_path' => $storage]];
-            $first = $this->runHarness(['config_override' => $override, 'action' => 'token']);
-            $jar = $first['session_id'];
-            $this->assertTrue($jar !== '');
-
             foreach (['de-DE' => 'de', 'en-GB' => 'en'] as $locale => $lang) {
-                $missing = $this->runHarness([
-                    'config_override' => $override,
-                    'session_id' => $jar,
-                    'action' => 'validate',
-                    'method' => 'POST',
-                    'locale' => $locale,
+                [$override] = $this->stores($locale);
+                $missing = $this->runWorkflow($override, [
+                    ['method' => 'POST', 'path' => '/csrf-submit'],
                 ]);
-                $this->assertNull($missing['threw']);
-                $this->assertSame(['status' => 403, 'code' => 'csrf.token_missing'], $missing['result'], 'the technical code must stay stable');
-                $this->assertTrue(is_string($missing['message']) && $missing['message'] !== '', "{$locale} rejection must carry a localized message");
+                $this->assertSame(403, $missing['workflow'][0]['status']);
+                $decoded = json_decode($missing['workflow'][0]['body'], true);
                 $translator = new \OpenWealth\Infrastructure\I18n\Translator($locale, dirname(__DIR__, 3) . '/translations');
-                $this->assertSame($translator->trans('csrf.token_missing'), $missing['message'], "the message must come from the external {$lang} dictionary");
+                $this->assertSame('csrf.token_missing', is_array($decoded) ? ($decoded['error']['code'] ?? null) : null);
+                $this->assertSame($translator->trans('csrf.token_missing'), is_array($decoded) ? ($decoded['error']['message'] ?? null) : null, "external {$lang} dictionary message");
 
-                $invalid = $this->runHarness([
-                    'config_override' => $override,
-                    'session_id' => $jar,
-                    'action' => 'validate',
-                    'method' => 'POST',
-                    'header_token' => str_repeat('0', 64),
-                    'locale' => $locale,
+                $invalid = $this->runWorkflow($override, [
+                    ['method' => 'POST', 'path' => '/csrf-submit', 'server' => ['HTTP_X_CSRF_TOKEN' => str_repeat('0', 64)]],
                 ]);
-                $this->assertSame(['status' => 403, 'code' => 'csrf.token_invalid'], $invalid['result']);
-                $this->assertSame($translator->trans('csrf.token_invalid'), $invalid['message']);
+                $decoded = json_decode($invalid['workflow'][0]['body'], true);
+                $this->assertSame('csrf.token_invalid', is_array($decoded) ? ($decoded['error']['code'] ?? null) : null);
+                $this->assertSame($translator->trans('csrf.token_invalid'), is_array($decoded) ? ($decoded['error']['message'] ?? null) : null);
             }
 
-            // Without a wired translator the response stays code-only.
-            $plain = $this->runHarness(['config_override' => $override, 'session_id' => $jar, 'action' => 'validate', 'method' => 'POST']);
-            $this->assertSame(['status' => 403, 'code' => 'csrf.token_missing'], $plain['result']);
-            $this->assertNull($plain['message'], 'no translator must mean code-only');
+            // Optional no-translator behavior is characterized INSIDE an
+            // admitted controller flow, not by manually starting a session.
+            [$plainOverride] = $this->stores();
+            $plain = $this->runWorkflow($plainOverride, [
+                ['method' => 'GET', 'path' => '/csrf-plain'],
+            ], ['plain_route' => true]);
+            $this->assertNull($plain['threw'], json_encode($plain['threw']));
+            $this->assertSame(200, $plain['workflow'][0]['status']);
+            $this->assertSame(['status' => 403, 'code' => 'csrf.token_missing', 'message' => null], $plain['workflow'][0]['plain']);
         } finally {
             $this->cleanupTempDirs();
         }
@@ -123,35 +124,99 @@ final class CsrfMiddlewareTest extends TestCase
     public function testCsrfTokenIsSessionBoundAndRequiresAnActiveSession(): void
     {
         try {
-            $storage = $this->tempDir();
-            $override = ['session' => ['storage_path' => $storage]];
+            [$override] = $this->stores();
+            $cross = $this->runWorkflow($override, [
+                ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'B', 'token_ref' => 'B'],
+                ['method' => 'POST', 'path' => '/csrf-submit', 'session_id' => '@B', 'use_token' => 'A', 'token_target' => 'header'],
+            ]);
+            $this->assertNull($cross['threw'], json_encode($cross['threw']));
+            $this->assertSame(200, $cross['workflow'][0]['status']);
+            $this->assertSame(200, $cross['workflow'][1]['status']);
+            $this->assertTrue($cross['workflow'][0]['csrf']['stable'] ?? false, 'token is stable within session A');
+            $this->assertTrue($cross['workflow'][1]['csrf']['stable'] ?? false, 'token is stable within session B');
+            $this->assertTrue($cross['workflow'][1]['csrf']['distinct_from_A'] ?? false, 'different sessions receive different tokens');
+            $this->assertSame(403, $cross['workflow'][2]['status'], 'token A is invalid in session B');
+            $this->assertSame('csrf.token_invalid', $this->errorCode($cross['workflow'][2]['body']));
+            $this->assertSame(2, $cross['workflow'][2]['files_after']);
+            $this->assertTrue($cross['workflow'][2]['jar_files']['A'] ?? false);
+            $this->assertTrue($cross['workflow'][2]['jar_files']['B'] ?? false);
 
-            // Token is stable within one session across repeated calls.
-            $first = $this->runHarness(['config_override' => $override, 'action' => 'token', 'token_calls' => 3]);
-            $this->assertNull($first['threw']);
-            $this->assertSame([$first['tokens'][0], $first['tokens'][0], $first['tokens'][0]], $first['tokens'], 'token must be stable within a session');
-            $jarA = $first['session_id'];
-            $tokenA = $first['token'];
-
-            // A different session gets a different token; token A is invalid there.
-            $second = $this->runHarness(['config_override' => $override, 'action' => 'token']);
-            $this->assertNull($second['threw']);
-            $jarB = $second['session_id'];
-            $this->assertTrue($jarA !== $jarB);
-            $this->assertTrue($second['token'] !== $tokenA, 'tokens must differ across sessions');
-
-            $crossSession = $this->runHarness(['config_override' => $override, 'session_id' => $jarB, 'action' => 'validate', 'method' => 'POST', 'header_token' => $tokenA]);
-            $this->assertSame(['status' => 403, 'code' => 'csrf.token_invalid'], $crossSession['result'], 'token from session A must be invalid in session B');
-
-            // Without an active session the middleware fails closed (loudly).
-            $noSession = $this->runHarness(['config_override' => $override, 'action' => 'validate_no_session', 'method' => 'POST']);
-            $this->assertSame('LogicException', $noSession['threw']['class'] ?? null, 'CSRF without an active session must fail closed');
+            [$freshOverride, $freshSessions, $freshWorkload] = $this->stores();
+            $noSession = $this->runWorkflow($freshOverride, [
+                ['method' => 'POST', 'path' => '/csrf-submit', 'skip_handle' => true, 'accessor' => 'before', 'direct_validate_no_session' => true],
+            ]);
+            $step = $noSession['workflow'][0];
+            $this->assertSame(false, $step['accessor_before']['returned'] ?? null);
+            $this->assertSame('LogicException', $step['accessor_before']['class'] ?? null);
+            $this->assertSame(false, $step['direct_validate']['returned'] ?? null);
+            $this->assertSame('LogicException', $step['direct_validate']['class'] ?? null);
+            $this->assertSame(0, $step['files_before']);
+            $this->assertSame(0, $step['files_after']);
+            $this->assertFalse($step['session_active']);
+            $this->assertSame([], glob($freshSessions . '/sess_*') ?: []);
+            $this->assertFalse(is_file($freshWorkload . '/global.count'), 'pre-handle accessor must not consume admission');
         } finally {
             $this->cleanupTempDirs();
         }
     }
 
-    // ------------------------------------------------------------------
+    public function testKernelCsrfAccessorIsRequestScopedAndFailsClosedOutsideAdmission(): void
+    {
+        try {
+            [$override] = $this->stores();
+            $out = $this->runWorkflow($override, [
+                ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A', 'accessor' => 'both'],
+            ]);
+            $this->assertNull($out['threw'], json_encode($out['threw']));
+            $step = $out['workflow'][0];
+            $this->assertSame(false, $step['accessor_before']['returned'] ?? null, 'pre-handle issuance is unsupported');
+            $this->assertSame('LogicException', $step['accessor_before']['class'] ?? null);
+            $this->assertSame(0, $step['files_before'], 'pre-handle accessor has no session-file side effect');
+            $this->assertSame(200, $step['status'], 'token issuance succeeds inside the admitted controller');
+            $this->assertSame(false, $step['accessor_after']['returned'] ?? null, 'post-handle issuance is outside request scope even while the native session is active');
+            $this->assertSame('LogicException', $step['accessor_after']['class'] ?? null);
+            $this->assertTrue($step['accessor_after']['session_token_unchanged'] ?? false, 'failed post-handle accessor cannot rotate or create a token');
+            $this->assertSame(1, $step['files_after']);
+            $this->assertTrue($step['jar_files']['A'] ?? false);
+            $this->assertFalse(array_key_exists('csrf_token', $step));
+            $this->assertFalse(array_key_exists('session_id', $step));
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /** @return array{0: array<string, mixed>, 1: string, 2: string} */
+    private function stores(?string $locale = null): array
+    {
+        $session = $this->tempDir();
+        $workload = $this->tempDir();
+        $override = [
+            'session' => ['storage_path' => $session],
+            'workload' => [
+                'storage_path' => $workload,
+                'client_hash_key' => bin2hex(random_bytes(32)),
+            ],
+        ];
+        if ($locale !== null) {
+            $override['app']['default_locale'] = $locale;
+        }
+        return [$override, $session, $workload];
+    }
+
+    /**
+     * @param array<string, mixed> $override
+     * @param list<array<string, mixed>> $steps
+     * @param array<string, mixed> $flags
+     * @return array<string, mixed>
+     */
+    private function runWorkflow(array $override, array $steps, array $flags = []): array
+    {
+        return $this->runHarness(array_merge($flags, [
+            'config_override' => $override,
+            'workflow' => $steps,
+        ]));
+    }
 
     /** @param array<string, mixed> $job @return array<string, mixed> */
     private function runHarness(array $job): array
@@ -162,13 +227,13 @@ final class CsrfMiddlewareTest extends TestCase
         }
         file_put_contents($jobFile, (string)json_encode($job));
         $process = proc_open(
-            [PHP_BINARY, __DIR__ . '/Fixtures/csrf_harness.php', $jobFile, dirname(__DIR__, 3)],
+            [PHP_BINARY, __DIR__ . '/Fixtures/csrf_pipeline_harness.php', $jobFile, dirname(__DIR__, 3)],
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes
         );
         if (!is_resource($process)) {
             @unlink($jobFile);
-            $this->fail('could not start csrf harness process');
+            $this->fail('could not start csrf pipeline harness process');
         }
         fclose($pipes[0]);
         $stdout = (string)stream_get_contents($pipes[1]);
@@ -179,13 +244,16 @@ final class CsrfMiddlewareTest extends TestCase
         @unlink($jobFile);
         $out = json_decode($stdout, true);
         if (!is_array($out) || $exit !== 0) {
-            $this->fail("csrf harness failed (exit {$exit})\nstdout: {$stdout}\nstderr: {$stderr}");
+            $this->fail("csrf pipeline harness failed (exit {$exit})\nstdout: {$stdout}\nstderr: {$stderr}");
         }
-        // Fix round 2, Minor 7: successful subprocess runs must not emit
-        // warnings — stderr is required empty so the zero-warning claim is
-        // continuously evidenced, not assumed.
-        $this->assertSame('', trim($stderr), 'successful csrf harness run must not emit warnings/notices on stderr');
+        $this->assertSame('', trim($stderr), 'successful csrf pipeline run must have empty/classified stderr');
         return $out;
+    }
+
+    private function errorCode(string $body): ?string
+    {
+        $decoded = json_decode($body, true);
+        return is_array($decoded) ? ($decoded['error']['code'] ?? null) : null;
     }
 
     private function tempDir(): string

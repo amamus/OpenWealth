@@ -3,37 +3,37 @@ declare(strict_types=1);
 
 namespace OpenWealth\Http\Middleware;
 
+use OpenWealth\Http\CsrfTokenProvider;
 use OpenWealth\Http\ErrorResponse;
 use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
 use OpenWealth\Infrastructure\I18n\Translator;
 
 /**
- * Session-bound CSRF protection (M2 Task 1; prompt §58).
+ * Session-bound CSRF protection (M2 Task 1; request scope amended in fix
+ * round 4 / ADR-0014).
  *
- * Every non-GET state-changing request (POST/PUT/PATCH/DELETE/...) must
- * present the token stored in the server-side session, via the
- * X-CSRF-Token header or the _csrf body field; comparison uses
- * hash_equals. Missing and invalid tokens are rejected with 403 before the
- * handler. GET/HEAD/OPTIONS are exempt.
+ * Every non-GET state-changing request must present the token stored in the
+ * admitted server-side session, via X-CSRF-Token or _csrf; hash_equals is
+ * used. Missing/invalid tokens are rejected before the controller. Safe
+ * methods are exempt only AFTER the admitted request-scope assertion.
  *
- * The middleware fail-closes loudly (LogicException) when no native session
- * is active — the session must be initialised before CSRF validation, which
- * the pipeline ordering test proves. token() is the accessor for form
- * rendering and tests; the token is never logged.
+ * The shared CsrfTokenProvider issues tokens only inside the admitted request
+ * scope. This middleware never starts a session. A directly constructed
+ * middleware without the shared provider fails closed rather than creating an
+ * external/unscoped session or token flow.
  */
 final class CsrfMiddleware
 {
-    private const SESSION_KEY = 'csrf_token';
     private const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
-    /**
-     * @param Translator|null $translator optional; when wired, rejections
-     *        carry the localized dictionary message alongside the stable code
-     *        (fix round 1, Important 8)
-     */
-    public function __construct(private readonly ?Translator $translator = null)
-    {
+    private readonly CsrfTokenProvider $csrfTokens;
+
+    public function __construct(
+        private readonly ?Translator $translator = null,
+        ?CsrfTokenProvider $csrfTokens = null,
+    ) {
+        $this->csrfTokens = $csrfTokens ?? new CsrfTokenProvider();
     }
 
     public function handle(Request $request, callable $next): Response
@@ -42,17 +42,14 @@ final class CsrfMiddleware
         return $rejection ?? $next($request);
     }
 
-    /**
-     * Router before-handler hook: returns a rejection Response, or null when
-     * the request may proceed to the controller.
-     */
+    /** Router before-handler hook: rejection Response, or null to proceed. */
     public function validate(Request $request): ?Response
     {
-        $this->assertActiveSession();
+        $this->csrfTokens->assertRequestScope();
         if (in_array($request->method(), self::SAFE_METHODS, true)) {
             return null;
         }
-        $token = $this->token();
+        $token = $this->csrfTokens->token();
         $provided = $request->header('X-CSRF-Token') ?? $this->bodyToken($request);
         if (!is_string($provided) || $provided === '') {
             return ErrorResponse::localized(403, 'csrf.token_missing', $this->translator);
@@ -63,27 +60,10 @@ final class CsrfMiddleware
         return null;
     }
 
-    /**
-     * The current session's CSRF token, generating and persisting one on
-     * first use. For form rendering and tests; never logged.
-     */
+    /** Request-scoped accessor for forms/tests; never starts/logs a session. */
     public function token(): string
     {
-        $this->assertActiveSession();
-        $existing = $_SESSION[self::SESSION_KEY] ?? null;
-        if (is_string($existing) && preg_match('/^[0-9a-f]{64}$/', $existing) === 1) {
-            return $existing;
-        }
-        $token = bin2hex(random_bytes(32));
-        $_SESSION[self::SESSION_KEY] = $token;
-        return $token;
-    }
-
-    private function assertActiveSession(): void
-    {
-        if (session_status() !== PHP_SESSION_ACTIVE) {
-            throw new \LogicException('CsrfMiddleware requires an active session; initialise the session before CSRF validation');
-        }
+        return $this->csrfTokens->token();
     }
 
     private function bodyToken(Request $request): ?string

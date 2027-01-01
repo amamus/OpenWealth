@@ -6,6 +6,7 @@ namespace OpenWealth;
 require_once __DIR__ . '/autoload.php';
 
 use OpenWealth\Application\Controller\ErrorController;
+use OpenWealth\Http\CsrfTokenProvider;
 use OpenWealth\Http\Kernel;
 use OpenWealth\Http\Middleware\CsrfMiddleware;
 use OpenWealth\Http\Middleware\RequestLimitMiddleware;
@@ -356,7 +357,7 @@ function resolveWorkloadHashKey(array $config, string $projectRoot): string
  * the session). All route text comes from the translation dictionaries.
  *
  * @param array<string, mixed> $config
- * @param null|callable(Router, Translator): void $registerRoutes optional additional routes (tests)
+ * @param null|callable(Router, Translator, CsrfTokenProvider): void $registerRoutes optional additional routes (tests)
  */
 function createKernel(array $config, string $projectRoot, ?callable $registerRoutes = null): Kernel
 {
@@ -378,14 +379,16 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     $pageTemplate = $projectRoot . '/templates/page.php';
 
     $sessionMiddleware = new SessionMiddleware($sessionConfig);
-    // Fix round 3 (Risk A / ADR-0013): the pre-session boundary stage runs
-    // INSIDE the pipeline, after the every-request admission — bounded
-    // cleanup under the same-store coordination lock, then session_start,
-    // then session expiry. Composition above only validates.
+    $csrfTokens = new CsrfTokenProvider();
+    // Fix rounds 3–4 (ADR-0013/0014): the pre-session boundary runs INSIDE
+    // the pipeline after admission. It starts the session, completes expiry,
+    // then enters the shared CSRF request scope for the downstream controller.
+    // Composition above only validates and never starts a session.
     $sessionBoundary = new SessionBoundaryMiddleware(
         $sessionConfig,
         new SessionCleanup($sessionConfig),
         $sessionMiddleware,
+        $csrfTokens,
         $translator
     );
 
@@ -419,7 +422,7 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     }, RouteWorkload::nonCalculation());
 
     if ($registerRoutes !== null) {
-        $registerRoutes($router, $translator);
+        $registerRoutes($router, $translator, $csrfTokens);
     }
 
     // Inject the resolved HMAC key into the config copy the middleware sees
@@ -438,8 +441,9 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         new WorkloadLimitMiddleware($kernelConfig, $store, $translator),
         new WorkloadDescriptorValidator($kernelConfig, $translator),
         $router,
-        new CsrfMiddleware($translator),
-        new ErrorController($translator, 500, $errorTemplate)
+        new CsrfMiddleware($translator, $csrfTokens),
+        new ErrorController($translator, 500, $errorTemplate),
+        $csrfTokens
     );
 }
 
@@ -475,7 +479,7 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
  * @param array<string, mixed> $query
  * @param array<string, mixed> $post
  * @param array<string, mixed>|null $configOverride merged over the file config (tests)
- * @param null|callable(Router, Translator): void $registerRoutes
+ * @param null|callable(Router, Translator, CsrfTokenProvider): void $registerRoutes
  */
 function run(array $server, array $query, array $post, ?string $rawBody, string $projectRoot, ?array $configOverride = null, ?callable $registerRoutes = null): Response
 {
