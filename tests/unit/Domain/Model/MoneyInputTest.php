@@ -78,4 +78,45 @@ final class MoneyInputTest extends TestCase
             \InvalidArgumentException::class
         );
     }
+
+    public function testCanonicalMoneyRoundTripPreservesIntegerZeroAndProvenance(): void
+    {
+        $input = MoneyInput::fromArray(['value' => 0, 'provenance' => 'estimated']);
+
+        $this->assertSame(0, $input->requireKnownCents());
+        $this->assertSame(Provenance::Estimated, $input->provenance);
+        $this->assertSame(['value' => 0, 'provenance' => 'estimated'], $input->toArray());
+    }
+
+    public function testCanonicalMoneyRoundTripPreservesUnknownNull(): void
+    {
+        $input = MoneyInput::fromArray(['value' => null, 'provenance' => 'unknown']);
+
+        $this->assertNull($input->cents);
+        $this->assertSame(Provenance::Unknown, $input->provenance);
+        $this->assertSame(['value' => null, 'provenance' => 'unknown'], $input->toArray());
+    }
+
+    public function testCanonicalMoneyRejectsMissingUnknownAndMalformedFields(): void
+    {
+        $this->assertThrows(
+            static fn (): MoneyInput => MoneyInput::fromArray(['value' => 0]),
+            \InvalidArgumentException::class
+        );
+        $this->assertThrows(
+            static fn (): MoneyInput => MoneyInput::fromArray([
+                'value' => 0,
+                'provenance' => 'confirmed',
+                'unexpected' => true,
+            ]),
+            \InvalidArgumentException::class
+        );
+        $this->assertThrows(
+            static fn (): MoneyInput => MoneyInput::fromArray([
+                'value' => '0',
+                'provenance' => 'confirmed',
+            ]),
+            \InvalidArgumentException::class
+        );
+    }
 }
