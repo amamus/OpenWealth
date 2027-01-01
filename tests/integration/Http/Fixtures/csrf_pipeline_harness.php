@@ -184,6 +184,25 @@ try {
             }
         }
 
+        $contentType = isset($server['CONTENT_TYPE']) && is_string($server['CONTENT_TYPE'])
+            ? strtolower($server['CONTENT_TYPE'])
+            : '';
+        $isForm = $contentType === '' || str_contains($contentType, 'application/x-www-form-urlencoded');
+        $rawBody = '';
+        if (array_key_exists('raw_body', $step)) {
+            if (!is_string($step['raw_body'])) {
+                throw new \RuntimeException('invalid workflow raw body');
+            }
+            $rawBody = $step['raw_body'];
+        } elseif ($post !== [] && $isForm) {
+            // Ordinary form simulations carry the same bytes and declaration
+            // as a real urlencoded request. Explicit raw-empty/multipart cases
+            // remain available for fail-closed framing regressions.
+            $rawBody = http_build_query($post);
+            $server['CONTENT_TYPE'] ??= 'application/x-www-form-urlencoded';
+            $server['CONTENT_LENGTH'] ??= (string)strlen($rawBody);
+        }
+
         $filesBefore = $sessionFileCount();
         $accessorMode = (string)($step['accessor'] ?? 'none');
         $before = null;
@@ -196,7 +215,7 @@ try {
         if (!empty($step['direct_validate_no_session'])) {
             try {
                 $csrf = new \OpenWealth\Http\Middleware\CsrfMiddleware();
-                $request = \OpenWealth\Http\Request::fromGlobals($server, [], $post, '');
+                $request = \OpenWealth\Http\Request::fromGlobals($server, [], $post, $rawBody);
                 $csrf->validate($request);
                 $direct = ['returned' => true, 'class' => null];
             } catch (\Throwable $e) {
@@ -206,7 +225,7 @@ try {
 
         $response = null;
         if (empty($step['skip_handle'])) {
-            $request = \OpenWealth\Http\Request::fromGlobals($server, [], $post, '');
+            $request = \OpenWealth\Http\Request::fromGlobals($server, [], $post, $rawBody);
             $response = $kernel->handle($request);
         }
 

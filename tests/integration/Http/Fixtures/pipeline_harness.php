@@ -140,11 +140,21 @@ try {
     $server = is_array($job['server'] ?? null) ? $job['server'] : ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/'];
     $query = is_array($job['query'] ?? null) ? $job['query'] : [];
     $post = is_array($job['post'] ?? null) ? $job['post'] : [];
-    // Absent raw_body keeps the historical '' (form) behaviour; an explicit
-    // null exercises run()'s own bounded php://input read (empty in CLI).
+    // An explicit null exercises run()'s bounded php://input read (empty in
+    // CLI). Absent raw_body derives matching bytes for ordinary form arrays;
+    // explicit raw-empty/multipart cases remain available for framing tests.
     $rawBody = array_key_exists('raw_body', $job) ? $job['raw_body'] : '';
     if ($rawBody !== null && !is_string($rawBody)) {
         $rawBody = (string)$rawBody;
+    }
+    $contentType = isset($server['CONTENT_TYPE']) && is_string($server['CONTENT_TYPE'])
+        ? strtolower($server['CONTENT_TYPE'])
+        : '';
+    $isForm = $contentType === '' || str_contains($contentType, 'application/x-www-form-urlencoded');
+    if (!array_key_exists('raw_body', $job) && $post !== [] && $isForm) {
+        $rawBody = http_build_query($post);
+        $server['CONTENT_TYPE'] ??= 'application/x-www-form-urlencoded';
+        $server['CONTENT_LENGTH'] ??= (string)strlen($rawBody);
     }
     $spyCalls = 0;
 

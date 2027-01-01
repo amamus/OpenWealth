@@ -57,14 +57,14 @@ final class WorkloadLimitTest extends TestCase
             $this->assertSame(2, $engineCalls, 'oversized body must make zero engine calls');
 
             // JSON nesting below/at the depth limit: allowed.
-            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(3), ''), $next);
+            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(3), 'a=1'), $next);
             $this->assertSame(200, $response->status());
-            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(4), ''), $next);
+            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(4), 'a=1'), $next);
             $this->assertSame(200, $response->status());
             $this->assertSame(4, $engineCalls);
 
             // One level above: 413 before any controller work.
-            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(5), ''), $next);
+            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(5), 'a=1'), $next);
             $this->assertErrorResponse($response, 413, 'http.json_depth_exceeded');
             $this->assertSame(4, $engineCalls, 'excessive JSON depth must make zero engine calls');
         } finally {

@@ -113,20 +113,17 @@ final class RequestLimitMiddleware
             && str_contains(strtolower($contentType), 'multipart/form-data');
         $hasParsedInput = $request->hasParsedInput();
         if ($rawLength === 0) {
-            // PHP may consume multipart input before application code runs,
-            // leaving php://input empty. In that case an untrusted length
-            // header cannot prove the real size; fail closed rather than
-            // misclassifying the request as a zero-byte body.
-            if ($isMultipart && $hasParsedInput) {
-                return $this->rejectBody('raw_body_unavailable');
+            // Parsed input proves that a body existed. Without raw bytes its
+            // size is unproven; raw-empty multipart is rejected even when the
+            // SAPI discarded the parsed values. More specific declared-length
+            // mismatches remain distinct where the raw stream was expected.
+            if ($hasParsedInput && !$isMultipart && $declaredLength !== null && $declaredLength > 0) {
+                return $this->rejectBody('content_length_mismatch');
             }
-            if ($transferEncoding !== null) {
+            if ($hasParsedInput || $isMultipart || $transferEncoding !== null) {
                 return $this->rejectBody('raw_body_unavailable');
             }
             if ($declaredLength !== null && $declaredLength > 0) {
-                return $this->rejectBody('content_length_mismatch');
-            }
-            if ($declaredLength === 0 && $hasParsedInput) {
                 return $this->rejectBody('content_length_mismatch');
             }
         }

@@ -114,9 +114,9 @@ final class RequestLimitMiddlewareTest extends TestCase
         // No content type: form path — raw size and array depth still enforced.
         $response = $middleware->handle($this->formRequest(str_repeat('a', 101), []), $next);
         $this->assertErrorCode($response, 413, 'http.body_too_large');
-        $response = $middleware->handle($this->formRequest('', $this->nestedArray(5)), $next);
+        $response = $middleware->handle($this->formRequest('a=1', $this->nestedArray(5)), $next);
         $this->assertErrorCode($response, 413, 'http.json_depth_exceeded');
-        $response = $middleware->handle($this->formRequest('', $this->nestedArray(4)), $next);
+        $response = $middleware->handle($this->formRequest('a=1', $this->nestedArray(4)), $next);
         $this->assertSame(200, $response->status());
         $this->assertSame(1, $calls);
     }
@@ -146,6 +146,64 @@ final class RequestLimitMiddlewareTest extends TestCase
                 'CONTENT_TYPE' => 'multipart/form-data; boundary=probe',
                 'CONTENT_LENGTH' => '50',
             ], true),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'raw_body_unavailable');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testParsedUrlencodedInputWithoutRawBodyOrLengthIsRejected(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', ['a' => '1'], ['CONTENT_TYPE' => 'application/x-www-form-urlencoded']),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'raw_body_unavailable');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testParsedUrlencodedInputWithMismatchedDeclaredLengthIsRejected(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', ['a' => '1'], [
+                'CONTENT_TYPE' => 'application/x-www-form-urlencoded',
+                'CONTENT_LENGTH' => '10',
+            ]),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'content_length_mismatch');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testEmptyMultipartWithoutParsedInputIsRejectedWhenLengthIsAbsent(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', [], ['CONTENT_TYPE' => 'multipart/form-data; boundary=probe']),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'raw_body_unavailable');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testEmptyMultipartWithoutParsedInputIsRejectedAtZeroLength(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', [], [
+                'CONTENT_TYPE' => 'multipart/form-data; boundary=probe',
+                'CONTENT_LENGTH' => '0',
+            ]),
             $this->spy($calls)
         );
 

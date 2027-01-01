@@ -20,12 +20,17 @@ application error code, and no application security headers**. Configure and
 verify equivalent web-server error handling and mandatory headers separately;
 do not claim that the application decorated a response it never executed.
 
-## Multipart fail-closed contract
+## Raw-body fail-closed contract
 
-When automatic post parsing consumes multipart input, `php://input` can be empty.
-An untrusted `Content-Length` cannot prove the actual size in that state.
-OpenWealth therefore rejects raw-body-unavailable multipart input with `413`
-`http.body_too_large` and `X-Request-Body-Rejection: raw_body_unavailable`.
+When automatic post parsing consumes input, `php://input` can be empty. An
+untrusted `Content-Length` cannot prove the actual size in that state. Parsed
+input proves that a body existed, so OpenWealth rejects **every** raw-empty
+request with parsed fields or files. It also rejects every raw-empty multipart
+request, even when the SAPI discarded the parsed values and none remain.
+Rejections use `413` `http.body_too_large` with
+`X-Request-Body-Rejection: raw_body_unavailable`; more specific declared
+overflow/framing mismatches retain their distinct reasons. Only a genuinely
+empty non-multipart request with consistent zero/absent framing may proceed.
 The localized message covers both known overflow and size that cannot be
 verified. No current production form requires multipart or file upload.
 
