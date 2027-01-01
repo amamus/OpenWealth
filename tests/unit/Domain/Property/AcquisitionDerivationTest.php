@@ -28,7 +28,7 @@ final class AcquisitionDerivationTest extends TestCase
             'sourceDirection' => 'purchase_price',
             'derivedField' => 'totalBudgetCents',
             'costBasis' => 'itemised_fixed_cents',
-            'engineVersion' => '0.2.0',
+            'engineVersion' => '0.3.0',
             'inputSchemaVersion' => 1,
         ], $result->toArray());
         $this->assertFalse(array_key_exists('estimatedMarketValueCents', $result->toArray()));

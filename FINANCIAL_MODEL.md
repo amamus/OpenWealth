@@ -1,21 +1,22 @@
 # OpenWealth Financial Model
 
-**Status:** M1 foundation plus local M2 Task 4 candidate; engine `0.2.0`; input schema `1`.
+**Status:** M1 foundation plus local M2 Task 4 candidate; engine `0.3.0`; input schema `1`.
 **Requirements baseline:** `MasterImplementationPrompt.md` and `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`.
 
 This document describes the calculations that exist in Tasks 2–7 and the rules for
-later modules. Engine `0.2.0` adds the local Task 4 acquisition-source derivation
-described in §8. Task 4 is still in progress and has no independent acceptance or
-publication claim. The complete monthly planning engine, persistence, and later-milestone
-accounting flows do not yet exist.
+later modules. Engine `0.2.0` added the local Task 4 acquisition-source derivation
+described in §8; engine `0.3.0` adds capped-payment residual/capacity evaluation in §11.
+Task 4 is still in progress and has no independent acceptance or publication claim.
+The complete monthly planning engine, persistence, and later-milestone accounting flows
+do not yet exist.
 
 ## 1. Scope and engine versioning
 
 The M1 engine covers mortgage annuity payments and schedules, investment projection,
 inflation adjustment, net-wealth snapshots, and acquisition-cost derivation. Engine
-`0.2.0` adds canonical itemised/dual-source acquisition derivation without changing
-the M1 formulas. The PHP domain engine is deterministic, presentation-free, and
-independent of the database.
+`0.2.0` adds canonical itemised/dual-source acquisition derivation and `0.3.0` adds
+bounded mortgage residual/capacity calculations without changing the M1 formulas. The
+PHP domain engine is deterministic, presentation-free, and independent of the database.
 
 `EngineVersion::VERSION` follows semantic versioning independently of the application:
 
@@ -208,6 +209,7 @@ Re-derive and compare the values with:
 
 ```bash
 python3 tests/fixtures/derive_reference_values.py
+python3 tests/fixtures/derive_mortgage_capacity_reference_values.py
 python3 tests/fixtures/verify_annuity.py
 php bin/test tests/unit/Fixtures
 ```
@@ -216,8 +218,11 @@ Key references include fixture A payment `487475` cents, final payment `487433`,
 interest `73791558`, and zero final balance; fixture B price `92592593` and costs
 `7407407`; fixture C real return `0.0`. Additional references cover zero interest,
 residual debt, positive/negative investment returns, and inflation-adjusted value.
-`ReferenceFixtureTest` consumes the shared file so the engine and fixtures cannot drift
-silently. The tolerances in section 2 apply; exact invariants remain exact.
+The separate `derive_mortgage_capacity_reference_values.py` probe independently checks
+five capacity references with `Decimal`: the 12-month/month-6 residuals, early payoff,
+zero-rate one-cent boundary, positive-rate one-cent boundary, and infeasible one-cent
+case. `ReferenceFixtureTest` consumes the shared M1 file so the engine and fixtures
+cannot drift silently. The tolerances in section 2 apply; exact invariants remain exact.
 
 The second Python check independently sums discounted instalments at 80 decimal
 digits and compares the PHP quote and every posted field, including near-zero
@@ -250,3 +255,33 @@ rates and values on both sides of a half-cent tie.
   Unknown sources/costs are incomplete, dual-source conflicts are explicit, and
   overflow is never wrapped or silently truncated. Aggregate-rate calculations
   retain the M1 envelope and failure behavior.
+
+## 11. Mortgage residual and capacity in 0.3.0
+
+`MortgageCapacity::evaluateResidual()` composes `AmortizationScheduleGenerator::generateWithPayment()`.
+It never calls `generate()` to force an adjusted maturity payment at a reporting date.
+Regular payments remain capped; early payoff returns the actual adjusted final payment
+and first zero-balance month. Positive residual states are `beyond_horizon`; payment at
+or below interest returns `infeasible` with null residual rather than numeric zero.
+
+Fixation input is limited to whole monthly posting periods. When fixation ends before
+the requested reporting month or capacity term, the result is `fixation_limited` with
+`assumptionRequired=true`; no current rate is extended and no month beyond fixation is
+emitted. Successor-rate, refinancing, partial-period, and special-repayment behavior
+remain M4 scope rather than an implicit Task 4 assumption.
+
+`largestPrincipal()` uses the checked upper bound `min(payment × term, policy cap,
+MonetaryMath::MAX_CENTS)`. The product is guarded with integer division before multiply.
+For non-negative nominal rates, posted interest and closing balances are monotonic in
+opening principal, so binary search can find the largest fully repaid integer principal.
+Every candidate uses the same capped `generateWithPayment()` path. The next cent is
+also evaluated and must fail unless an explicit policy cap or the monetary envelope
+prevents that check. Candidate negative amortisation makes only that candidate
+infeasible; invalid arithmetic and work-bound overflow are not swallowed.
+
+The default horizon is 600 months and at most 64 candidate evaluations are allowed;
+configured `term × iteration` work is capped at 1,000,000 postings. Results expose the
+actual evaluation count and engine version. Reference checks include zero-rate capacity
+`9999999` with next-cent residual `1`, positive-rate capacity `9901` with next cent
+`9902` and residual `1`, early payoff month `2`/final payment `40000`, and the 12-month
+residual `88436194` cents under the existing documented tolerance.

@@ -2,7 +2,7 @@
 
 - **Baseline:** `MasterImplementationPrompt.md` (§ references below)
 - **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
-- **Updated:** 2027-01-01T14:52:19.075Z (UTC), M2 Task 4 local slices 4A–4C verified at 363 tests/4956 assertions; engine `0.2.0` candidate documented; no Task 4 acceptance or publication claimed
+- **Updated:** 2027-01-01T14:56:09.777Z (UTC), M2 Task 4 local slices 4A–4D verified at 374 tests/5086 assertions; engine `0.3.0` candidate documented; no Task 4 acceptance or publication claimed
 
 Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
 artifact and its observed evidence; **planned** means no implementation or verification
@@ -14,9 +14,9 @@ acceptance at `b4452dcff6e38b3cc839a0cbb4fc93f4d941733c` (0 Critical / 0 Importa
 0 new Minor; 220 tests/3972 assertions) and Task 2 handoff. Task 2 candidate
 `09d40022931e9092b14d830bd807848cc0f0f3d7` then received ACCEPT TASK 2 CANDIDATE
 (0 Critical / 0 Important / 0 new Minor; 251 tests/4496 assertions) and Task 4 handoff.
-Every later task remains uncompleted. Local Task 4 slices 4A–4C now contain canonical
-household/property/investment input objects and an engine `0.2.0` acquisition-derivation
-candidate; MortgageCapacity, the aggregate InputSnapshot validator, independent review,
+Every later task remains uncompleted. Local Task 4 slices 4A–4D now contain canonical
+household/property/investment inputs, acquisition derivation, and bounded MortgageCapacity
+with engine `0.3.0` metadata; the aggregate InputSnapshot validator, independent review,
 and publication remain outstanding. These local slices are not whole-Task-4 evidence.
 Six Task 1 Minor items, the Task 2 legacy-harness disclosure Minor, and all external
 gates remain explicit.
@@ -96,9 +96,9 @@ requirements for the named milestone, not evidence that those tests already exis
 | §11 | Assets and liabilities | M2 Task 4 local `Asset.php`, `Liability.php`; valuation/monthly identity later | `AssetTest` 6/19 and `LiabilityTest` 6/20, exit 0; restricted/conditional/pension exclusion and unknown states tested | Local input candidate only; complete valuation/debt/net-wealth flows planned |
 | §12 | Current housing situation | M2 Task 4 local `HousingSituation.php`; scenario behavior Task 5 | `HousingSituationTest` 6 tests/29 assertions, exit 0; rent identity, owner costs and explicit removal/overlap dates | Local input candidate only; rent removal/overlap execution planned Task 5 |
 | §13 | Existing real estate | M2 Task 4 local `src/Domain/Property/`; advanced behavior M4 | Complete Property directory **41 tests/189 assertions, exit 0/stderr 0**; multiple mortgages and distinct value/offer round-trip | Local input candidate only; valuation/sale/advanced property behavior planned M2/M4 |
-| §14 | Complete property acquisition model | M2 Task 4 local `Acquisition.php`, `AcquisitionDerivation.php`; construction/bridge/partial payments M4 | `AcquisitionTest` 8/40 and `AcquisitionDerivationTest` 8/31, exit 0; working-tree full suite **363/4956, exit 0/stderr 0**; fixed-cent and M1 aggregate-rate directions, conflicts, unknowns and overflow; engine `0.2.0` candidate | Local derivation candidate only; Task 4 acceptance and M4 behavior remain open |
-| §15 | Complete investment model | M2 Task 4C local `src/Domain/Investment/`; projection/comparison M2 Task 5/M6 | Investment directory **15 tests/65 assertions, exit 0/stderr 0**; working-tree full suite **363/4956**; multiple portfolios, explicit withdrawals/pauses, negative returns and nominal/effective separation round-trip | Local input candidate only; fees/tax/posting/allocation/comparison behavior remains planned M2/M6 |
-| §16 | Complete mortgage model | M2 Task 4 local `src/Domain/Property/Mortgage.php`; Capacity Task 4D and advanced behavior M4 | `MortgageTest` 6 tests/27 assertions, exit 0; nominal/effective rates, residual date and fixation inputs remain separate | Local input candidate only; Capacity, refinancing/special repayments and residual calculations remain open |
+| §14 | Complete property acquisition model | M2 Task 4 local `Acquisition.php`, `AcquisitionDerivation.php`; construction/bridge/partial payments M4 | `AcquisitionTest` 8/40 and `AcquisitionDerivationTest` 8/31, exit 0; working-tree full suite **374/5086, exit 0/stderr 0**; fixed-cent and M1 aggregate-rate directions, conflicts, unknowns and overflow; introduced in local `0.2.0`, current result metadata `0.3.0` | Local derivation candidate only; Task 4 acceptance and M4 behavior remain open |
+| §15 | Complete investment model | M2 Task 4C local `src/Domain/Investment/`; projection/comparison M2 Task 5/M6 | Investment directory **15 tests/65 assertions, exit 0/stderr 0**; working-tree full suite **374/5086**; multiple portfolios, explicit withdrawals/pauses, negative returns and nominal/effective separation round-trip | Local input candidate only; fees/tax/posting/allocation/comparison behavior remains planned M2/M6 |
+| §16 | Complete mortgage model | M2 Task 4 local `src/Domain/Property/Mortgage.php`, `src/Domain/Finance/Mortgage/MortgageCapacity.php`; advanced behavior M4 | `MortgageTest` 6/27 and `MortgageCapacityTest` **11/130**, exit 0; working-tree full suite **374/5086**; independent Decimal capacity fixture 5/5; capped residuals, early payoff, one-cent boundaries, infeasible/fixation/policy states and work bounds | Local engine `0.3.0` candidate only; successor rates, refinancing/special repayments and partial fixation periods remain open M4 |
 | §17 | Financing offer management | M4; `src/Domain/Offer/` | Planned offer CRUD/version/status/comparison tests | planned M4 |
 | §18 | Financing components | M4; `src/Domain/Offer/`, `src/Domain/Finance/Financing/` | Planned linked-component and disbursement tests | planned M4 |
 | §19 | Special repayment rights | M4; `src/Domain/Finance/Financing/` | Planned eligibility/limits/allocation tests | planned M4 |
