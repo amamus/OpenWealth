@@ -129,6 +129,43 @@ or a plan defect for which every path forward is a guess. External evidence requ
 — independent external reviews, official-source verification, and ALL-INKL hosting
 access — remain explicit blockers and must never be manufactured or inferred.
 
+## ADR-0010 — Route-specific fail-closed calculation payload contract (M2 Task 1 fix round 1)
+
+**Status:** Accepted at `2027-01-01T00:29:55.000Z` (UTC).
+**Source:** independent review round 1, Important finding 9 (additive workload payload
+contract fail-open), resolved under the standing owner instruction "do not ask again, go
+allways with your recommanded option" by choosing the reviewer's first/recommended option.
+
+**Decision:** workload admission validates calculation input under a route-specific,
+fail-closed descriptor contract instead of the previous additive pass-through:
+
+- Safe methods (GET/HEAD/OPTIONS) never carry calculation input and skip body validation.
+- Paths declared in `workload.non_calculation_paths` (committed default: `['/logout']`)
+  skip body validation on non-safe requests; counters still apply. Absent configuration
+  means NO exclusions (fail closed).
+- Every other non-safe request is a calculation route whose body MUST satisfy the
+  contract: top-level keys are exactly `scenarios` and `_csrf`; `scenarios` must be an
+  array of at most `max_scenarios` descriptors; each descriptor may contain only
+  `term_months`, `annual_rate`, `amounts`, `dates`, `items`, `events`. Unknown, missing
+  or nested calculation-shaped keys are rejected with 422 `workload.invalid_calculation`.
+  Top-level unwrapped descriptor shapes are no longer accepted.
+
+**Rationale:** the previous contract validated only seven recognized top-level keys and
+passed everything else through, so calculation-shaped bodies using different or nested
+keys bypassed amount/rate/date/term/work validation before Tasks 4/8 depended on it.
+The route-declaration list keeps GET/home and logout coherent while making every
+calculation route fail closed by default. Actual exploitability against the future engine
+could not be verified in Task 1 (no engine is wired yet); the contract removes the
+bypass structurally.
+
+**Evidence:** review `task-1-review-round-1.md` (Important 9, incl. the pass-through pin
+at `tests/integration/Http/WorkloadLimitTest.php:112-113`); fix-round regressions
+`WorkloadLimitTest::testCalculationPayloadContractIsFailClosed` and the updated
+`testCalculationWorkBoundsUseCheckedArithmetic` (unknown top-level key, nested
+`data.scenarios`, missing scenarios, unknown scenario key, unwrapped descriptor → 422;
+`_csrf` allowed; POST /logout arbitrary body → pass with counters consumed; GET skips);
+mutation check J (body validation disabled) killed by both tests and restored.
+
 ## Review rulings log
 
 M1 was executed task-by-task under review; review and dispatch decisions were recorded

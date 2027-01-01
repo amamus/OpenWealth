@@ -55,6 +55,13 @@ return [
         // Default: none — X-Forwarded-For is always ignored. Only list
         // explicitly verified proxy infrastructure here.
         'trusted_proxies' => [],
+        // Route declarations for the fail-closed calculation payload contract
+        // (fix round 1, Important 9 — owner ruling, ADR-0010): non-safe
+        // requests to these paths are NOT calculation routes and skip body
+        // validation (counters still apply). Every other non-safe request
+        // must present the scenarios descriptor contract. Task 4 declares its
+        // calculation routes implicitly by not listing them here.
+        'non_calculation_paths' => ['/logout'],
         // HMAC key for workload client pseudonyms. Resolved fail-closed by
         // the bootstrap (resolveWorkloadHashKey): production REQUIRES a
         // high-entropy override (>= 32 chars) via this key, the

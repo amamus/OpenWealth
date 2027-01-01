@@ -400,6 +400,10 @@ final class FrontControllerPipelineTest extends TestCase
                 // High-entropy test key: production composition fails closed
                 // without one since fix round 1 (Important 3).
                 'client_hash_key' => str_repeat('k', 40),
+                // Route declarations for the fail-closed payload contract
+                // (Important 9): /logout and the test spy route are not
+                // calculation routes.
+                'non_calculation_paths' => ['/logout', '/spy'],
             ],
         ];
     }

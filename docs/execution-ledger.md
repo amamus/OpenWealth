@@ -171,3 +171,35 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   workload, throttle, and storage defaults because the plan requires numeric limits but
   supplies no values. These are reversible technical abuse-prevention defaults, not
   financial-policy claims; boundary tests and later configuration changes remain required.
+
+## M2 Task 1 fix round 1 (2027-01-01, FIX_BASE 5557240c326c88287d0a69469e5a09a48f18165e)
+
+- Independent review round 1 returned **Needs fixes** (2 Critical, 9 Important, 3 Minor);
+  verbatim report `task-1-review-round-1.md`. Fix round dispatched to the original
+  implementer with the standing no-ask rule; no push/merge authorized.
+- **Payload-contract ruling (Important 9):** under the standing owner instruction
+  "do not ask again, go allways with your recommanded option", the reviewer's
+  first/recommended option was chosen: a **route-specific, fail-closed descriptor
+  contract** (ADR-0010) instead of owner acceptance of pass-through. Calculation routes
+  (non-safe methods on paths not declared in `workload.non_calculation_paths`, committed
+  default `['/logout']`) must present the `scenarios` descriptor contract; unknown,
+  missing or nested calculation-shaped keys are rejected 422. GET/home and logout stay
+  coherent; `_csrf` remains an allowed top-level key. Evidence: updated
+  `WorkloadLimitTest` (pass-through pin replaced; direct unknown/nested/missing-scenario
+  tests) and mutation check J.
+- **HMAC-key ruling (Important 3):** reviewer-recommended fail-closed behavior adopted:
+  production requires a high-entropy override (>= 32 chars, known-public keys refused);
+  only explicit `app.environment === 'development'` may use the clearly labeled
+  `DEV_WORKLOAD_HASH_KEY`. The committed public fallback key was removed from
+  `config/app.php`.
+- **Error-rendering ruling (Important 8):** external equivalent de/en rendering chosen
+  over a machine-only contract amendment; technical codes remain stable.
+- **Minor findings:** all three fixed with explicit declaration and tests (Minor 1 session
+  state discard + inclusive expiry boundary; Minor 2 HTTPS redirect query preservation;
+  Minor 3 report wording correction + default pinning) — none silently deferred.
+- Fix commits (each with the required Mistral Vibe trailer, focused RED/GREEN evidence and
+  full-suite verification): session boundary `709d7489193158cc50ff3aab78efd6667c1aee4b`;
+  bounded reads/in-stage JSON decode/error boundaries/list-atomic config
+  `3d3451877d4c33a4efed763c0747bc4abbdb6c0d`; hash key/storage/corruption fail-closed
+  `dbb096026e6871d306893a9374b6e09cf46b73b8`; payload contract + this ruling record
+  (this commit). Full report: `task-1-fix-round-1-report.md` in the SDD workspace.

@@ -109,8 +109,11 @@ final class WorkloadLimitTest extends TestCase
                 $this->assertSame($before, $engineCalls, 'invalid calculation must make zero engine calls');
             };
 
-            // Bodies without workload keys are not calculation requests: pass through.
-            $expectAllowed(['unrelated' => 'value']);
+            // Fix round 1 (Important 9, owner ruling: route-specific
+            // fail-closed descriptor contract): a body with unknown top-level
+            // keys on a calculation route is REJECTED, never passed through.
+            // This replaces the old pass-through pin the reviewer flagged.
+            $expectRejected(['unrelated' => 'value'], 'workload.invalid_calculation');
 
             // Scenario count: at the limit allowed, above rejected.
             $expectAllowed(['scenarios' => array_fill(0, 20, ['term_months' => 1])]);
@@ -178,9 +181,11 @@ final class WorkloadLimitTest extends TestCase
                 ['term_months' => 500, 'items' => array_fill(0, 1000, [])],
                 ['term_months' => 501, 'items' => array_fill(0, 1000, [])],
             ]], 'workload.work_exceeded'); // 1 001 000 > 1 000 000
-            // Top-level (unwrapped) single-scenario shape is bounded too.
-            $expectRejected(['term_months' => 601], 'workload.term_out_of_range');
-            $expectAllowed(['term_months' => 12, 'items' => [[], []]]);
+            // Top-level (unwrapped) descriptor shapes are no longer accepted:
+            // calculation routes require the scenarios wrapper (fail-closed
+            // descriptor contract, fix round 1 Important 9).
+            $expectRejected(['term_months' => 601], 'workload.invalid_calculation');
+            $expectAllowed(['scenarios' => [['term_months' => 12, 'items' => [[], []]]]]);
         } finally {
             $this->cleanupTempDirs();
         }
@@ -619,6 +624,73 @@ final class WorkloadLimitTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 1 (Important 9) — owner ruling: route-specific, fail-closed
+     * descriptor contract. Calculation routes (non-safe methods on paths not
+     * declared in workload.non_calculation_paths) MUST present the descriptor
+     * contract; calculation-shaped input with unknown or nested keys can no
+     * longer bypass validation. Declared non-calculation routes and safe
+     * methods skip body validation (counters still consumed).
+     */
+    public function testCalculationPayloadContractIsFailClosed(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            $store = new WorkloadCounterStore($dir, 60, 100000, 100000, 100);
+            $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
+            $engineCalls = 0;
+            $next = $this->spy($engineCalls);
+
+            $expectRejected = function (string $method, string $path, array $body, string $code) use ($middleware, $next, &$engineCalls): void {
+                $before = $engineCalls;
+                $response = $middleware->handle($this->request($method, $path, $body, ''), $next);
+                $this->assertErrorResponse($response, 422, $code);
+                $this->assertSame($before, $engineCalls, 'contract violation must make zero engine calls');
+            };
+
+            // Unknown top-level key alongside a valid scenarios wrapper.
+            $expectRejected('POST', '/calculate', ['scenarios' => [['term_months' => 12]], 'extra' => 1], 'workload.invalid_calculation');
+            // Body with no recognized keys at all (the old pass-through hole).
+            $expectRejected('POST', '/calculate', ['unrelated' => 'value'], 'workload.invalid_calculation');
+            // Nested calculation-shaped input: the wrapper is not top-level.
+            $expectRejected('POST', '/calculate', ['data' => ['scenarios' => [['term_months' => 12]]]], 'workload.invalid_calculation');
+            // Missing scenarios on a calculation route (only the CSRF field).
+            $expectRejected('POST', '/calculate', ['_csrf' => 'sometoken'], 'workload.invalid_calculation');
+            // Empty body on a calculation route: fail closed.
+            $expectRejected('POST', '/calculate', [], 'workload.invalid_calculation');
+            // Unknown key INSIDE a scenario descriptor.
+            $expectRejected('POST', '/calculate', ['scenarios' => [['term_months' => 12, 'unexpected' => 1]]], 'workload.invalid_calculation');
+            // Unwrapped top-level descriptor keys are not accepted.
+            $expectRejected('POST', '/calculate', ['term_months' => 12], 'workload.invalid_calculation');
+
+            // The _csrf body field is an allowed top-level key (CSRF tokens
+            // travel in form bodies) and does not break the contract.
+            $response = $middleware->handle(
+                $this->request('POST', '/calculate', ['scenarios' => [['term_months' => 12]], '_csrf' => 'sometoken'], ''),
+                $next
+            );
+            $this->assertSame(200, $response->status(), 'the _csrf field must be allowed alongside scenarios');
+
+            // Safe methods never carry calculation input: GET on a calculation
+            // path skips body validation entirely (GET/home stays coherent).
+            $response = $middleware->handle(
+                $this->request('GET', '/calculate', ['scenarios' => [['term_months' => 99999]]], ''),
+                $next
+            );
+            $this->assertSame(200, $response->status(), 'safe methods must skip body validation');
+
+            // Declared non-calculation routes skip body validation but still
+            // consume counters: POST /logout with an arbitrary body passes.
+            $before = $engineCalls;
+            $response = $middleware->handle($this->request('POST', '/logout', ['anything' => 'goes', 'nested' => ['x' => 1]], ''), $next);
+            $this->assertSame(200, $response->status(), 'declared non-calculation routes must skip body validation');
+            $this->assertSame($before + 1, $engineCalls);
+            $this->assertTrue(count(glob($dir . '/client_*.count') ?: []) >= 1, 'counters must still be consumed on non-calculation routes');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
@@ -650,6 +722,9 @@ final class WorkloadLimitTest extends TestCase
             'max_client_buckets' => 1000,
             'storage_path' => $storagePath,
             'trusted_proxies' => [],
+            // Route declarations for the fail-closed payload contract (fix
+            // round 1, Important 9): /logout is not a calculation route.
+            'non_calculation_paths' => ['/logout'],
             // High-entropy test key (>= 32 chars): the middleware refuses
             // short keys since fix round 1 (Important 3).
             'client_hash_key' => 'test-key-' . bin2hex(random_bytes(16)),

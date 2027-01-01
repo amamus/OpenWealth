@@ -14,19 +14,30 @@ use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
  *
  * Two responsibilities, both completed before any engine callable:
  *
- * 1. Calculation bounds (422): amounts stay inside the MonetaryMath cent
- *    envelope, rates are finite and within the configured absolute ceiling,
- *    dates are valid ISO calendar dates, terms and item counts are integers
- *    within the configured bounds, scenario count is bounded, and the total
- *    scenario x month x item work is computed with checked integer
- *    arithmetic before any allocation. Bodies without workload keys are not
- *    calculation requests and pass through (schema validation belongs to the
- *    canonical input model, Task 4).
+ * 1. Calculation bounds (422) under a route-specific, FAIL-CLOSED descriptor
+ *    contract (fix round 1, Important 9 — owner ruling: recommended option,
+ *    recorded in docs/architecture-decisions.md ADR-0010): safe methods
+ *    (GET/HEAD/OPTIONS) never carry calculation input, and paths declared in
+ *    workload.non_calculation_paths (e.g. /logout) skip body validation.
+ *    Every other non-safe request is a calculation route whose body MUST
+ *    satisfy the contract: top-level keys are exactly 'scenarios' and
+ *    '_csrf'; 'scenarios' must be an array of at most max_scenarios
+ *    descriptors; each descriptor may contain only the keys term_months,
+ *    annual_rate, amounts, dates, items, events. Unknown or nested
+ *    calculation-shaped keys are rejected with 422 instead of bypassing
+ *    validation. Within the contract, amounts stay inside the MonetaryMath
+ *    cent envelope, rates are finite and within the configured absolute
+ *    ceiling, dates are valid ISO calendar dates, terms and item counts are
+ *    integers within the configured bounds, and the total scenario x month x
+ *    item work is computed with checked integer arithmetic before any
+ *    allocation.
  *
  * 2. Shared atomic counters (429/503): the client identifier is a keyed
  *    HMAC-SHA-256 digest of the client address — raw IPs are never stored.
  *    Forwarded headers are ignored unless the immediate peer is an
- *    explicitly configured trusted proxy (default: none).
+ *    explicitly configured trusted proxy (default: none). Counters are
+ *    consumed on every admitted request, including declared non-calculation
+ *    routes.
  *
  * Bounds are validated before counters are consumed, so malformed input
  * never burns rate budget; both run before the next callable, which is the
@@ -34,7 +45,8 @@ use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
  */
 final class WorkloadLimitMiddleware
 {
-    private const WORKLOAD_KEYS = ['scenarios', 'term_months', 'annual_rate', 'amounts', 'dates', 'items', 'events'];
+    private const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+    private const TOP_LEVEL_KEYS = ['scenarios', '_csrf'];
     private const DESCRIPTOR_KEYS = ['term_months', 'annual_rate', 'amounts', 'dates', 'items', 'events'];
 
     private readonly float $maxAbsRate;
@@ -45,6 +57,8 @@ final class WorkloadLimitMiddleware
     private readonly string $clientHashKey;
     /** @var list<string> */
     private readonly array $trustedProxies;
+    /** @var list<string> */
+    private readonly array $nonCalculationPaths;
 
     /** @param array<string, mixed> $config full application config (uses the 'workload' section) */
     public function __construct(array $config, private readonly WorkloadCounterStore $store)
@@ -84,11 +98,25 @@ final class WorkloadLimitMiddleware
             }
         }
         $this->trustedProxies = array_values($trusted);
+
+        // Route declarations for the fail-closed payload contract: paths
+        // whose non-safe requests are NOT calculation routes (e.g. /logout).
+        // Absent means no exclusions — fail closed.
+        $nonCalculation = $workload['non_calculation_paths'] ?? [];
+        if (!is_array($nonCalculation)) {
+            throw new \InvalidArgumentException('workload.non_calculation_paths must be an array');
+        }
+        foreach ($nonCalculation as $path) {
+            if (!is_string($path) || $path === '' || !str_starts_with($path, '/')) {
+                throw new \InvalidArgumentException('workload.non_calculation_paths must contain absolute path strings');
+            }
+        }
+        $this->nonCalculationPaths = array_values($nonCalculation);
     }
 
     public function handle(Request $request, callable $next): Response
     {
-        $violation = $this->validateWorkload($request->body());
+        $violation = $this->validateWorkload($request);
         if ($violation !== null) {
             return ErrorResponse::withCode(422, $violation);
         }
@@ -133,45 +161,47 @@ final class WorkloadLimitMiddleware
     }
 
     /**
-     * @param array<string, mixed> $body
+     * The route-specific, fail-closed descriptor contract (fix round 1,
+     * Important 9). Safe methods and declared non-calculation paths skip body
+     * validation; every other non-safe request is a calculation route whose
+     * body MUST satisfy the contract — unknown, missing or nested
+     * calculation-shaped keys are rejected, never passed through.
+     *
      * @return string|null technical error code, or null when within bounds
      */
-    private function validateWorkload(array $body): ?string
+    private function validateWorkload(Request $request): ?string
     {
-        $hasWorkloadKeys = false;
-        foreach (self::WORKLOAD_KEYS as $key) {
-            if (array_key_exists($key, $body)) {
-                $hasWorkloadKeys = true;
-                break;
-            }
+        if (in_array($request->method(), self::SAFE_METHODS, true)) {
+            return null;
         }
-        if (!$hasWorkloadKeys) {
+        if (in_array($request->path(), $this->nonCalculationPaths, true)) {
             return null;
         }
 
-        $descriptors = [];
-        if (array_key_exists('scenarios', $body)) {
-            if (!is_array($body['scenarios'])) {
+        $body = $request->body();
+        foreach (array_keys($body) as $key) {
+            if (!in_array($key, self::TOP_LEVEL_KEYS, true)) {
                 return 'workload.invalid_calculation';
             }
-            if (count($body['scenarios']) > $this->maxScenarios) {
-                return 'workload.too_many_scenarios';
-            }
-            foreach ($body['scenarios'] as $scenario) {
-                if (!is_array($scenario)) {
-                    return 'workload.invalid_calculation';
-                }
-                $descriptors[] = $scenario;
-            }
         }
-        $topLevel = array_intersect(self::DESCRIPTOR_KEYS, array_keys($body));
-        if ($topLevel !== []) {
-            $descriptors[] = $body;
+        if (!array_key_exists('scenarios', $body) || !is_array($body['scenarios'])) {
+            return 'workload.invalid_calculation';
+        }
+        if (count($body['scenarios']) > $this->maxScenarios) {
+            return 'workload.too_many_scenarios';
         }
 
         $totalWork = 0;
-        foreach ($descriptors as $descriptor) {
-            $violation = $this->validateDescriptor($descriptor, $totalWork);
+        foreach ($body['scenarios'] as $scenario) {
+            if (!is_array($scenario)) {
+                return 'workload.invalid_calculation';
+            }
+            foreach (array_keys($scenario) as $key) {
+                if (!in_array($key, self::DESCRIPTOR_KEYS, true)) {
+                    return 'workload.invalid_calculation';
+                }
+            }
+            $violation = $this->validateDescriptor($scenario, $totalWork);
             if ($violation !== null) {
                 return $violation;
             }
