@@ -255,38 +255,14 @@ final class SessionBoundaryTest extends TestCase
         $storage = $root . '/storage/sessions';
         $config = $this->validConfig($storage);
         try {
-            $now = time();
-            $old = $now - self::ABSOLUTE_SECONDS - 3600;
-            // 250 long-expired session files (mtime beyond the absolute lifetime).
-            for ($i = 0; $i < 250; $i++) {
-                $file = $storage . '/sess_0expired' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
-                file_put_contents($file, 'expired');
-                touch($file, $old);
-            }
-            // 3 fresh files that must survive cleanup.
-            for ($i = 0; $i < 3; $i++) {
-                $file = $storage . '/sess_9fresh' . $i;
-                file_put_contents($file, 'fresh');
-                touch($file, $now);
-            }
-            clearstatcache();
-
+            // (a) No copy of session data may exist outside the approved store
+            // (handle run on a small store, where the pre-session cleanup
+            // completes within budget — fix round 3 order).
             $marker = 'OW-MARKER-' . bin2hex(random_bytes(8));
             $r1 = $this->runHarness($this->job($root, $config, ['marker' => $marker]));
-            $this->assertNull($r1['threw'], 'cleanup run must not throw: ' . json_encode($r1['threw']));
-            $this->assertSame(150, count(glob($storage . '/sess_0expired*') ?: []), 'one cleanup call must remove at most cleanup_batch expired files');
-            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), 'fresh files must survive cleanup');
+            $this->assertNull($r1['threw'], 'request must not throw: ' . json_encode($r1['threw']));
+            $this->assertSame(200, $r1['response']['status'] ?? null);
 
-            $r2 = $this->runHarness($this->job($root, $config));
-            $this->assertNull($r2['threw']);
-            $this->assertSame(50, count(glob($storage . '/sess_0expired*') ?: []), 'second cleanup call removes the next bounded batch');
-
-            $r3 = $this->runHarness($this->job($root, $config));
-            $this->assertNull($r3['threw']);
-            $this->assertSame(0, count(glob($storage . '/sess_0expired*') ?: []), 'remaining expired files are removed by later bounded calls');
-            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), 'fresh files must always survive cleanup');
-
-            // No copy of session data may exist outside the approved store.
             $matches = $this->filesContaining($root, $marker);
             $this->assertTrue(count($matches) >= 1, 'the marker must exist inside the approved store');
             foreach ($matches as $match) {
@@ -301,14 +277,70 @@ final class SessionBoundaryTest extends TestCase
                     "session file outside approved store: {$file}"
                 );
             }
-            // The approved store holds only native session files (no logs,
-            // backups or second copies).
+            // The approved store holds only native session files plus the
+            // documented empty technical lock file (.cleanup.lock, owner-only,
+            // ADR-0013) — no logs, backups, planning data or second copies.
             foreach (glob($storage . '/*') ?: [] as $file) {
+                $base = basename($file);
                 $this->assertTrue(
-                    str_starts_with(basename($file), 'sess_'),
-                    'unexpected non-session file in the approved store: ' . basename($file)
+                    str_starts_with($base, 'sess_') || $base === '.cleanup.lock',
+                    'unexpected file in the approved store: ' . $base
                 );
             }
+
+            // (b) Bounded removal with explicit operation budgets (cleanup
+            // action — pre-session pass, no session_start; fix round 3,
+            // Important 3 / ADR-0013).
+            $now = time();
+            $old = $now - self::ABSOLUTE_SECONDS - 3600;
+            for ($i = 0; $i < 250; $i++) {
+                $file = $storage . '/sess_0expired' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
+                file_put_contents($file, 'expired');
+                touch($file, $old);
+            }
+            for ($i = 0; $i < 3; $i++) {
+                $file = $storage . '/sess_9fresh' . $i;
+                file_put_contents($file, 'fresh');
+                touch($file, $now);
+            }
+            clearstatcache();
+
+            // Cap-binding pass: deletion_cap 100 with a generous work budget →
+            // explicit SATURATED at the 101st expired file (END not proven),
+            // exactly 100 removed, truthful telemetry — never silent success.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'deletion_cap' => 100, 'max_work' => 1000000,
+            ]));
+            $this->assertNull($out['threw'], 'cleanup pass must not throw: ' . json_encode($out['threw']));
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('SATURATED', $c['status'] ?? null, 'cap exhaustion before proven END must be explicit SATURATED');
+            $this->assertSame('deletion_cap', $c['reason'] ?? null);
+            $this->assertSame(100, $c['removed'] ?? null, 'exactly the bounded batch is removed');
+            $this->assertFalse($c['end_proven'] ?? true, 'END must not be claimed when the cap bound');
+            $this->assertSame(150, count(glob($storage . '/sess_0expired*') ?: []));
+            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), 'fresh files must survive cleanup');
+
+            // Completion pass: cap and budget sufficient → COMPLETE with proven
+            // END; the remaining expired files are removed.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'deletion_cap' => 250, 'max_work' => 1000000,
+            ]));
+            $this->assertNull($out['threw']);
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertTrue($c['end_proven'] ?? false, 'COMPLETE requires proven END');
+            $this->assertSame(150, $c['removed'] ?? null);
+            $this->assertSame(0, count(glob($storage . '/sess_0expired*') ?: []), 'all expired files removed by the completing pass');
+            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), 'fresh files must always survive cleanup');
+
+            // A further complete pass is idempotent.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'deletion_cap' => 250, 'max_work' => 1000000,
+            ]));
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertSame(0, $c['removed'] ?? null, 'a further complete pass removes nothing (idempotent)');
+            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []));
         } finally {
             $this->removeTree($root);
         }
@@ -439,6 +471,9 @@ final class SessionBoundaryTest extends TestCase
         $storage = $root . '/storage/sessions';
         $config = $this->validConfig($storage);
         try {
+            // (a) Hostile inherited GC settings (probability 1, divisor 1) must
+            // be overridden by apply() — native GC would otherwise delete all
+            // 250 expired files at session_start outside any bound.
             $now = time();
             $old = $now - self::ABSOLUTE_SECONDS - 3600;
             for ($i = 0; $i < 250; $i++) {
@@ -446,6 +481,17 @@ final class SessionBoundaryTest extends TestCase
                 file_put_contents($file, 'expired');
                 touch($file, $old);
             }
+            clearstatcache();
+            $out = $this->runHarness($this->job($root, $config, ['action' => 'apply_only', 'hostile_gc' => true]));
+            $this->assertNull($out['threw'], 'apply must not throw: ' . json_encode($out['threw']));
+            $this->assertSame('0', $out['gc_probability'], 'apply() must disable native GC');
+            $this->assertSame(250, count(glob($storage . '/sess_0expired*') ?: []), 'native GC must not have deleted anything at start');
+
+            // (b) Deterministic bounded removal via the operation-accounted
+            // cleanup pass (fix round 3): a cap-binding pass is explicitly
+            // SATURATED with exactly the bounded batch removed; a completing
+            // pass proves END and removes the rest; a further pass is
+            // idempotent. Fresh files always survive.
             for ($i = 0; $i < 3; $i++) {
                 $file = $storage . '/sess_9fresh' . $i;
                 file_put_contents($file, 'fresh');
@@ -453,102 +499,130 @@ final class SessionBoundaryTest extends TestCase
             }
             clearstatcache();
 
-            // Hostile inherited GC settings (probability 1, divisor 1) must be
-            // overridden by apply(); cleanup stays exactly batch-bounded. The
-            // deletion count and remaining files are deterministic; the
-            // examined count is order-dependent (the deletion cap can bind
-            // first) and is proven exactly in testCleanupBoundsTotalExaminationWork.
-            $jar = null;
-            $expectedRemaining = [150, 50, 0];
-            $expectedRemoved = [100, 100, 50];
-            foreach ([1, 2, 3] as $run) {
-                $job = $this->job($root, $config, ['hostile_gc' => true]);
-                if ($jar !== null) {
-                    $job['session_id'] = $jar; // same jar: no extra session files accumulate
-                }
-                $out = $this->runHarness($job);
-                $this->assertNull($out['threw'], "run {$run} must not throw: " . json_encode($out['threw']));
-                $this->assertSame('0', $out['gc_probability'], 'apply() must disable native GC');
-                $jar = $out['session_id'];
-                $remaining = count(glob($storage . '/sess_0expired*') ?: []);
-                $this->assertSame($expectedRemaining[$run - 1], $remaining, "run {$run}: expired files remaining");
-                $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), "run {$run}: fresh files survive");
-                $stats = $out['cleanup'] ?? null;
-                $this->assertSame($expectedRemoved[$run - 1], $stats['removed'] ?? null, "run {$run}: exactly the bounded batch removed (native GC would have deleted all 250 at start)");
-                $this->assertTrue(($stats['examined'] ?? 0) >= ($stats['removed'] ?? 0), "run {$run}: examined covers removed");
-                // Native handler creates session files with owner-only mode.
-                $ownFile = $storage . '/sess_' . $jar;
-                $this->assertTrue(is_file($ownFile));
-                $this->assertSame(0600, fileperms($ownFile) & 0777, 'session files must be created 0600');
-            }
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'deletion_cap' => 100, 'max_work' => 1000000, 'hostile_gc' => true,
+            ]));
+            $this->assertNull($out['threw'], 'cap-binding pass must not throw: ' . json_encode($out['threw']));
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('SATURATED', $c['status'] ?? null);
+            $this->assertSame('deletion_cap', $c['reason'] ?? null);
+            $this->assertSame(100, $c['removed'] ?? null, 'exactly the bounded batch removed (native GC would have deleted all 250)');
+            $this->assertFalse($c['end_proven'] ?? true);
+            $this->assertSame(150, count(glob($storage . '/sess_0expired*') ?: []), 'expired files remaining after the bounded pass');
+            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), 'fresh files survive');
+
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'deletion_cap' => 250, 'max_work' => 1000000,
+            ]));
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null, 'sufficient cap and budget complete the pass');
+            $this->assertTrue($c['end_proven'] ?? false);
+            $this->assertSame(150, $c['removed'] ?? null);
+            $this->assertSame(0, count(glob($storage . '/sess_0expired*') ?: []));
+            $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []));
+
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'deletion_cap' => 250, 'max_work' => 1000000,
+            ]));
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertSame(0, $c['removed'] ?? null, 'idempotent: nothing left to remove');
+
+            // (c) Native handler still creates session files owner-only.
+            $out = $this->runHarness($this->job($root, $config, ['hostile_gc' => true]));
+            $this->assertNull($out['threw']);
+            $this->assertSame('0', $out['gc_probability']);
+            $ownFile = $storage . '/sess_' . $out['session_id'];
+            $this->assertTrue(is_file($ownFile));
+            $this->assertSame(0600, fileperms($ownFile) & 0777, 'session files must be created 0600');
         } finally {
             $this->removeTree($root);
         }
     }
 
-    public function testCleanupBoundsTotalExaminationWork(): void
+    /**
+     * Fix round 3 (Important 3 / ADR-0013) — replaces the round-2 examination
+     * cap test: cleanup now uses ONE explicit operation budget with per-operation
+     * charging, and COMPLETE requires a proven END including the charged final
+     * unsuccessful read. Boundary tests pin the exact accounting (cost table
+     * documented in SessionCleanup's docblock):
+     *   empty store      = construct 1 + rewind 1 + 2 dots x 3 + final valid 1 = 9
+     *   + 1 foreign file = 9 + (valid 1 + current 1 + next 1)              = 12
+     *   + 1 expired file = 12 + (isFile 1 + filemtime 1 + open 1 + close
+     *                       reserve 1 + lock 1 + unlock reserve 1 + recheck
+     *                       stat 1 + unlink 1)                            = 20
+     * C-1 must SATURATE at the END-proving read (end_proven false); C must
+     * COMPLETE with remaining_work 0; C+1 must COMPLETE with remaining_work 1.
+     */
+    public function testCleanupOperationBudgetBoundariesAreExact(): void
     {
         $root = $this->makeProjectRoot();
-        $root2 = $this->makeProjectRoot();
         $storage = $root . '/storage/sessions';
-        $storage2 = $root2 . '/storage/sessions';
+        $config = $this->validConfig($storage);
         try {
-            // Scenario 1: all files expired, batch 10 (examination cap 100,
-            // deletion cap 10). The deletion cap binds first: exactly 10
-            // examined, 10 removed, 190 remain. Names avoid the hex session-id
-            // charset so globs cannot collide with the real session file.
-            $config = $this->validConfig($storage);
-            $config['session']['cleanup_batch'] = 10;
-            $now = time();
-            $old = $now - self::ABSOLUTE_SECONDS - 3600;
-            for ($i = 0; $i < 200; $i++) {
-                $file = $storage . '/sess_x' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
-                file_put_contents($file, 'expired');
-                touch($file, $old);
-            }
-            clearstatcache();
-            $out = $this->runHarness($this->job($root, $config));
-            $this->assertNull($out['threw']);
-            $stats = $out['cleanup'] ?? null;
-            $this->assertSame(10, $stats['removed'] ?? null, 'deletion cap binds at batch size');
-            // Recorded contract correction (fix round 2, Important 3): every
-            // traversed non-dot entry is now charged against the examination
-            // cap BEFORE filtering, including the current session's own file.
-            // The own file's directory position is hash-ordered, so examined
-            // is 10 (own file beyond the deletion-cap break) or 11 (own file
-            // charged inside the traversed prefix); removed and the remaining
-            // file count stay exact.
-            $this->assertTrue(
-                in_array($stats['examined'] ?? null, [10, 11], true),
-                'examination must charge every traversed entry including possibly the own session file: ' . json_encode($stats)
-            );
-            $this->assertSame(190, count(glob($storage . '/sess_x*') ?: []));
+            // --- Empty store: total cost 9. ---
+            $run = fn(int $maxWork) => $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'max_work' => $maxWork, 'deletion_cap' => 10,
+            ]))['cleanup'] ?? null;
 
-            // Scenario 2: mostly FRESH files (which never increment the
-            // deletion counter) plus a few expired ones. The TOTAL examination
-            // cap (10x batch = 100) must bind: exactly 100 files examined even
-            // though 155 candidates exist. The deletion cap (10) can never bind
-            // here because only 5 expired files exist.
-            $config2 = $this->validConfig($storage2);
-            $config2['session']['cleanup_batch'] = 10;
-            for ($i = 0; $i < 150; $i++) {
-                file_put_contents($storage2 . '/sess_zf' . str_pad((string)$i, 4, '0', STR_PAD_LEFT), 'fresh');
-            }
-            for ($i = 0; $i < 5; $i++) {
-                $file = $storage2 . '/sess_qe' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
-                file_put_contents($file, 'expired');
-                touch($file, $old);
-            }
+            $c = $run(8); // C-1: cannot afford the END-proving final read
+            $this->assertSame('SATURATED', $c['status'] ?? null, 'C-1 must saturate');
+            $this->assertSame('budget', $c['reason'] ?? null);
+            $this->assertFalse($c['end_proven'] ?? true, 'C-1 must not claim proven END');
+            $this->assertSame(0, $c['remaining_work'] ?? null);
+
+            $c = $run(9); // C: exact fit
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertTrue($c['end_proven'] ?? false, 'C must prove END via the charged final read');
+            $this->assertSame(0, $c['remaining_work'] ?? null);
+            $this->assertSame(0, $c['examined'] ?? null);
+
+            $c = $run(10); // C+1
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertSame(1, $c['remaining_work'] ?? null);
+
+            // --- One foreign file: total cost 12. ---
+            file_put_contents($storage . '/foreign.txt', 'x');
             clearstatcache();
-            $out2 = $this->runHarness($this->job($root2, $config2));
-            $this->assertNull($out2['threw']);
-            $stats = $out2['cleanup'] ?? null;
-            $this->assertSame(100, $stats['examined'] ?? null, 'total examination work must be capped at 10x batch');
-            $this->assertTrue(($stats['removed'] ?? 99) <= 5, 'at most the 5 expired files can be removed');
-            $this->assertSame(150, count(glob($storage2 . '/sess_zf*') ?: []), 'fresh files always survive');
+            $c = $run(11); // C-1
+            $this->assertSame('SATURATED', $c['status'] ?? null);
+            $this->assertFalse($c['end_proven'] ?? true, 'the final read must be charged: C-1 cannot prove END');
+            $this->assertSame(1, $c['examined'] ?? null, 'the foreign entry was examined and charged');
+            $this->assertTrue(is_file($storage . '/foreign.txt'), 'foreign files are never touched');
+
+            $c = $run(12); // C
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertTrue($c['end_proven'] ?? false);
+            $this->assertSame(1, $c['examined'] ?? null);
+            $this->assertSame(0, $c['remaining_work'] ?? null);
+            unlink($storage . '/foreign.txt');
+            clearstatcache();
+
+            // --- One expired session file: total cost 20 (deletion_cap 10). ---
+            $old = time() - self::ABSOLUTE_SECONDS - 3600;
+            $expired = $storage . '/sess_boundary1';
+            file_put_contents($expired, 'expired');
+            touch($expired, $old);
+            clearstatcache();
+
+            $c = $run(19); // C-1: the file is deleted but END cannot be proven
+            $this->assertSame('SATURATED', $c['status'] ?? null);
+            $this->assertFalse($c['end_proven'] ?? true, 'even after a deletion, C-1 cannot prove END');
+            $this->assertSame(1, $c['removed'] ?? null, 'the deletion itself was afforded and performed');
+            $this->assertFalse(is_file($expired));
+
+            // Recreate and run with the exact budget.
+            file_put_contents($expired, 'expired');
+            touch($expired, $old);
+            clearstatcache();
+            $c = $run(20); // C
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertTrue($c['end_proven'] ?? false);
+            $this->assertSame(1, $c['removed'] ?? null);
+            $this->assertSame(0, $c['remaining_work'] ?? null);
+            $this->assertFalse(is_file($expired), 'the expired file is removed on a completing pass');
         } finally {
             $this->removeTree($root);
-            $this->removeTree($root2);
         }
     }
 
@@ -557,45 +631,56 @@ final class SessionBoundaryTest extends TestCase
         $root = $this->makeProjectRoot();
         $storage = $root . '/storage/sessions';
         $config = $this->validConfig($storage);
-        $config['session']['cleanup_batch'] = 10; // examination cap 100, deletion cap 10
         try {
-            $old = time() - self::ABSOLUTE_SECONDS - 3600;
-            // 150 non-session files, 5 non-session directories and 2
-            // directories whose names LOOK like session files: every traversed
-            // non-dot entry must be charged against the total examination cap
-            // BEFORE any prefix filtering or isFile() stat work (fix round 2,
-            // Important 3 — previously only session-file candidates were
-            // charged, so arbitrary numbers of other_* entries were traversed
-            // uncounted).
-            for ($i = 0; $i < 150; $i++) {
+            // 40 non-session files, 2 non-session directories and 2
+            // session-SHAPED directories (44 non-dot entries, NO session
+            // files): every traversed non-dot entry must be charged against
+            // the operation budget BEFORE any prefix filtering or isFile()
+            // stat work (fix round 2 Important 3, kept and tightened in fix
+            // round 3 — previously only session-file candidates were charged,
+            // so foreign entries were traversed uncounted).
+            for ($i = 0; $i < 40; $i++) {
                 file_put_contents($storage . '/other_' . str_pad((string)$i, 4, '0', STR_PAD_LEFT), 'x');
             }
-            for ($i = 0; $i < 5; $i++) {
+            for ($i = 0; $i < 2; $i++) {
                 mkdir($storage . '/other_dir_' . $i);
             }
             for ($i = 0; $i < 2; $i++) {
                 mkdir($storage . '/sess_dir_' . $i);
             }
-            // Only 3 expired session files exist, so the deletion cap (10) can
-            // never bind; the examination cap (100) must bind at exactly 100
-            // charged entries regardless of directory iteration order.
-            for ($i = 0; $i < 3; $i++) {
-                $file = $storage . '/sess_xe' . $i;
-                file_put_contents($file, 'expired');
-                touch($file, $old);
-            }
             clearstatcache();
 
-            $out = $this->runHarness($this->job($root, $config));
+            // Total cost of a complete pass over this store (cost table in
+            // SessionCleanup's docblock): construct 1 + rewind 1 + 2 dots x 3
+            // + 42 foreign entries x 3 + 2 session-shaped directories x 4
+            // (entry 3 + isFile stat 1) + final valid 1 = 143.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'max_work' => 143, 'deletion_cap' => 10,
+            ]));
             $this->assertNull($out['threw'], 'cleanup must not throw: ' . json_encode($out['threw']));
-            $stats = $out['cleanup'] ?? null;
-            $this->assertSame(100, $stats['examined'] ?? null, 'every traversed non-dot entry must be charged before filtering, so the total cap binds at exactly 100');
-            $this->assertTrue(($stats['removed'] ?? 99) <= 3, 'at most the 3 expired session files can be removed');
-            $this->assertSame(0, $stats['delete_failures'] ?? null, 'no deletion failures in a writable store');
-            $this->assertSame(150, count(glob($storage . '/other_0*') ?: []), 'non-session files must never be touched');
-            $this->assertSame(5, count(glob($storage . '/other_dir_*', GLOB_ONLYDIR) ?: []), 'non-session directories must never be touched');
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertTrue($c['end_proven'] ?? false);
+            $this->assertSame(44, $c['examined'] ?? null, 'EVERY traversed non-dot entry — foreign files, foreign directories and session-shaped directories — is charged and counted');
+            $this->assertSame(0, $c['removed'] ?? null, 'directories are never removed');
+            $this->assertSame(0, $c['remaining_work'] ?? null);
+            $this->assertSame(40, count(glob($storage . '/other_0*') ?: []), 'non-session files must never be touched');
+            $this->assertSame(2, count(glob($storage . '/other_dir_*', GLOB_ONLYDIR) ?: []), 'non-session directories must never be touched');
             $this->assertSame(2, count(glob($storage . '/sess_dir_*', GLOB_ONLYDIR) ?: []), 'session-shaped directories must never be removed');
-            $this->assertSame(200, $out['response']['status'] ?? null, 'the request must still be served');
+
+            // One unit less: the budget exhausts before END is proven →
+            // explicit SATURATED, never a successful-looking capped pass.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'max_work' => 142, 'deletion_cap' => 10,
+            ]));
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('SATURATED', $c['status'] ?? null, 'budget exhaustion before proven END must be explicit');
+            $this->assertSame('budget', $c['reason'] ?? null);
+            $this->assertFalse($c['end_proven'] ?? true);
+            $this->assertSame(0, $c['remaining_work'] ?? null);
+            $this->assertSame(40, count(glob($storage . '/other_0*') ?: []), 'foreign files must never be touched even on saturation');
+            $this->assertSame(2, count(glob($storage . '/other_dir_*', GLOB_ONLYDIR) ?: []));
+            $this->assertSame(2, count(glob($storage . '/sess_dir_*', GLOB_ONLYDIR) ?: []));
         } finally {
             $this->removeTree($root);
         }
@@ -606,7 +691,6 @@ final class SessionBoundaryTest extends TestCase
         $root = $this->makeProjectRoot();
         $storage = $root . '/storage/sessions';
         $config = $this->validConfig($storage);
-        $config['session']['cleanup_batch'] = 10;
         try {
             $old = time() - self::ABSOLUTE_SECONDS - 3600;
             for ($i = 0; $i < 3; $i++) {
@@ -616,24 +700,184 @@ final class SessionBoundaryTest extends TestCase
             }
             clearstatcache();
 
-            // Adverse filesystem: after apply() created the own session file,
-            // the store is locked to owner read/execute (0500) — reading and
-            // locking files still works, but unlink() fails (no write
-            // permission on the directory). A failed deletion must NEVER be
-            // counted as removed (fix round 2, Important 3 / Minor 2); the
-            // file remains for a later pass and the failure is reported
-            // explicitly in the cleanup telemetry.
-            $out = $this->runHarness($this->job($root, $config, ['dir_mode' => 0500]));
+            // Adverse filesystem: the store is locked to owner read/execute
+            // (0500) for the pre-session cleanup pass — reading and locking
+            // files still works, but unlink() fails (no write permission on
+            // the directory). A failed deletion must NEVER be counted as
+            // removed (fix round 2 Important 3 / Minor 2, kept in fix round
+            // 3); the file remains for a later pass and the failure is
+            // reported explicitly in the cleanup telemetry. END is still
+            // proven, so the pass completes with truthful failure counts.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'dir_mode' => 0500, 'max_work' => 1000, 'deletion_cap' => 10,
+            ]));
             $this->assertNull($out['threw'], 'cleanup must not throw on unlink failure: ' . json_encode($out['threw']));
-            $stats = $out['cleanup'] ?? null;
-            $this->assertSame(0, $stats['removed'] ?? null, 'failed unlinks must not be counted as removed');
-            $this->assertSame(3, $stats['delete_failures'] ?? null, 'failed unlinks must be reported explicitly');
-            $this->assertSame(4, $stats['examined'] ?? null, 'all traversed entries (3 expired files + own file) must be charged');
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null, 'END is proven; unlink failures are reported, not hidden');
+            $this->assertTrue($c['end_proven'] ?? false);
+            $this->assertSame(0, $c['removed'] ?? null, 'failed unlinks must not be counted as removed');
+            $this->assertSame(3, $c['delete_failures'] ?? null, 'failed unlinks must be reported explicitly');
+            $this->assertSame(3, $c['examined'] ?? null, 'the 3 expired files are examined and charged');
             $this->assertSame(3, count(glob($storage . '/sess_xu*') ?: []), 'undeletable files must remain for a later pass');
-            $this->assertSame(200, $out['response']['status'] ?? null, 'the request must still be served');
-            $this->assertTrue(is_file($storage . '/sess_' . $out['session_id']), 'own session file must exist');
         } finally {
             @chmod($storage, 0700);
+            $this->removeTree($root);
+        }
+    }
+
+    /**
+     * Fix round 3 (Important 3) — controller starvation probe reproduction:
+     * a fresh prefix larger than the operation budget plus an expired tail.
+     * Every capped pass must return explicit SATURATED with truthful telemetry
+     * (never successful-looking capped/zero statistics); the expired tail makes
+     * no silent progress claim. A sufficient-budget pass then completes and
+     * removes the tail; a further pass is idempotent.
+     */
+    public function testCleanupStarvationIsExplicitSaturationNotSilentSuccess(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            $now = time();
+            $old = $now - self::ABSOLUTE_SECONDS - 3600;
+            // 100 fresh session files (the prefix) + 105 expired (the tail).
+            for ($i = 0; $i < 100; $i++) {
+                $file = $storage . '/sess_fresh' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
+                file_put_contents($file, 'fresh');
+                touch($file, $now);
+            }
+            for ($i = 0; $i < 105; $i++) {
+                $file = $storage . '/sess_expired' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
+                file_put_contents($file, 'expired');
+                touch($file, $old);
+            }
+            clearstatcache();
+
+            // Small budget (batch 10 × 16 work units = 160): a full pass over
+            // this store costs ~1664 work units, so every capped pass must
+            // exhaust the budget long before END can be proven. APFS readdir
+            // order is hash-based (NOT creation order), so WHICH entries a
+            // capped pass reaches is not deterministic — all assertions here
+            // are therefore order-independent: explicit SATURATED status,
+            // truthful telemetry, and work bounded by C.
+            for ($pass = 1; $pass <= 5; $pass++) {
+                $expiredBefore = count(glob($storage . '/sess_expired*') ?: []);
+                $out = $this->runHarness($this->job($root, $config, [
+                    'action' => 'cleanup', 'max_work' => 160, 'deletion_cap' => 1000,
+                ]));
+                $this->assertNull($out['threw'], "pass {$pass} must not throw: " . json_encode($out['threw']));
+                $c = $out['cleanup'] ?? null;
+                $this->assertSame('SATURATED', $c['status'] ?? null, "pass {$pass}: capped incomplete pass must be explicit SATURATED, not silent success");
+                $this->assertSame('budget', $c['reason'] ?? null, "pass {$pass}: the work budget (not the deletion cap) binds");
+                $this->assertFalse($c['end_proven'] ?? true, "pass {$pass}: END must not be claimed");
+                $this->assertTrue(($c['examined'] ?? 0) > 0, "pass {$pass}: examined must be truthful (work was performed)");
+                $this->assertTrue(($c['examined'] ?? 999) < 205, "pass {$pass}: examined must be bounded by the budget");
+                $this->assertTrue(($c['remaining_work'] ?? -1) >= 0, "pass {$pass}: work never exceeds C");
+                $expiredAfter = count(glob($storage . '/sess_expired*') ?: []);
+                $this->assertSame($expiredBefore - $expiredAfter, $c['removed'] ?? null, "pass {$pass}: removed telemetry must match actual deletions");
+                $this->assertSame(100, count(glob($storage . '/sess_fresh*') ?: []), "pass {$pass}: fresh files untouched");
+                // At most floor((160-9)/11) = 13 expired files can be removed
+                // within C=160, so the tail can never be fully consumed by a
+                // capped pass — saturation, not silent completion, is the only
+                // truthful outcome.
+                $this->assertTrue($expiredAfter > 0, "pass {$pass}: a capped pass cannot reach the whole tail");
+            }
+
+            // Sufficient budget and cap: the pass proves END and removes the
+            // whole remaining expired tail while fresh files are preserved.
+            $expiredBefore = count(glob($storage . '/sess_expired*') ?: []);
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'max_work' => 100000, 'deletion_cap' => 1000,
+            ]));
+            $this->assertNull($out['threw']);
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null, 'sufficient budget completes the pass');
+            $this->assertTrue($c['end_proven'] ?? false);
+            $this->assertSame($expiredBefore, $c['removed'] ?? null, 'the whole remaining expired tail is removed');
+            $this->assertSame(0, count(glob($storage . '/sess_expired*') ?: []));
+            $this->assertSame(100, count(glob($storage . '/sess_fresh*') ?: []), 'fresh files preserved');
+
+            // Idempotent further pass.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'max_work' => 100000, 'deletion_cap' => 1000,
+            ]));
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertSame(0, $c['removed'] ?? null);
+            $this->assertSame(100, count(glob($storage . '/sess_fresh*') ?: []));
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    /**
+     * Fix round 3 (re-review Minor 4b): an iterator construction fault must
+     * fail closed (throw) — it must never look like a successful cleanup with
+     * zeroed statistics. The store is locked to write/execute-only (0300) so
+     * DirectoryIterator construction fails while the path still exists.
+     */
+    public function testCleanupIteratorFaultFailsClosed(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            file_put_contents($storage . '/sess_somefile', 'x');
+            chmod($storage, 0300);
+            clearstatcache();
+            try {
+                $out = $this->runHarness($this->job($root, $config, [
+                    'action' => 'cleanup', 'max_work' => 1000, 'deletion_cap' => 10,
+                ]));
+                $this->assertTrue($out['threw'] !== null, 'an iterator fault must throw, never return success-looking stats: ' . json_encode($out));
+                $this->assertSame('cleanup', $out['threw_at']);
+                $this->assertTrue(
+                    str_contains((string)($out['threw']['message'] ?? ''), 'iterator') || str_contains((string)($out['threw']['message'] ?? ''), 'cleanup'),
+                    'the fault must be named: ' . json_encode($out['threw'])
+                );
+                $this->assertTrue(!isset($out['cleanup']) || $out['cleanup'] === null, 'no success-looking cleanup telemetry may be emitted on an iterator fault');
+                $this->assertTrue(is_file($storage . '/sess_somefile'), 'files must be untouched on an iterator fault');
+            } finally {
+                @chmod($storage, 0700);
+                clearstatcache();
+            }
+        } finally {
+            @chmod($storage, 0700);
+            $this->removeTree($root);
+        }
+    }
+
+    /**
+     * Fix round 3 (re-review Minor 3): the cleanup operation budget C is
+     * derived as cleanup_batch × WORK_UNITS_PER_ENTRY with checked
+     * multiplication — the largest safe batch is accepted with an exact
+     * product, one more is refused at configuration validation.
+     */
+    public function testCleanupMaxWorkArithmeticIsChecked(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        try {
+            $units = \OpenWealth\Infrastructure\Session\SessionCleanup::WORK_UNITS_PER_ENTRY;
+            $maxSafe = intdiv(PHP_INT_MAX, $units);
+
+            $config = $this->validConfig($storage);
+            $config['session']['cleanup_batch'] = $maxSafe;
+            $cfg = \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($config, $root, $root . '/public');
+            $this->assertSame($maxSafe * $units, $cfg->cleanupMaxWork(), 'exact checked multiplication at the boundary');
+
+            $config['session']['cleanup_batch'] = $maxSafe + 1;
+            $this->assertThrows(
+                static fn() => \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($config, $root, $root . '/public'),
+                \InvalidArgumentException::class,
+                'a cleanup_batch whose budget multiplication would overflow must be refused'
+            );
+
+            $default = \OpenWealth\Infrastructure\Session\SessionConfig::fromArray($this->validConfig($storage), $root, $root . '/public');
+            $this->assertSame(self::CLEANUP_BATCH * $units, $default->cleanupMaxWork(), 'the default budget derives from the default batch');
+            $this->assertSame(self::CLEANUP_BATCH, $default->cleanupBatch(), 'the deletion cap is independent of the work budget');
+        } finally {
             $this->removeTree($root);
         }
     }

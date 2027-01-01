@@ -74,6 +74,13 @@ final class SessionConfig
             throw new \InvalidArgumentException('session.absolute_seconds must be >= session.idle_seconds');
         }
         $cleanupBatch = self::positiveInt($section['cleanup_batch'] ?? self::DEFAULT_CLEANUP_BATCH, 'session.cleanup_batch');
+        // Fix round 3 (re-review Minor 3 / ADR-0013): checked work-budget
+        // arithmetic — the operation budget C is cleanup_batch ×
+        // SessionCleanup::WORK_UNITS_PER_ENTRY, so refuse batch values whose
+        // multiplication would overflow to float and destroy the integer bound.
+        if ($cleanupBatch > intdiv(PHP_INT_MAX, SessionCleanup::WORK_UNITS_PER_ENTRY)) {
+            throw new \InvalidArgumentException('session.cleanup_batch is too large (cleanup work-budget arithmetic would overflow); failing closed');
+        }
 
         $cookieSecure = $section['cookie_secure'] ?? true;
         if ($cookieSecure !== true) {
@@ -107,16 +114,10 @@ final class SessionConfig
      */
     public function apply(): void
     {
-        $this->assertSafeStoragePath();
+        $this->validateStorage();
 
         if (session_status() !== PHP_SESSION_NONE) {
             throw new \LogicException('SessionConfig::apply() requires that no session is active yet');
-        }
-
-        // The owner-approved store is the native files handler only; any other
-        // handler could write session state outside the approved store.
-        if (ini_get('session.save_handler') !== 'files') {
-            throw new \RuntimeException('the native files session save handler is required; failing closed');
         }
 
         // Every required setting is applied through applyIniSetting(), which
@@ -203,6 +204,34 @@ final class SessionConfig
     public function absoluteSeconds(): int
     {
         return $this->absoluteSeconds;
+    }
+
+    /**
+     * Re-validate the storage boundary WITHOUT starting a session: the private
+     * store checks plus the native files handler requirement. Used at
+     * composition time and before pre-session cleanup (fix round 3, Risk A /
+     * ADR-0013); apply() re-validates at request time via this same method.
+     */
+    public function validateStorage(): void
+    {
+        $this->assertSafeStoragePath();
+
+        // The owner-approved store is the native files handler only; any other
+        // handler could write session state outside the approved store.
+        if (ini_get('session.save_handler') !== 'files') {
+            throw new \RuntimeException('the native files session save handler is required; failing closed');
+        }
+    }
+
+    /**
+     * The explicit operation budget C for one cleanup pass:
+     * cleanup_batch × SessionCleanup::WORK_UNITS_PER_ENTRY, computed with
+     * checked arithmetic (the batch bound is validated in fromArray(), so the
+     * product can never overflow). Fix round 3, Important 3 / ADR-0013.
+     */
+    public function cleanupMaxWork(): int
+    {
+        return $this->cleanupBatch * SessionCleanup::WORK_UNITS_PER_ENTRY;
     }
 
     /**

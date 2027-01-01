@@ -18,7 +18,14 @@ declare(strict_types=1);
  *   project_root  temp project root containing public/ and storage/
  *   config        full application config array (with a 'session' section)
  *   session_id    cookie-jar session id to adopt before start, or null
- *   action        'apply_only' | 'handle' | 'destroy'
+ *   action        'apply_only' | 'handle' | 'destroy' | 'cleanup'
+ *                 'cleanup' (fix round 3, Important 3) runs ONE bounded
+ *                 pre-session SessionCleanup pass with explicit
+ *                 COMPLETE/SATURATED semantics and NO session_start();
+ *                 max_work and deletion_cap select the operation budget C
+ *                 and the deletion cap (defaults: the configured values)
+ *   max_work      int operation budget C for the 'cleanup' action
+ *   deletion_cap  int deletion cap for the 'cleanup' action
  *   poke          assoc array written into $_SESSION before handle(); a value
  *                 of {"$now_minus": N} resolves to time()-N inside the child
  *   marker        string written into $_SESSION['marker'] after handle()
@@ -26,11 +33,12 @@ declare(strict_types=1);
  *   hostile_gc    set gc_probability=1/gc_divisor=1 before apply() (inherited
  *                 hostile php.ini simulation)
  *   dummy_handler register a non-files save handler before apply()
- *   dir_mode      int mode applied to the storage directory AFTER apply()
- *                 (session file already created) and restored to 0700 in a
- *                 finally block after the action: adverse filesystem
- *                 simulation, e.g. 0500 makes cleanup unlink() fail while
- *                 reads/locks still work
+ *   dir_mode      int mode applied to the storage directory around the
+ *                 action (restored to 0700 in a finally block): adverse
+ *                 filesystem simulation, e.g. 0500 makes cleanup unlink()
+ *                 fail while reads/locks still work; for the 'cleanup'
+ *                 action it is applied BEFORE the pass (0300 makes
+ *                 iterator construction fail)
  *   output_before_handle  echo to stdout AFTER apply() but BEFORE the
  *                 middleware runs (fix round 3, Minor 4): makes
  *                 session_regenerate_id() fail with "headers already sent".
@@ -99,6 +107,7 @@ $out = [
 
 $required = [
     'OpenWealth\\Infrastructure\\Session\\SessionConfig',
+    'OpenWealth\\Infrastructure\\Session\\SessionCleanup',
     'OpenWealth\\Http\\Middleware\\SessionMiddleware',
     'OpenWealth\\Http\\Request',
     'OpenWealth\\Http\\Response',
@@ -148,21 +157,51 @@ try {
         throw $e;
     }
 
-    try {
-        $config->apply();
-    } catch (\Throwable $e) {
-        $out['threw_at'] = 'apply';
-        throw $e;
+    $cleanupAction = ($action === 'cleanup');
+    if ($cleanupAction) {
+        // Fix round 3 (Important 3): one bounded pre-session cleanup pass
+        // with explicit COMPLETE/SATURATED semantics. NO session_start()
+        // happens in this action; the pass runs directly against the
+        // approved store. dir_mode is applied BEFORE the pass to simulate
+        // adverse filesystem conditions.
+        $cleanup = new OpenWealth\Infrastructure\Session\SessionCleanup($config);
+        $maxWork = $job['max_work'] ?? $config->cleanupMaxWork();
+        $deletionCap = $job['deletion_cap'] ?? $config->cleanupBatch();
+        $dirMode = $job['dir_mode'] ?? null;
+        if (is_int($dirMode)) {
+            @chmod($config->storagePath(), $dirMode);
+            clearstatcache();
+        }
+        try {
+            $out['cleanup'] = $cleanup->run((int)$maxWork, (int)$deletionCap);
+        } catch (\Throwable $e) {
+            $out['threw_at'] = 'cleanup';
+            throw $e;
+        } finally {
+            if (is_int($dirMode)) {
+                @chmod($config->storagePath(), 0700);
+                clearstatcache();
+            }
+        }
     }
 
-    if (!empty($job['output_before_handle'])) {
+    if (!$cleanupAction) {
+        try {
+            $config->apply();
+        } catch (\Throwable $e) {
+            $out['threw_at'] = 'apply';
+            throw $e;
+        }
+    }
+
+    if (!$cleanupAction && !empty($job['output_before_handle'])) {
         // Fix round 3 (Minor 4): emit output AFTER apply() but BEFORE the
         // middleware runs, so session_regenerate_id() fails ("headers already
         // sent") — the adverse trigger for the unchecked-regeneration path.
         echo "output before handle\n";
     }
 
-    if ($action !== 'apply_only') {
+    if (!$cleanupAction && $action !== 'apply_only') {
         $middleware = new OpenWealth\Http\Middleware\SessionMiddleware($config);
         // Adverse filesystem simulation (fix round 2): lock the store AFTER
         // apply() created the session file; restored in finally before the
@@ -207,7 +246,6 @@ try {
                 );
                 $out['request_seen'] = $seen;
                 $out['response'] = ['status' => $response->status(), 'body' => $response->body()];
-                $out['cleanup'] = $middleware->lastCleanupStats();
                 if (isset($job['marker']) && is_string($job['marker']) && session_status() === PHP_SESSION_ACTIVE) {
                     // Simulate controller work during the request.
                     $_SESSION['marker'] = $job['marker'];
