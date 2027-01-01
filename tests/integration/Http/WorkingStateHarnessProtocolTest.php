@@ -129,6 +129,46 @@ final class WorkingStateHarnessProtocolTest extends TestCase
         );
     }
 
+    public function testSlice3AControllerPhaseFieldsAndWorkingStateCodesAreFixedSafe(): void
+    {
+        $reasons = [
+            'invalid_snapshot', 'non_canonical_snapshot', 'snapshot_too_large',
+            'revision_overflow', 'invalid_revision', 'invalid_client_sequence',
+            'invalid_state', 'method_not_allowed', 'admission_required',
+            'invalid_mode', 'invalid_locale', 'revision_conflict',
+            'session_closed', 'close_failed', 'close_warning',
+        ];
+        foreach ($reasons as $reason) {
+            $message = $this->validResult();
+            $message['result']['httpError'] = 'working_state.' . $reason;
+            $message['result']['controllerPhaseMapped'] = true;
+            $message['result']['securityHeadersPresent'] = true;
+            $this->assertSame($message, WorkingStateHarnessProtocol::decode(
+                WorkingStateHarnessProtocol::encode($message)
+            ));
+        }
+
+        // Only the fixed allowlisted codes cross the redacted boundary.
+        $unknown = $this->validResult();
+        $unknown['result']['httpError'] = 'working_state.not_allowlisted';
+        $this->assertThrows(
+            static fn (): string => WorkingStateHarnessProtocol::encode($unknown),
+            \InvalidArgumentException::class
+        );
+        $rawText = $this->validResult();
+        $rawText['result']['httpError'] = 'working_state.revision_conflict private path';
+        $this->assertThrows(
+            static fn (): string => WorkingStateHarnessProtocol::encode($rawText),
+            \InvalidArgumentException::class
+        );
+        $nonBoolean = $this->validResult();
+        $nonBoolean['result']['controllerPhaseMapped'] = 'yes';
+        $this->assertThrows(
+            static fn (): string => WorkingStateHarnessProtocol::encode($nonBoolean),
+            \InvalidArgumentException::class
+        );
+    }
+
     /** @return array<string, mixed> */
     private function validResult(): array
     {

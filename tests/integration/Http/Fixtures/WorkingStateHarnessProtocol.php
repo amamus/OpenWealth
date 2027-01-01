@@ -34,6 +34,15 @@ final class WorkingStateHarnessProtocol
         'session.post_start_failed', 'session.cleanup_saturated',
         'workload.rate_exceeded', 'validation.locale_invalid',
         'validation.working_state_invalid',
+        // Slice 3A: fixed controller-phase working-state body codes.
+        'working_state.invalid_snapshot', 'working_state.non_canonical_snapshot',
+        'working_state.snapshot_too_large', 'working_state.revision_overflow',
+        'working_state.invalid_revision', 'working_state.invalid_client_sequence',
+        'working_state.invalid_state', 'working_state.method_not_allowed',
+        'working_state.admission_required', 'working_state.invalid_mode',
+        'working_state.invalid_locale', 'working_state.revision_conflict',
+        'working_state.session_closed', 'working_state.close_failed',
+        'working_state.close_warning',
     ];
 
     /** result keys are optional; every present key must have exactly this type. */
@@ -96,6 +105,8 @@ final class WorkingStateHarnessProtocol
         'newAdmissionWriteAccepted' => 'bool',
         'rawWarningReflected' => 'bool',
         'simulationPrevented' => 'bool',
+        'controllerPhaseMapped' => 'bool',
+        'securityHeadersPresent' => 'bool',
     ];
 
     private const SENSITIVE_KEYS = [

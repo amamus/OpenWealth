@@ -12,6 +12,7 @@ use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
 use OpenWealth\Infrastructure\I18n\LocaleNegotiator;
 use OpenWealth\Infrastructure\I18n\Translator;
+use OpenWealth\Infrastructure\Session\WorkingStateException;
 
 /**
  * The HTTP kernel (M2 Task 1; ADR-0011 and ADR-0013–0015).
@@ -54,7 +55,7 @@ final class Kernel
         private readonly CsrfMiddleware $csrf,
         private readonly ErrorController $errorController,
         private readonly CsrfTokenProvider $csrfTokens,
-        Translator $translator,
+        private readonly Translator $translator,
     ) {
         $locales = $translator->localeNegotiator();
         if (!$locales instanceof LocaleNegotiator) {
@@ -119,6 +120,16 @@ final class Kernel
                 $r
             );
             return $next($request);
+        } catch (WorkingStateException $error) {
+            // Controller-phase working-state failures map through the fixed
+            // responder (M2 Task 3 slice 3A ruling) BEFORE the generic
+            // boundary, and are decorated exactly once: no error response may
+            // leave without the mandatory security/no-store headers. The
+            // exception text itself is never disclosed.
+            return $this->securityHeaders->decorate(
+                WorkingStateErrorResponse::fromException($error, $this->translator),
+                $request
+            );
         } catch (\Throwable) {
             // The exception unwound past the security-headers middleware, so
             // decorate the error response explicitly: no error response may

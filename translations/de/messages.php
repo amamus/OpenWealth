@@ -48,4 +48,23 @@ return [
     'locale.en-GB' => 'Englisch',
     'validation.locale_invalid' => 'Bitte wählen Sie eine unterstützte Sprache.',
     'validation.working_state_invalid' => 'Der zwischengespeicherte Arbeitsstand ist ungültig. Bitte versuchen Sie es erneut.',
+    // Slice 3A: fixed controller-phase working-state error codes
+    // (working_state.<reason>); equivalent en-GB entries exist in
+    // translations/en/messages.php and coverage is regression-pinned by
+    // TranslatorTest::testEveryClientFacingErrorCodeHasEquivalentDeAndEnEntries.
+    'working_state.invalid_snapshot' => 'Der gespeicherte Arbeitsstand ist ungültig. Bitte versuchen Sie es erneut.',
+    'working_state.non_canonical_snapshot' => 'Der gespeicherte Arbeitsstand hat kein unterstütztes Format. Bitte versuchen Sie es erneut.',
+    'working_state.snapshot_too_large' => 'Der gespeicherte Arbeitsstand ist zu groß. Bitte reduzieren Sie die eingegebenen Daten.',
+    'working_state.revision_overflow' => 'Die Versionsgrenze des Arbeitsstands wurde erreicht. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
+    'working_state.invalid_revision' => 'Die Version des Arbeitsstands ist ungültig. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
+    'working_state.invalid_client_sequence' => 'Die Anfragereihenfolge ist ungültig. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
+    'working_state.invalid_state' => 'Der Sitzungszustand ist ungültig. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
+    'working_state.method_not_allowed' => 'Diese Methode ist für die Arbeitsstand-Ressource nicht erlaubt.',
+    'working_state.admission_required' => 'Die Anfrage wurde nicht zugelassen. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
+    'working_state.invalid_mode' => 'Der gewählte Modus ist ungültig. Bitte versuchen Sie es erneut.',
+    'working_state.invalid_locale' => 'Die Sprachauswahl ist ungültig. Bitte wählen Sie eine unterstützte Sprache.',
+    'working_state.revision_conflict' => 'Der Arbeitsstand wurde durch eine andere Anfrage geändert. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
+    'working_state.session_closed' => 'Die Sitzung wurde geschlossen. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
+    'working_state.close_failed' => 'Die Sitzung konnte nicht sicher gespeichert werden. Bitte versuchen Sie es später erneut.',
+    'working_state.close_warning' => 'Das Speichern der Sitzung ist ungewiss ausgegangen. Bitte prüfen Sie Ihre Daten, bevor Sie es erneut versuchen.',
 ];

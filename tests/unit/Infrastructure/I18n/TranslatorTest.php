@@ -66,6 +66,22 @@ final class TranslatorTest extends TestCase
             'workload.capacity_exceeded',
             'workload.unclassified_route',
             'session.cleanup_saturated',
+            // Slice 3A: fixed controller-phase working-state error codes.
+            'working_state.invalid_snapshot',
+            'working_state.non_canonical_snapshot',
+            'working_state.snapshot_too_large',
+            'working_state.revision_overflow',
+            'working_state.invalid_revision',
+            'working_state.invalid_client_sequence',
+            'working_state.invalid_state',
+            'working_state.method_not_allowed',
+            'working_state.admission_required',
+            'working_state.invalid_mode',
+            'working_state.invalid_locale',
+            'working_state.revision_conflict',
+            'working_state.session_closed',
+            'working_state.close_failed',
+            'working_state.close_warning',
         ];
         foreach ($codes as $code) {
             $deText = $de->trans($code);

@@ -48,4 +48,23 @@ return [
     'locale.en-GB' => 'English',
     'validation.locale_invalid' => 'Please choose a supported language.',
     'validation.working_state_invalid' => 'The saved working state is invalid. Please try again.',
+    // Slice 3A: fixed controller-phase working-state error codes
+    // (working_state.<reason>); equivalent de-DE entries exist in
+    // translations/de/messages.php and coverage is regression-pinned by
+    // TranslatorTest::testEveryClientFacingErrorCodeHasEquivalentDeAndEnEntries.
+    'working_state.invalid_snapshot' => 'The saved working state is invalid. Please try again.',
+    'working_state.non_canonical_snapshot' => 'The saved working state is not in a supported form. Please try again.',
+    'working_state.snapshot_too_large' => 'The saved working state is too large. Please reduce the entered data.',
+    'working_state.revision_overflow' => 'The working state revision limit has been reached. Please reload and try again.',
+    'working_state.invalid_revision' => 'The working state revision is invalid. Please reload and try again.',
+    'working_state.invalid_client_sequence' => 'The request sequence is invalid. Please reload and try again.',
+    'working_state.invalid_state' => 'The session state is invalid. Please reload and try again.',
+    'working_state.method_not_allowed' => 'This method is not allowed for the working state resource.',
+    'working_state.admission_required' => 'The request was not admitted. Please reload the page and try again.',
+    'working_state.invalid_mode' => 'The selected mode is invalid. Please try again.',
+    'working_state.invalid_locale' => 'The language selection is invalid. Please choose a supported language.',
+    'working_state.revision_conflict' => 'The working state was changed by another request. Please reload and try again.',
+    'working_state.session_closed' => 'The session was closed. Please reload and try again.',
+    'working_state.close_failed' => 'The session could not be saved safely. Please try again later.',
+    'working_state.close_warning' => 'The session save outcome is uncertain. Please verify your data before trying again.',
 ];

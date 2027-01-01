@@ -492,6 +492,45 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testControllerPhaseWorkingStateExceptionsMapToFixedKernelResponses(): void
+    {
+        $this->assertStoreApi();
+        // Slice 3A ruling matrix: reason => [expected outcome, expected
+        // status]. Each case uses an isolated environment and establishes a
+        // real session/CSRF jar via GET /csrf-form before POSTing the
+        // test-registrar-only probe route through the real kernel.
+        $cases = [
+            'revision_conflict' => ['REJECTED', 409],
+            'admission_required' => ['REJECTED', 403],
+            'method_not_allowed' => ['REJECTED', 405],
+            'invalid_state' => ['REJECTED', 422],
+            'close_failed' => ['UNKNOWN', 500],
+            'close_warning' => ['UNKNOWN', 500],
+        ];
+        foreach ($cases as $reason => [$outcome, $status]) {
+            $env = $this->environment();
+            try {
+                $jar = [];
+                $form = $this->request($env, $jar, 'GET', '/csrf-form');
+                $this->assertSame(200, $form['httpStatus'] ?? null, "csrf-form setup for {$reason}");
+
+                $out = $this->request($env, $jar, 'POST', '/working-state/controller-error', [], [
+                    'controller_error_reason' => $reason,
+                ]);
+                $this->assertSame($status, $out['httpStatus'] ?? null, "controller-phase status for {$reason}");
+                $this->assertSame('ERROR', $out['_status'] ?? null, "result status for {$reason}");
+                $this->assertSame($reason, $out['reason'] ?? null, "mapped reason for {$reason}");
+                $this->assertSame($reason, $out['_category'] ?? null, "error category for {$reason}");
+                $this->assertSame($outcome, $out['_outcome'] ?? null, "mapped outcome for {$reason}");
+                $this->assertSame('working_state.' . $reason, $out['httpError'] ?? null, "body code for {$reason}");
+                $this->assertTrue($out['controllerPhaseMapped'] ?? false, "controller phase must map {$reason}");
+                $this->assertTrue($out['securityHeadersPresent'] ?? false, "mandatory security headers for {$reason}");
+            } finally {
+                $this->cleanupTempDirs();
+            }
+        }
+    }
+
     public function testStrictCookieParametersPrivateStoreAndFixationResistance(): void
     {
         $this->assertStoreApi();
