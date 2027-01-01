@@ -135,6 +135,32 @@ final class JsonSnapshotCodecTest extends TestCase
         }
     }
 
+    public function testNullByteDateIsAFieldIssueAndDomainTypeErrorWithoutPayloadDisclosure(): void
+    {
+        $codec = new JsonSnapshotCodec();
+        $data = CanonicalSnapshotFixtures::validData();
+        $data['effectiveDate']['value'] = "2027-01-01\0private-marker";
+
+        $decoded = $codec->decode($codec->encode($data));
+        $validation = $this->validator()->validate($decoded);
+
+        $this->assertSame([
+            [
+                'fieldPath' => 'effectiveDate',
+                'code' => 'validation.effective_date.invalid_date',
+                'severity' => 'error',
+            ],
+        ], $validation->issues());
+        $this->assertFalse(str_contains(
+            json_encode($validation->issues(), JSON_THROW_ON_ERROR),
+            'private-marker'
+        ));
+        $this->assertThrows(
+            static fn (): InputSnapshot => InputSnapshot::fromArray($decoded),
+            \InvalidArgumentException::class
+        );
+    }
+
     private function validator(): InputSnapshotValidator
     {
         return new InputSnapshotValidator(

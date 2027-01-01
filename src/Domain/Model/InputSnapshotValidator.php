@@ -767,10 +767,6 @@ final class InputSnapshotValidator
 
     private function isDate(string $value): bool
     {
-        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-        $errors = \DateTimeImmutable::getLastErrors();
-        return $date !== false
-            && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))
-            && $date->format('Y-m-d') === $value;
+        return CanonicalCodec::isValidDate($value);
     }
 }

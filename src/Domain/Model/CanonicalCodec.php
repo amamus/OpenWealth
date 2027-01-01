@@ -102,19 +102,25 @@ final class CanonicalCodec
         return $input->value;
     }
 
+    public static function isValidDate(string $value): bool
+    {
+        if (str_contains($value, "\0")) {
+            return false;
+        }
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        $errors = \DateTimeImmutable::getLastErrors();
+        return $date !== false
+            && ($errors === false || ($errors['warning_count'] === 0 && $errors['error_count'] === 0))
+            && $date->format('Y-m-d') === $value;
+    }
+
     public static function knownDate(ScalarInput $input): ?string
     {
         $value = self::knownString($input);
         if ($value === null) {
             return null;
         }
-        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-        $errors = \DateTimeImmutable::getLastErrors();
-        if (
-            $date === false
-            || ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0))
-            || $date->format('Y-m-d') !== $value
-        ) {
+        if (!self::isValidDate($value)) {
             throw new \InvalidArgumentException('Expected a real ISO calendar date');
         }
         return $value;
