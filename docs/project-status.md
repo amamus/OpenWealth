@@ -1,11 +1,12 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01T19:42:19.259Z (UTC), including M2 Task 8 **storage-only** review remediation at code/test HEAD `d0e90188aa47cf9fa52353f7442bd2e1487df024`, verified at **519 tests/6304 assertions**, slice-17 exact-logout non-array guard ordering, and slice-18 documentation. Independent review accepted `ab80dfc` chronology but rejected storage with 2 Important/4 Minor and PUSH NO; a later execution review of `aa5883d` found 0 Critical/0 Important/1 Minor, whose exact-logout guard-ordering gap is remediated locally in slice 17. Fresh exact-SHA independent review remains required. Task 4 remains local/unaccepted at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` with engine `0.3.1` unpublished
-- **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main, M2 feature, and M4 feature refs were last re-verified over SSH at 2027-01-01T19:13:24.714Z (UTC), when main did not change; they were not re-queried for this documentation-only update.
-- **M2 branch:** Tasks 1 and 2 are published **feature-branch-only**. Task 2 content candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was independently accepted; documentation/publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801` then passed clean-archive **251 tests/4496 assertions**, received explicit push authorization, and is the current live `feat/milestone-2-initial-usable-application` HEAD. No Task 4 commit has been pushed.
-- **Task state:** Task 4 implementation and final-review remediation are local and unaccepted. Fresh reviewer `/root/m2-task4-final-reviewer` rejected exact HEAD `4977260b35ff8ecb73670489b541ac206f219e2a` with **0 Critical / 4 Important / 1 Minor** and **PUSH AUTHORIZATION: NO**; that SHA must never be pushed. Important 1–3 and the Minor have focused remediations. Independent review of Important 4 capacity commit `0db21403a77cb428eebaf33ea4ce3cdddb07a428` returned **CLOSURE: YES** with no Critical/Important findings; its two Minor contract observations were remediated at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df`. This is not final Task 4 acceptance. Binding order continues only after Task 4 acceptance with Task 8 → 3 → 5 → 6 → 7 → 9. M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain open. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
-- **Task 4 local progress:** slices 4A–4E, interim C1/I1–I3/Minor remediations, and final-review fixes exist through `810be7f`, `6c00d2c`, `18503d1`, `0db2140`, `3440bac`, `06b0a1a`, and `fa43f5a`, plus this documentation candidate. The full suite passed **461 tests/5529 assertions, exit 0, stderr 0**. Engine `0.3.1` is not published. Exact documentation-HEAD clean-archive verification, fresh final Task 4 acceptance, and publication remain outstanding.
-- **M2 Task 8 storage-only redo:** local commits on `fix/m2-task8-test-first-redo` implement and verify only anonymous native-session working-state storage, canonical snapshot restoration, revision/CAS/freshness guards, generation-scoped simulation close containment, expiry/logout precedence, and a separate-process stale-response proof. Slices 07/08 are immediate-pass controls, not RED evidence. Independent review rejected `ab80dfc`; slices 10–17 remediate its findings and the later `aa5883d` sole Minor locally without a new acceptance claim. Slice 17 proves fixed non-array rejection before exact `POST /logout` through the actual composed guard; array-valued corrupt-logout/CSRF/lookalike behavior is unchanged. Focused integration is **44/643**, Task 1 boundary **20/448**, and full suite **519/6304**. The non-array evidence is direct composed-guard evidence only, not a native-file/full-kernel route. Production controller-phase exception mapping (M3) is explicitly deferred to Tasks 3/5. No whole-Task-8/M2 acceptance, independent remediation acceptance, push, or merge is claimed.
+- **Updated:** 2027-01-01T19:56:55.104Z (UTC), reconciling current state after the authorised feature-only publications: Task 4 exact `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e` was independently accepted/published before this redo, and Task 8 storage-increment exact `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241` was independently accepted with 0 Critical/0 Important/0 Minor and published feature-only. Live feature is `d3a29b3`; main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Whole Task 8/M2 remain unaccepted. This slice-19 documentation reconciliation is local pending fresh exact-SHA review and push authorization.
+- **Current refs:** post-push evidence verifies live `feat/milestone-2-initial-usable-application` exactly `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241` and main unchanged at `5109e60f3161a3ef1ad8be0257e1894a54e048df`. The authorised non-force push used pre-push verification timestamp `2027-01-01T19:55:16.240Z` (UTC) and fast-forwarded feature `b17ab7b..d3a29b3`. Slice 19 did not re-query remote refs and does not claim main, whole-M2, external/hosting, or production acceptance.
+- **M2 branch:** Tasks 1 and 2 were previously published **feature-branch-only** (Task 2 publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801` is historical, not the current live HEAD). Task 4 exact `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e` was independently accepted and published feature-only before this redo. Task 8 storage-increment exact `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241` is now independently accepted and published feature-only; live feature is `d3a29b3`. Rejected Task 4 `4977260`, publication-held `492de7de`, and rejected Task 8 `ab80dfc`/`aa5883d` were never pushed.
+- **Task state:** Task 4 exact `b17ab7b` and Task 8 storage-increment exact `d3a29b3` are accepted/published feature-only only. Whole Task 8 and whole M2 remain unaccepted; real browser timer debounce, wire-cookie/real-browser behavior, and real end-to-end anonymous calculation remain Tasks 3/5/9. Next is this publication-documentation review, then Task 3 → 5 → 6 → 7 → 9 under strict TDD and exact-SHA independent review. M3–M9 remain unfinished and M4 entry remains blocked, with no whole-M2, `main`, external/hosting, production-readiness, security-certification, or GDPR acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain open. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
+- **Historical Task 4 rejection/remediation:** reviewer `/root/m2-task4-final-reviewer` rejected exact HEAD `4977260b35ff8ecb73670489b541ac206f219e2a` with **0 Critical / 4 Important / 1 Minor** and **PUSH AUTHORIZATION: NO**; that SHA and publication-held `492de7de` were never pushed. Important 1–3 and the Minor received focused remediations. Independent review of capacity commit `0db21403a77cb428eebaf33ea4ce3cdddb07a428` returned **CLOSURE: YES** with no Critical/Important findings; its two Minor contract observations were remediated at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df`. Those were historical candidate states, superseded for current status only by exact `b17ab7b` acceptance/publication.
+- **Historical Task 4 local progress (pre-`b17ab7b`):** slices 4A–4E, interim C1/I1–I3/Minor remediations, and final-review fixes existed through `810be7f`, `6c00d2c`, `18503d1`, `0db2140`, `3440bac`, `06b0a1a`, and `fa43f5a`. That candidate full suite passed **461 tests/5529 assertions, exit 0, stderr 0**. Engine `0.3.1` and exact-HEAD review/publication wording from that candidate are historical; current Task 4 status is exact `b17ab7b` accepted/published feature-only, not a claim of whole M2/main or target-host acceptance.
+- **M2 Task 8 storage-only increment:** exact `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241` was independently accepted for chronological TDD and storage only with **0 Critical/0 Important/0 Minor**, then published feature-only; live feature is `d3a29b3`, main is unchanged. Focused integration is **44/643**, Task 1 boundary **20/448**, and full suite **519/6304**. Non-array evidence remains direct composed-guard evidence only, not a native-file/full-kernel route; expired-credential logout success is not claimed; local PHP 8.6.1 CLI is not target-host/external evidence. Production controller-phase `WorkingStateException` → Response mapping (M3) remains unimplemented/unverified and mandatory before real Tasks 3/5 controllers. Whole Task 8/M2 remain unaccepted. This slice-19 documentation HEAD is local and requires fresh exact-SHA review/authorization before any push.
 
 Task 4 focused evidence includes AcquisitionDerivation **18/87**, AcquisitionCostCalculator
 **6/18**, InputSnapshotValidator **21/84**, MoneyInput **10/30**, MortgageCapacity **17/195**,
@@ -14,7 +15,7 @@ Directories: Household **44/163**, Property **56/264**, Investment **15/65**, Mo
 and Mortgage **61/1082**. Independent reference and capacity derivations, `verify_annuity.py`,
 and `verify_mortgage_capacity.py` all exited 0 with empty stderr; the PHP/Decimal residual
 and month-6 deltas were both exactly **0**. These are local PHP 8.6.1 CLI results, not
-target-host or independent final-review evidence.
+target-host evidence; exact-SHA independent acceptance/publication is recorded separately above.
 
 M1 delivered monthly financial primitives. The §72 integrated household simulation
 is confirmed for M2 under D-M2.1. The master design remains a draft; this decision
@@ -102,13 +103,18 @@ target-host verification.
 | 8. Fixtures, model documentation, project state | Done at task level; documentation review fixes applied | `1dd6f9c968ebeb7a0c6328b00b6ace2379431d45`, fix `cccd203687b4f5dc2d9556c60233925eef6b74ee` |
 | 9. Amortisation engine hardening | Done, review-clean after fix rounds 1–2 (review rulings 12–13) | `d4dfe0c06be9afe3749b3a07a44adae1ee8ed3bf`, `4d0ab07b6636cf66167200c22e91ec1d2909ec63`, `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf` |
 
-## M2 Task 8 anonymous working-state storage redo — local storage increment only
+## M2 Task 8 anonymous working-state storage redo — accepted/published storage increment only
+
+**Current publication state:** independent generic execution review accepted chronological TDD and the storage increment for exact `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241` with **0 Critical/0 Important/0 Minor** and authorised only that SHA on the feature branch. The non-force push fast-forwarded `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e..d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241`; post-push live feature is exactly `d3a29b3`, and main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Task 4 exact `b17ab7b` was already independently accepted/published feature-only before this redo. These are not whole-Task-8/M2, main, M4, external/hosting, production-readiness, security-certification, or GDPR acceptance. This slice-19 documentation reconciliation is local pending its own exact-SHA review.
+
+### Historical implementation and verification evidence
 
 The assigned clean worktree started at exact base
 `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`; the controller baseline was **461
 tests/5529 assertions**. Original storage code/test HEAD was
-`d75494770878abf27ed35d00f872d738fe42e931`; remediated code/test HEAD is
-`d0e90188aa47cf9fa52353f7442bd2e1487df024`. ADR-0019 and the execution ledger record the
+`d75494770878abf27ed35d00f872d738fe42e931`; remediated code/test HEAD was
+`d0e90188aa47cf9fa52353f7442bd2e1487df024`, followed by accepted documentation HEAD `d3a29b3`.
+ADR-0019 and the execution ledger record the
 actual behavior and chronological evidence. The implementation reuses Task 1 private
 native files sessions and strict cookie configuration, restricts session keys, composes
 one canonical validator/codec/store graph, and leaves Domain and engine code unchanged.
@@ -140,7 +146,7 @@ Pre-documentation verification on local **PHP 8.6.1 CLI** at
   month-6 deltas **0/0**. Reference derivation verified its printed reverse-only/
   neither-direction, forward-overflow/reverse-match, and extreme-rate boundaries.
 
-### Independent-review remediation — slices 10–18, local and not yet re-accepted
+### Historical independent-review remediation — slices 10–18 before d3a29b3 acceptance
 
 The independent verdict on `ab80dfc72c67b2122aa8112bfa6a3279aba4f20e` was chronological
 TDD **YES**, storage **NO**, whole Task 8 **NO**, push **NO**, with two Important and four
@@ -148,8 +154,8 @@ Minor findings. Each finding was verified against current source; none was dispu
 `ab80dfc` must not be pushed. A subsequent independent execution review of
 `aa5883dfe39cee5cbd4c09cbb7b76b3d4d62a3f1` returned chronological TDD **YES** with
 **0 Critical/0 Important/1 Minor**; storage and push remained NO for its sole exact-logout
-non-array guard-ordering finding. That finding was confirmed against current source and is
-remediated locally by slice 17, without a new acceptance claim.
+non-array guard-ordering finding. That finding was confirmed against source at the time and
+was remediated locally by slice 17 before the later exact `d3a29b3` acceptance.
 
 - **I1 / slice 10 (`cd40f32`):** closure markers now use a `WeakMap` keyed by the shared
   CSRF provider generation rotated only at genuine `Kernel::handle()` start. A manual
@@ -184,8 +190,9 @@ all exit 0/stderr 0 on local PHP 8.6.1 CLI. **M3 is deliberately deferred:** pro
 controller-phase `WorkingStateException` → Response mapping for CAS/admission/close UNKNOWN
 is not implemented or verified here and is mandatory before Tasks 3/5 expose real
 controllers. Harness catches and pre-expiry headers do not prove that mapping. Slice 15
-corrects the `run()` registrar PHPDoc (M4); slices 16 and 18 are documentation-only. Fresh
-exact-SHA independent execution review remains required; no remediation acceptance is claimed.
+corrects the `run()` registrar PHPDoc (review M4); slices 16 and 18 are documentation-only.
+At slice 18, fresh exact-SHA review remained required; exact `d3a29b3` subsequently received
+independent storage-increment acceptance and feature-only publication. This slice-19 documentation HEAD still requires its own review.
 
 This is **not whole Task 8 or whole M2**. Real browser timer debounce, wire-cookie/
 real-browser behavior, and real end-to-end anonymous calculation remain deferred to
@@ -197,30 +204,24 @@ isolated count-only scans, not a host-wide forensic proof. New focused tests use
 redacted harness; the existing legacy-harness disclosure Minor remains open.
 
 No mutation testing was performed. Initial implementer self-review was not independent
-acceptance; independent review rejected `ab80dfc`, the later `aa5883d` sole Minor is
-locally remediated, and fresh review of the exact remediated/documentation HEAD remains
-outstanding. These are local CLI results, not PHP 8.3, real-SAPI, browser, Apache, ALL-INKL, production-readiness,
-hosting, security-certification, or GDPR claims. No push or merge is authorized.
+acceptance; `ab80dfc` and `aa5883d` are historical rejected/local candidates and were never
+pushed. Exact `d3a29b3` has since been independently accepted and published feature-only;
+this slice-19 documentation HEAD remains local pending review. Non-array evidence is direct
+composed-guard evidence only, expired-credential logout success is not claimed, and these
+local CLI results are not PHP 8.3, real-SAPI, browser, Apache, ALL-INKL, target-host,
+production-readiness, hosting, security-certification, or GDPR evidence.
 
 ## Next action
 
-The separate Task 8 storage-only redo does not satisfy whole Task 8, waive the Task 4
-acceptance gate, or authorize Tasks 3/5/9, publication, or a push. Rejected `ab80dfc`
-and `aa5883d` must not be pushed. Remediated code/test HEAD `d0e90188aa47cf9fa52353f7442bd2e1487df024`
-and this documentation HEAD require fresh independent execution review; any later
-publication request also needs clean-archive verification and explicit exact-SHA authorization. Production controller-phase exception mapping (M3) is a mandatory Tasks
-3/5 entry item before real controllers are exposed.
-
-M2 Task 4 code and final-review remediation are complete locally, but Task 4 is not
-accepted and rejected HEAD `4977260` must not be pushed. With independent Important 4
-closure recorded and its two Minor observations remediated, next verify the exact
-documentation HEAD from a clean archive, run
-lint/full-suite/fixture/disclosure checks, and obtain fresh independent final acceptance
-and explicit exact-SHA authorization before any feature-branch push. Continue M2 only in the reviewed dependency order
-`1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`, with strict TDD, one focused target per invocation,
-full regression, and independent task reviews. Publish only exact HEADs with independent
-acceptance and current live-ref/clean-archive evidence. Feature-branch publication is not
-`main` or whole-M2 acceptance. M4 remains blocked until integrated/verified M2 simulation
+Fresh independent exact-SHA review of this slice-19 publication-documentation commit and
+explicit exact-SHA push authorization are required before any push. After that publication-doc
+review, next work is **Task 3 → 5 → 6 → 7 → 9** under strict TDD, focused RED/GREEN evidence,
+full regression, and exact-SHA independent review. M3 production controller-phase
+`WorkingStateException` → Response mapping is mandatory before real Tasks 3/5 controllers.
+Task 4 exact `b17ab7b` and Task 8 storage-increment exact `d3a29b3` are already published
+feature-only; rejected `4977260`/`ab80dfc`/`aa5883d` and publication-held `492de7de` were never
+pushed. Feature-branch publication is not `main`, whole-Task-8/M2, external/hosting, or
+production acceptance. **M4 entry remains blocked** until integrated/verified M2 simulation
 and M3 versioned persistence exist. P01’s deferred Minor line-anchoring observation remains
 assigned to final-review triage; M3+ decisions and M9 external gates remain separate.
 
