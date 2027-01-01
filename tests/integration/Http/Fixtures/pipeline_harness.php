@@ -52,6 +52,9 @@ if (!is_array($job) || $repoRoot === '') {
 if (isset($job['fault']) && is_string($job['fault']) && $job['fault'] !== '') {
     putenv('OW_SESSION_FAULT=' . $job['fault']);
 }
+if (isset($job['probe_mutation']) && is_string($job['probe_mutation']) && $job['probe_mutation'] !== '') {
+    putenv('OW_SESSION_PROBE_MUTATION=' . $job['probe_mutation']);
+}
 // Always load the portable operation boundary so every pipeline run has a
 // native session_start spy; selected faults still wrap the real operations.
 require $repoRoot . '/tests/fixtures/session_operation_faults.php';
@@ -67,6 +70,9 @@ $out = [
     'session_active' => false,
     'session_ini_unchanged' => null,
     'session_start_calls' => 0,
+    'marker_preserved' => null,
+    'probe_mutation_present' => false,
+    'session_events' => [],
 ];
 
 $bootstrap = $repoRoot . '/src/bootstrap.php';
@@ -148,6 +154,9 @@ try {
             if (!empty($job['spy_route'])) {
                 $handler = static function (OpenWealth\Http\Request $request) use (&$spyCalls, $job): OpenWealth\Http\Response {
                     $spyCalls++;
+                    if (isset($job['spy_marker']) && is_string($job['spy_marker']) && $job['spy_marker'] !== '') {
+                        $_SESSION['marker'] = $job['spy_marker'];
+                    }
                     $body = !empty($job['spy_echo_body']) ? (string)json_encode($request->body()) : 'spy-ok';
                     return new OpenWealth\Http\Response(200, ['Content-Type' => 'text/plain'], $body);
                 };
@@ -238,4 +247,10 @@ try {
 }
 
 $out['session_start_calls'] = \OpenWealth\Infrastructure\Session\ow_session_event_count('session_start');
+$expectedMarker = $job['expected_marker'] ?? null;
+if (is_string($expectedMarker) && $expectedMarker !== '') {
+    $out['marker_preserved'] = ($_SESSION['marker'] ?? null) === $expectedMarker;
+}
+$out['probe_mutation_present'] = array_key_exists('probe_mutation', $_SESSION ?? []);
+$out['session_events'] = \OpenWealth\Infrastructure\Session\ow_session_events();
 echo json_encode($out);

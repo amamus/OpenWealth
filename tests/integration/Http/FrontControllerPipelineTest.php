@@ -1045,12 +1045,23 @@ final class FrontControllerPipelineTest extends TestCase
                 ]);
                 $this->assertNull($out['threw'], "{$fault} must be contained: " . json_encode($out['threw']));
                 $this->assertSame(503, $out['status'], "{$fault} must not report online success");
-                $this->assertSame('session.cleanup_saturated', $this->errorCode($out['body']));
+                $postStart = in_array($fault, ['lock_unlock', 'lock_close'], true);
+                $this->assertSame($postStart ? 'session.post_start_failed' : 'session.cleanup_saturated', $this->errorCode($out['body']));
+                $this->assertSame($postStart ? 'FAILED' : 'SATURATED', $out['headers']['X-Session-Cleanup-Status'] ?? null);
                 $this->assertSame($reason, $out['headers']['X-Session-Cleanup-Reason'] ?? null);
                 $this->assertSecurityHeaders($out['headers']);
                 $this->assertSame(0, $out['spy_calls']);
-                $expectedStarts = in_array($fault, ['lock_unlock', 'lock_close'], true) ? 1 : 0;
+                $expectedStarts = $postStart ? 1 : 0;
                 $this->assertSame($expectedStarts, $out['session_start_calls'], "{$fault}: acquisition faults precede start; release faults follow it");
+                if ($postStart) {
+                    // The persistent fault also fails the rollback lock's
+                    // corresponding release, so FAILED (not ROLLED_BACK) and
+                    // both the primary and rollback reasons remain visible.
+                    $this->assertSame('POST_START', $out['headers']['X-Session-Failure-Phase'] ?? null);
+                    $this->assertSame('FAILED', $out['headers']['X-Session-Rollback-Status'] ?? null);
+                    $this->assertSame('NEW', $out['headers']['X-Session-Rollback-Classification'] ?? null);
+                    $this->assertSame($reason, $out['headers']['X-Session-Rollback-Reason'] ?? null);
+                }
                 $this->assertFalse($out['session_active'], "{$fault} must not leave an active session");
                 $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], "{$fault} must leave no session file");
             }

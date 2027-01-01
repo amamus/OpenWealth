@@ -40,4 +40,5 @@ return [
     'workload.capacity_exceeded' => 'Die Anfragekapazität ist erreicht. Bitte versuchen Sie es später erneut.',
     'workload.unclassified_route' => 'Die angefragte Route ist nicht klassifiziert. Bitte versuchen Sie es später erneut.',
     'session.cleanup_saturated' => 'Die Sitzungsaufräumarbeit ist ausgelastet. Bitte versuchen Sie es später erneut.',
+    'session.post_start_failed' => 'Die Sitzung konnte nicht sicher initialisiert werden. Bitte versuchen Sie es später erneut.',
 ];

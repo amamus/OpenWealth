@@ -3,9 +3,9 @@ declare(strict_types=1);
 
 /**
  * Portable, test-only operation-boundary fault injection for native session
- * filesystem calls. Load with PHP's auto_prepend_file and select ONE fault
- * with OW_SESSION_FAULT. Production code has no test-flag branch; these
- * namespaced functions intercept its existing unqualified operation calls.
+ * filesystem calls. Load with PHP's auto_prepend_file and select one fault or
+ * a comma-separated fault set with OW_SESSION_FAULT. Production code has no
+ * test-flag branch; these namespaced functions intercept unqualified calls.
  * No macOS-specific flag, permission-bit assumption, or external tool is used.
  */
 
@@ -30,7 +30,32 @@ namespace OpenWealth\Infrastructure\Session {
 
     function ow_session_fault(string $operation): bool
     {
-        return getenv('OW_SESSION_FAULT') === $operation;
+        $selected = getenv('OW_SESSION_FAULT');
+        if (!is_string($selected) || $selected === '') {
+            return false;
+        }
+        return in_array($operation, explode(',', $selected), true);
+    }
+
+    function ow_session_fault_once(string $operation): bool
+    {
+        if (!ow_session_fault($operation)) {
+            return false;
+        }
+        $key = 'OW_SESSION_FAULT_FIRED_' . $operation;
+        if (!empty($GLOBALS[$key])) {
+            return false;
+        }
+        $GLOBALS[$key] = true;
+        return true;
+    }
+
+    function ow_session_probe_mutation(): void
+    {
+        $value = getenv('OW_SESSION_PROBE_MUTATION');
+        if (is_string($value) && $value !== '' && \session_status() === PHP_SESSION_ACTIVE) {
+            $_SESSION['probe_mutation'] = $value;
+        }
     }
 
     function ow_session_handle_has_prefix(mixed $handle, string $prefix): bool
@@ -48,7 +73,35 @@ namespace OpenWealth\Infrastructure\Session {
         if (ow_session_fault('stat')) {
             return false;
         }
+        if (ow_session_fault('post_start_stat') && \session_status() === PHP_SESSION_ACTIVE) {
+            ow_session_probe_mutation();
+            return false;
+        }
         return \stat($filename);
+    }
+
+    function hash_file(string $algorithm, string $filename): string|false
+    {
+        if (ow_session_fault('hash_file') || ow_session_fault('rollback_hash')) {
+            return false;
+        }
+        if (ow_session_fault('post_start_hash') && \session_status() === PHP_SESSION_ACTIVE) {
+            ow_session_probe_mutation();
+            return false;
+        }
+        return \hash_file($algorithm, $filename);
+    }
+
+    function is_file(string $filename): bool
+    {
+        if (ow_session_fault('is_file')) {
+            return false;
+        }
+        if (ow_session_fault('post_start_is_file') && \session_status() === PHP_SESSION_ACTIVE) {
+            ow_session_probe_mutation();
+            return false;
+        }
+        return \is_file($filename);
     }
 
     function filemtime(string $filename): int|false
@@ -73,7 +126,11 @@ namespace OpenWealth\Infrastructure\Session {
 
     function unlink(string $filename): bool
     {
-        if (ow_session_fault('unlink') || ow_session_fault('cleanup_unlink')) {
+        ow_session_record_event('unlink');
+        if (ow_session_fault('unlink')
+            || ow_session_fault('cleanup_unlink')
+            || ow_session_fault('rollback_unlink')
+        ) {
             return false;
         }
         return \unlink($filename);
@@ -82,6 +139,12 @@ namespace OpenWealth\Infrastructure\Session {
     function flock(mixed $handle, int $operation): bool
     {
         if (ow_session_fault('flock')) {
+            return false;
+        }
+        if ($operation === LOCK_UN && ow_session_handle_has_prefix($handle, '.cleanup.lock')
+            && ow_session_fault_once('boundary_unlock')
+        ) {
+            ow_session_probe_mutation();
             return false;
         }
         if ($operation === LOCK_UN && (
@@ -96,9 +159,22 @@ namespace OpenWealth\Infrastructure\Session {
 
     function fclose(mixed $handle): bool
     {
+        $isCoordinationLock = ow_session_handle_has_prefix($handle, '.cleanup.lock');
+        $closeCount = 0;
+        if ($isCoordinationLock) {
+            $GLOBALS['OW_SESSION_LOCK_CLOSE_COUNT'] = ($GLOBALS['OW_SESSION_LOCK_CLOSE_COUNT'] ?? 0) + 1;
+            $closeCount = $GLOBALS['OW_SESSION_LOCK_CLOSE_COUNT'];
+        }
+        if ($isCoordinationLock && ow_session_fault_once('boundary_close')) {
+            ow_session_probe_mutation();
+            return false;
+        }
+        if ($isCoordinationLock && $closeCount === 2 && ow_session_fault('rollback_lock_close')) {
+            return false;
+        }
         if (ow_session_fault('close')
             || (ow_session_fault('cleanup_close') && ow_session_handle_has_prefix($handle, 'sess_'))
-            || (ow_session_fault('lock_close') && ow_session_handle_has_prefix($handle, '.cleanup.lock'))
+            || ($isCoordinationLock && ow_session_fault('lock_close'))
         ) {
             return false;
         }
@@ -186,5 +262,81 @@ namespace OpenWealth\Infrastructure\Session {
             return false;
         }
         return \session_start();
+    }
+
+    function session_abort(): bool
+    {
+        ow_session_record_event('session_abort');
+        if (ow_session_fault('rollback_abort') || ow_session_fault('rollback_close')) {
+            return false;
+        }
+        return \session_abort();
+    }
+
+    function session_destroy(): bool
+    {
+        ow_session_record_event('session_destroy');
+        if (ow_session_fault('rollback_destroy')) {
+            return false;
+        }
+        return \session_destroy();
+    }
+
+    function setcookie(...$arguments): bool
+    {
+        $value = $arguments[1] ?? '';
+        $options = $arguments[2] ?? 0;
+        $expires = is_array($options) ? ($options['expires'] ?? 0) : $options;
+        if ($value === '' && is_int($expires) && $expires > 0 && $expires < \time()) {
+            ow_session_record_event('cookie_expire');
+        }
+        if (ow_session_fault('cookie_expire')) {
+            return false;
+        }
+        return \setcookie(...$arguments);
+    }
+}
+
+namespace OpenWealth\Http\Middleware {
+    function session_destroy(): bool
+    {
+        \OpenWealth\Infrastructure\Session\ow_session_record_event('session_destroy');
+        if (\OpenWealth\Infrastructure\Session\ow_session_fault('rollback_destroy')) {
+            return false;
+        }
+        return \session_destroy();
+    }
+
+    function session_regenerate_id(bool $delete_old_session = false): bool
+    {
+        \OpenWealth\Infrastructure\Session\ow_session_record_event('session_regenerate_id');
+        if (\OpenWealth\Infrastructure\Session\ow_session_fault('expiry_regenerate')) {
+            \OpenWealth\Infrastructure\Session\ow_session_probe_mutation();
+            return false;
+        }
+        return \session_regenerate_id($delete_old_session);
+    }
+
+    function session_write_close(): bool
+    {
+        \OpenWealth\Infrastructure\Session\ow_session_record_event('session_write_close');
+        if (\OpenWealth\Infrastructure\Session\ow_session_fault('rollback_write_close')) {
+            return false;
+        }
+        return \session_write_close();
+    }
+
+    function setcookie(...$arguments): bool
+    {
+        $value = $arguments[1] ?? '';
+        $options = $arguments[2] ?? 0;
+        $expires = is_array($options) ? ($options['expires'] ?? 0) : $options;
+        if ($value === '' && is_int($expires) && $expires > 0 && $expires < \time()) {
+            \OpenWealth\Infrastructure\Session\ow_session_record_event('cookie_expire');
+        }
+        if (\OpenWealth\Infrastructure\Session\ow_session_fault('cookie_expire')) {
+            return false;
+        }
+        return \setcookie(...$arguments);
     }
 }
