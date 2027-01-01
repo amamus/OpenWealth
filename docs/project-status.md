@@ -1,6 +1,6 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01T19:08:10.691Z (UTC), including M2 Task 8 **storage-only** review remediation at code/test HEAD `eb699012c5757f9a3a806bdec4877445d029f5be`, verified at **518 tests/6288 assertions**. Independent review accepted chronology but rejected `ab80dfc` storage with 2 Important/4 Minor and PUSH NO; remediation is local and awaits fresh exact-SHA review. Task 4 remains local/unaccepted at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` with engine `0.3.1` unpublished
+- **Updated:** 2027-01-01T19:13:24.714Z (UTC), including M2 Task 8 **storage-only** review remediation at code/test HEAD `eb699012c5757f9a3a806bdec4877445d029f5be`, verified at **518 tests/6288 assertions**, and slice-16 expiry/CSRF precedence clarification. Independent review accepted chronology but rejected `ab80dfc` storage with 2 Important/4 Minor and PUSH NO; remediation is local and awaits fresh exact-SHA review. Task 4 remains local/unaccepted at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` with engine `0.3.1` unpublished
 - **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main, M2 feature, and M4 feature refs were re-verified over SSH at the update timestamp; main did not change.
 - **M2 branch:** Tasks 1 and 2 are published **feature-branch-only**. Task 2 content candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was independently accepted; documentation/publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801` then passed clean-archive **251 tests/4496 assertions**, received explicit push authorization, and is the current live `feat/milestone-2-initial-usable-application` HEAD. No Task 4 commit has been pushed.
 - **Task state:** Task 4 implementation and final-review remediation are local and unaccepted. Fresh reviewer `/root/m2-task4-final-reviewer` rejected exact HEAD `4977260b35ff8ecb73670489b541ac206f219e2a` with **0 Critical / 4 Important / 1 Minor** and **PUSH AUTHORIZATION: NO**; that SHA must never be pushed. Important 1–3 and the Minor have focused remediations. Independent review of Important 4 capacity commit `0db21403a77cb428eebaf33ea4ce3cdddb07a428` returned **CLOSURE: YES** with no Critical/Important findings; its two Minor contract observations were remediated at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df`. This is not final Task 4 acceptance. Binding order continues only after Task 4 acceptance with Task 8 → 3 → 5 → 6 → 7 → 9. M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain open. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
@@ -156,8 +156,10 @@ Minor findings. Each finding was verified against current source; none was dispu
   working-state validation; a rechecked activity touch follows it. Idle/absolute
   expired-corrupt state regenerates before validation, while surviving unexpired corrupt
   state is rejected with timestamps preserved. Exact `POST /logout` alone skips the
-  working-state guard: valid-CSRF corrupt logout destroys state, invalid/missing CSRF
-  remains a 403 without destruction, and retired cookies cannot resurrect state.
+  working-state guard: surviving UNEXPIRED corrupt state with valid CSRF can be destroyed,
+  invalid/missing CSRF remains a 403 without destruction, and retired cookies cannot
+  resurrect state. Expiry regeneration precedes CSRF and can clear expired credentials;
+  successful logout is not promised for expired credentials.
 - **M1 / slice 13 (`2214b7d`):** non-array superglobals map to fixed `invalid_state` in
   the real store and composed bootstrap guards. These are direct real guard probes, not
   a claimed native-file/full-kernel non-array route; no production fault hook was added.

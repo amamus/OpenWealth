@@ -2,7 +2,7 @@
 
 - **Baseline:** `MasterImplementationPrompt.md` (§ references below)
 - **Design:** `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`
-- **Updated:** 2027-01-01T19:08:10.691Z (UTC), including M2 Task 8 storage-only review remediation at code/test HEAD `eb699012c5757f9a3a806bdec4877445d029f5be` verified at 518 tests/6288 assertions. `ab80dfc` chronology was accepted but storage rejected with 2 Important/4 Minor and PUSH NO; remediation is local and awaits fresh exact-SHA review. Task 4 remains local/unaccepted; no whole-Task-8/M2 or publication claim
+- **Updated:** 2027-01-01T19:13:24.714Z (UTC), including M2 Task 8 storage-only review remediation at code/test HEAD `eb699012c5757f9a3a806bdec4877445d029f5be` verified at 518 tests/6288 assertions and slice-16 expiry/CSRF precedence clarification. `ab80dfc` chronology was accepted but storage rejected with 2 Important/4 Minor and PUSH NO; remediation is local and awaits fresh exact-SHA review. Task 4 remains local/unaccepted; no whole-Task-8/M2 or publication claim
 
 Status distinctions are deliberate: **Done (M1 scope)** applies only to the stated M1
 artifact and its observed evidence; **planned** means no implementation or verification
@@ -197,7 +197,7 @@ review accepted chronology only; fresh review of this remediation remains outsta
 | Disclosure controls | `WorkingStateHarnessProtocol` shared child/parent schema; protocol 5/27; private-pipe clients and count-only scans | Exact recursive allowlist, sensitive-key recursion, fixed values/bounds and private credentials/canaries; raw stderr is not printed. New tests do not directly invoke/rely on legacy harnesses; their existing disclosure Minor remains open |
 | Verification and fixtures | Chronological slices 01–14; remediated focused integration 43/627, full 518/6288, and fixture scripts | Focused/full commands exited 0 with empty stderr; slices 07/08 are immediate-pass controls, not RED; slices 10–14 have new intended RED/GREEN evidence. Independent `ab80dfc` review accepted chronology but rejected storage; remediation awaits fresh exact-SHA review. No mutation testing or acceptance claim |
 | Expiry cleanup and activity-touch precedence | `SessionMiddleware::enforceExpiry(false)`, `touchActivity()`, `SessionBoundaryMiddleware`; idle/absolute expired-corrupt probes and original unexpired invalid-state controls | Fresh/corrupt/future/expired cleanup runs before validation without touching valid unexpired activity; surviving corrupt state is rejected before activity/CSRF/controller with timestamps preserved; expiry is rechecked before the legacy touch. Expired-corrupt state regenerates with old file absent and no snapshot resurrection |
-| Exact logout and CSRF precedence | Bootstrap exact `POST /logout` guard bypass; valid corrupt top-level/nested logout, invalid/missing CSRF, retired-cookie, and lookalike-path tests | Valid-CSRF logout destroys corrupt state and retired cookies cannot resurrect it; invalid/missing CSRF remains 403 without destruction; POST `/logout/` and GET `/logout` remain guarded. Expiry, CSRF, and checked destruction are never bypassed |
+| Exact logout and CSRF precedence | Bootstrap exact `POST /logout` guard bypass; surviving unexpired corrupt top-level/nested logout, invalid/missing CSRF, retired-cookie, and lookalike-path tests | Surviving UNEXPIRED corrupt state with valid CSRF can be destroyed and retired cookies cannot resurrect it; invalid/missing CSRF remains 403 without destruction; POST `/logout/` and GET `/logout` remain guarded. Expiry regeneration precedes CSRF and can clear expired credentials, so expired-credential logout success is not promised. Expiry, CSRF, and checked destruction are never bypassed |
 | Non-array fixed-safe categorization (M1) | Explicit bootstrap/store `is_array` guards; direct real store validation and actual composed bootstrap closure probes with scalar/integer/object values | Fixed `invalid_state`/`REJECTED`, no session start or native file. **Limit:** direct real guard invocations only; no native-file/full-kernel non-array route was established and no production fault hook was added |
 | Public result data minimization (M2) | `WorkingStateStore` public result shapes/result helper; private native/test-boundary harness evidence and `publicSnapshotJsonExcluded` boolean | Public write/read results exclude raw `snapshot_json`; restored InputSnapshot, canonical bytes, floats, and provenance still round-trip. Raw JSON is retained only for private CAS/storage and is not emitted in stdout |
 | Controller-phase exception mapping (M3) | Production `WorkingStateException` → Response mapping for CAS/admission/close UNKNOWN | **NOT IMPLEMENTED OR VERIFIED / DEFERRED to Tasks 3/5.** Mandatory before real controllers are exposed. Harness catches and pre-expiry headers are not proof of production controller-phase mapping |
@@ -208,8 +208,10 @@ close; `RouteWorkload` bounds simulation work, not native session I/O. Native cl
 serializes the whole admitted session, including Task 1 activity/CSRF changes. The
 working-state guard is opt-in for `/working-state/` and resumed `working_state`, runs
 after expiry cleanup and before rechecked activity touch/CSRF/controller, and is skipped
-only for exact `POST /logout`. Legacy Task 1 routes without working state retain their
-previous behavior. Production controller-phase exception mapping remains deferred (M3).
+only for exact `POST /logout`. Expiry regeneration precedes CSRF and can clear expired
+credentials; valid-CSRF corrupt-logout evidence applies to surviving unexpired state.
+Legacy Task 1 routes without working state retain their previous behavior. Production
+controller-phase exception mapping remains deferred (M3).
 
 ## Traceability maintenance rule
 

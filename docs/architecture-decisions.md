@@ -1076,7 +1076,8 @@ production/hosting verification, or push authorization.
    guard opts in `/working-state/` and requests resuming `working_state`; it runs
    AFTER fresh/corrupt/future/expired cleanup but BEFORE activity touch, CSRF, or
    controller execution. Exact `POST /logout` skips only this guard so valid-CSRF
-   destruction can clean corrupt state; expiry, CSRF, and destruction checks remain.
+   destruction can clean surviving UNEXPIRED corrupt state; expiry, CSRF, and destruction
+   checks remain. Expiry regeneration precedes CSRF and may clear expired credentials.
    Legacy Task 1 routes without that state retain their previous path.
 3. **Canonical bytes and missing information are distinct.** One shared
    `InputSnapshotValidator` / `InputLimits` / `AcquisitionDerivation` /
@@ -1163,15 +1164,18 @@ production/hosting verification, or push authorization.
     validation without an activity touch, then rechecks expiry before touching activity;
     idle/absolute expired-corrupt state regenerates while surviving unexpired corrupt
     state is still rejected with timestamps preserved. Slice 12 (`52d2a04`) skips only
-    the working-state guard for exact `POST /logout`: valid-CSRF corrupt logout destroys
-    state and retired cookies cannot resurrect it, while invalid/missing CSRF remains a
-    403 without destruction. Slice 13 (`2214b7d`) maps non-array superglobals to fixed
+    the working-state guard for exact `POST /logout`: surviving UNEXPIRED corrupt state
+    with valid CSRF can be destroyed, retired cookies cannot resurrect it, and
+    invalid/missing CSRF remains a 403 without destruction. Expiry regeneration precedes
+    CSRF and can clear expired credentials, so successful logout is NOT promised for
+    expired credentials. Slice 13 (`2214b7d`) maps non-array superglobals to fixed
     `invalid_state` in the real store and composed bootstrap guards; these direct guard
     probes are not claimed as a native-file/full-kernel non-array route. Slice 14
     (`eb69901`) removes raw `snapshot_json` from public results and uses private
     native/test-boundary canonical evidence plus boolean exclusion proofs. Remediated
     focused integration is **43 tests/627 assertions** and full suite **518/6288**, all
-    exit 0/stderr 0. Slice 15 corrects `run()` registrar PHPDoc and records these limits.
+    exit 0/stderr 0. Slice 15 corrects `run()` registrar PHPDoc and records these limits;
+    slice 16 is a documentation-only expiry/CSRF precedence clarification.
     **M3 remains explicitly deferred:** production controller-phase
     `WorkingStateException` → Response mapping for CAS/admission/close UNKNOWN is NOT
     implemented or verified in this storage-only increment and is a mandatory entry item

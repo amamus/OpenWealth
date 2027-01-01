@@ -3,7 +3,7 @@
 - **Historical M1 branch:** `feat/milestone-1-foundation`
 - **Pre-Task-8 BASE:** `a716ac3ab640744b4f74cbbcf594e4d2fa27aee6`
 - **HEAD before cleanup commit `536c55ea1c91d48a4fb4607544a2bb276e5f8610`:** `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf`
-- **Updated:** 2027-01-01T19:08:10.691Z (UTC), including P01, M2 Task 2 publication reconciliation, local Task 4 evidence, and M2 Task 8 independent-review remediation in slices 10–15 below
+- **Updated:** 2027-01-01T19:13:24.714Z (UTC), including P01, M2 Task 2 publication reconciliation, local Task 4 evidence, and M2 Task 8 independent-review remediation plus expiry/CSRF precedence clarification in slices 10–16 below
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
@@ -11,7 +11,7 @@ worktree. Entries are chronological history: for M2 Task 1, **ADR-0015 and the r
 entries below are the current contract**. ADR-0014 remains valid for request-scoped CSRF
 but its temporal/rollback/online-budget wording is amended by ADR-0015; both supersede
 earlier cleanup-only-budget, END-only-COMPLETE and pre-handle-token wording explicitly.
-For the M2 Task 8 storage increment, **ADR-0019 as amended by slices 10–15 below is the
+For the M2 Task 8 storage increment, **ADR-0019 as amended by slices 10–16 below is the
 current local contract**; earlier storage entries are initial chronological history.
 
 ## Milestone 1 tasks
@@ -875,7 +875,7 @@ changed. They are local CLI results, not independent financial acceptance.
   storage, and fresh exact-SHA review of the remediation remains outstanding. No
   remediation acceptance or push authorization is claimed.
 
-## M2 Task 8 independent-review remediation — slices 10–15
+## M2 Task 8 independent-review remediation — slices 10–16
 
 **Verdict and disposition:** independent review of
 `ab80dfc72c67b2122aa8112bfa6a3279aba4f20e` returned chronological TDD **YES**, storage
@@ -896,10 +896,11 @@ preserved and are not substituted for final RED evidence.
 |---|---|---|---|---|
 | 10 — I1 generation identity | Protocol `slice-10-protocol-red`: **5/25/1E** → GREEN **5/27**. Final `slice-10-red`: **33/451/2F**; distinct-Request bypass and missing `beginRequest` | `slice-10-green`: **33/474**. Distinct Request in one generation rejected; two genuine `Kernel::handle()` generations in one process rotate and allow revision 2 | `slice-10-full`: **508/6135** | `cd40f32bb12d5b1a39b0a9b5bfd41a49e1163b6e` |
 | 11 — I2 expiry precedence | `slice-11-red`: **35/488/2F**; idle and absolute expired-corrupt state returned 422 before cleanup | `slice-11-green`: **35/508**. Both regenerate with old file absent/no resurrection; original unexpired timestamp controls stay green. `slice-11-session-boundary`: **20/448** | `slice-11-full`: **510/6169** | `451b1efbf2a894b1a586fb656f1975d36de53c39` |
-| 12 — I2 logout/CSRF precedence | `slice-12-red`: **40/550/4F**; valid corrupt logout blocked and invalid/missing CSRF received working-state 422 | `slice-12-green`: **40/596**. Valid-CSRF corrupt logout destroys; invalid/missing CSRF remains 403 without destruction; retired cookie and exact-path controls pass | `slice-12-full`: **515/6257** | `52d2a0475d5c3399ebd764fc662eee5961ac180e` |
+| 12 — I2 logout/CSRF precedence | `slice-12-red`: **40/550/4F**; surviving unexpired valid-CSRF corrupt logout blocked and invalid/missing CSRF received working-state 422 | `slice-12-green`: **40/596**. Surviving unexpired valid-CSRF corrupt logout destroys; invalid/missing CSRF remains 403 without destruction; retired cookie and exact-path controls pass | `slice-12-full`: **515/6257** | `52d2a0475d5c3399ebd764fc662eee5961ac180e` |
 | 13 — M1 non-array category | Final `slice-13-red`: **42/599/2F**; store and composed bootstrap guard escaped fixed category. Attempt1 setup and attempt2 deprecation stderr are preserved separately | `slice-13-green`: **42/614**. Scalar/integer/object values map to `invalid_state` through direct real store and actual composed guard paths | `slice-13-full`: **517/6275** | `2214b7d2659acf7cb4d2106849edeaafdf216766` |
 | 14 — M2 public DTO | Protocol `slice-14-protocol-red`: **5/25/1E** → GREEN **5/27**. `slice-14-red`: **43/622/1F**; public write DTO exposed raw JSON while private canonical evidence passed | `slice-14-green`: **43/627**. Public write/read exclude `snapshot_json`; private canonical/float/provenance evidence remains green | `slice-14-full`: **518/6288** | `eb699012c5757f9a3a806bdec4877445d029f5be` |
 | 15 — M3 deferral + M4 PHPDoc + documents | Documentation-only; no fabricated RED | `slice-15-full`: **518/6288**, exit 0/stderr 0 before this ledger entry; final post-ledger verification is recorded below | **518/6288** | This documentation slice |
+| 16 — expiry/CSRF precedence clarification | Documentation-only; no fabricated RED or behavior change | `slice-16-full`: **518/6288**, exit 0/stderr 0. Documents now limit valid-CSRF corrupt-logout proof to surviving unexpired state and state that expiry regeneration can clear expired credentials before CSRF | **518/6288** | This documentation slice |
 
 ### Current remediated contract and limits
 
@@ -915,9 +916,11 @@ preserved and are not substituted for final RED evidence.
   `enforceExpiry()` before mutation. Expired-corrupt state is regenerated before
   validation; surviving unexpired corrupt state is rejected with timestamps preserved.
 - **I2 logout:** only exact `POST /logout` skips the working-state guard. Expiry cleanup,
-  CSRF validation, and checked `destroyCurrentSession()` remain mandatory. Valid-CSRF
-  corrupt logout destroys state; invalid/missing CSRF is rejected without destruction;
-  retired cookies cannot resurrect it. Lookalike paths and wrong methods remain guarded.
+  CSRF validation, and checked `destroyCurrentSession()` remain mandatory. Surviving
+  UNEXPIRED corrupt state with valid CSRF can be destroyed; invalid/missing CSRF is
+  rejected without destruction; retired cookies cannot resurrect it. Expiry regeneration
+  precedes CSRF and can clear expired credentials, so successful logout is NOT promised
+  for expired credentials. Lookalike paths and wrong methods remain guarded.
 - **M1:** non-array superglobals map to fixed `invalid_state` before bootstrap
   `array_key_exists` and store `array_keys`/`validateBeforeExpiry()`. Evidence uses direct
   real store validation and the actual composed closure. **No native-file/full-kernel
