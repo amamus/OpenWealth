@@ -20,6 +20,11 @@ final class JsonSnapshotCodec
         }
     }
 
+    public function maxDecodeBytes(): int
+    {
+        return $this->maxDecodeBytes;
+    }
+
     /** @return array<array-key, mixed> */
     public function decode(string $json): array
     {
