@@ -313,6 +313,21 @@ final class InputSnapshotValidatorTest extends TestCase
         );
     }
 
+    public function testHousingRentalGrowthLowerBoundIsValidated(): void
+    {
+        $data = CanonicalSnapshotFixtures::validData();
+        $data['household']['housing']['expectedRentalGrowth'] = [
+            'value' => -1.0,
+            'provenance' => 'estimated',
+        ];
+
+        $this->assertSingleIssue(
+            $this->validator()->validate($data),
+            'household.housing.expectedRentalGrowth',
+            'validation.household.housing.expected_rental_growth.out_of_range'
+        );
+    }
+
     public function testAcquisitionRequiredUnknownAndDualSourceConflictsBecomeIssues(): void
     {
         $missing = CanonicalSnapshotFixtures::validData();

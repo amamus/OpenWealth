@@ -67,6 +67,20 @@ final class AssetTest extends TestCase
         $this->assertSame('not_applicable', $notApplicable->acquisitionEquityEligibility());
     }
 
+    public function testImmediateEquityRejectsNotApplicableRecordedValue(): void
+    {
+        $this->assertThrows(
+            static fn (): Asset => Asset::fromArray(self::validData([
+                'recordedValueCents' => ['value' => null, 'provenance' => 'not_applicable'],
+                'availability' => [
+                    'value' => 'immediately_available_acquisition_equity',
+                    'provenance' => 'confirmed',
+                ],
+            ])),
+            \InvalidArgumentException::class
+        );
+    }
+
     public function testZeroRecordedValueIsNotMissing(): void
     {
         $asset = Asset::fromArray(self::validData([

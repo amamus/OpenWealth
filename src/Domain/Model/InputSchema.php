@@ -257,7 +257,7 @@ final class InputSchema
             'baseRentCents' => self::money(0),
             'utilityChargesCents' => self::money(0),
             'totalRentCents' => self::money(0),
-            'expectedRentalGrowth' => self::scalar('float'),
+            'expectedRentalGrowth' => self::scalar('float', ['minExclusive' => -1.0]),
             'otherHousingCostsCents' => self::money(0),
             'mortgagePaymentsCents' => self::money(0),
             'operatingCostsCents' => self::money(0),

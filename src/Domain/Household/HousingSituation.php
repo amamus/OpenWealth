@@ -38,7 +38,10 @@ final class HousingSituation
         foreach ($this->moneyInputs() as $money) {
             self::assertNonNegative($money);
         }
-        CanonicalCodec::knownFloat($this->expectedRentalGrowth);
+        $expectedRentalGrowth = CanonicalCodec::knownFloat($this->expectedRentalGrowth);
+        if ($expectedRentalGrowth !== null && $expectedRentalGrowth <= -1.0) {
+            throw new \InvalidArgumentException('Expected rental growth must be > -1');
+        }
         CanonicalCodec::knownDate($this->rentalIncreaseDate);
         CanonicalCodec::knownDate($this->rentRemovalDate);
         CanonicalCodec::knownDate($this->overlapUntilDate);

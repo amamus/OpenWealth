@@ -40,6 +40,12 @@ final class Asset
         if ($availabilityValue !== null && !in_array($availabilityValue, self::AVAILABILITY, true)) {
             throw new \InvalidArgumentException('Unsupported asset availability');
         }
+        if (
+            $availabilityValue === 'immediately_available_acquisition_equity'
+            && $recordedValueCents->provenance === Provenance::NotApplicable
+        ) {
+            throw new \InvalidArgumentException('Immediate acquisition equity requires an applicable recorded value');
+        }
     }
 
     /** Returns a technical state, not a derived or reclassified monetary input. */

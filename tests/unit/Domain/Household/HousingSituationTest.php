@@ -124,6 +124,23 @@ final class HousingSituationTest extends TestCase
         );
     }
 
+    public function testExpectedRentalGrowthMustBeGreaterThanNegativeOne(): void
+    {
+        foreach ([-1.0, -1.5] as $growth) {
+            $this->assertThrows(
+                static fn (): HousingSituation => HousingSituation::fromArray(self::validData([
+                    'expectedRentalGrowth' => ['value' => $growth, 'provenance' => 'estimated'],
+                ])),
+                \InvalidArgumentException::class
+            );
+        }
+
+        $valid = HousingSituation::fromArray(self::validData([
+            'expectedRentalGrowth' => ['value' => -0.99, 'provenance' => 'estimated'],
+        ]));
+        $this->assertSame(-0.99, $valid->expectedRentalGrowth->requireKnown());
+    }
+
     public function testCanonicalHousingRejectsMissingAndUnknownKeys(): void
     {
         $missing = self::validData();
