@@ -913,16 +913,8 @@ final class WorkingStateTest extends TestCase
     {
         $this->assertSame(PHP_SESSION_NONE, session_status(), 'composition must begin without a native session');
         $env = $this->environment();
-        $root = dirname(__DIR__, 3);
         try {
-            require_once $root . '/src/bootstrap.php';
-            $base = require $root . '/config/app.php';
-            $config = \OpenWealth\mergeConfig($base, $env['config']);
-            $kernel = \OpenWealth\createKernel($config, $root);
-            $boundaryProperty = new \ReflectionProperty(Kernel::class, 'sessionBoundary');
-            $boundary = $boundaryProperty->getValue($kernel);
-            $guardProperty = new \ReflectionProperty(SessionBoundaryMiddleware::class, 'preExpiryGuard');
-            $guard = $guardProperty->getValue($boundary);
+            [$kernel, $guard] = $this->composedWorkingStateGuard($env);
             $this->assertTrue($guard instanceof \Closure, 'actual composed guard must be available');
             $request = Request::fromGlobals([
                 'REQUEST_METHOD' => 'GET',
@@ -937,6 +929,39 @@ final class WorkingStateTest extends TestCase
             }
             $this->assertSame(PHP_SESSION_NONE, session_status(), 'composed guard rejection must not start a session');
             $this->assertCount(0, glob($env['root'] . '/sessions/sess_*') ?: [], 'guard probe must create no native file');
+        } finally {
+            $_SESSION = [];
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testNonArraySessionFailsFixedSafeBeforeExactLogoutBypass(): void
+    {
+        $this->assertSame(PHP_SESSION_NONE, session_status(), 'logout composition must begin without a native session');
+        $env = $this->environment();
+        try {
+            [$kernel, $guard] = $this->composedWorkingStateGuard($env);
+            $this->assertTrue($guard instanceof \Closure, 'actual composed logout guard must be available');
+            $logout = Request::fromGlobals([
+                'REQUEST_METHOD' => 'POST',
+                'REQUEST_URI' => '/logout',
+            ], [], [], '');
+            $ordinary = Request::fromGlobals([
+                'REQUEST_METHOD' => 'GET',
+                'REQUEST_URI' => '/working-state/read',
+            ], [], [], '');
+
+            foreach (['scalar', 7, new \stdClass()] as $value) {
+                $_SESSION = $value;
+                $this->assertInvalidState(static function () use ($guard, $ordinary): void {
+                    $guard($ordinary);
+                }, 'ordinary GET guard must still reject');
+                $this->assertInvalidState(static function () use ($guard, $logout): void {
+                    $guard($logout);
+                }, 'exact logout must reject non-array state before its array-only bypass');
+            }
+            $this->assertSame(PHP_SESSION_NONE, session_status(), 'logout guard rejection must not start a session');
+            $this->assertCount(0, glob($env['root'] . '/sessions/sess_*') ?: [], 'logout guard probe must create no native file');
         } finally {
             $_SESSION = [];
             $this->cleanupTempDirs();
@@ -1590,19 +1615,39 @@ final class WorkingStateTest extends TestCase
         }
     }
 
-    private function assertInvalidState(callable $operation): void
+    /**
+     * @param array<string, mixed> $env
+     * @return array{0: Kernel, 1: mixed}
+     */
+    private function composedWorkingStateGuard(array $env): array
     {
+        $root = dirname(__DIR__, 3);
+        require_once $root . '/src/bootstrap.php';
+        $base = require $root . '/config/app.php';
+        $config = \OpenWealth\mergeConfig($base, $env['config']);
+        $kernel = \OpenWealth\createKernel($config, $root);
+        $boundaryProperty = new \ReflectionProperty(Kernel::class, 'sessionBoundary');
+        $boundary = $boundaryProperty->getValue($kernel);
+        $guardProperty = new \ReflectionProperty(SessionBoundaryMiddleware::class, 'preExpiryGuard');
+        $guard = $guardProperty->getValue($boundary);
+        return [$kernel, $guard];
+    }
+
+    private function assertInvalidState(
+        callable $operation,
+        string $message = 'non-array state must have a fixed-safe category'
+    ): void {
         try {
             $operation();
         } catch (WorkingStateException $error) {
-            $this->assertSame('invalid_state', $error->reason(), 'non-array state must have a fixed-safe category');
-            $this->assertSame('REJECTED', $error->outcome());
+            $this->assertSame('invalid_state', $error->reason(), $message);
+            $this->assertSame('REJECTED', $error->outcome(), $message);
             return;
         } catch (\Throwable) {
-            $this->fail('non-array state escaped the fixed WorkingStateException category');
+            $this->fail($message . ': wrong throwable category');
             return;
         }
-        $this->fail('non-array state was not rejected');
+        $this->fail($message . ': non-array state was not rejected');
     }
 
     private function validator(): InputSnapshotValidator

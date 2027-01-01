@@ -407,14 +407,16 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         $sessionClose
     );
     $workingStateBoundaryGuard = static function (Request $request) use ($workingStateStore): void {
-        // Only the exact logout route bypasses working-state validation so a
-        // valid-CSRF logout can destroy corrupt state. Expiry cleanup has
-        // already run; CSRF and checked destruction remain fully enforced.
-        if ($request->method() === 'POST' && $request->path() === '/logout') {
-            return;
-        }
+        // Non-array state is invalid on EVERY path, including exact logout.
         if (!is_array($_SESSION)) {
             throw new WorkingStateException('invalid_state');
+        }
+
+        // Only array-valued working-state validation is bypassed for the exact
+        // logout route so valid-CSRF logout can destroy corrupt array state.
+        // Expiry cleanup has already run; CSRF/destruction remain enforced.
+        if ($request->method() === 'POST' && $request->path() === '/logout') {
+            return;
         }
 
         // The storage increment opts in its explicit /working-state/ surface
