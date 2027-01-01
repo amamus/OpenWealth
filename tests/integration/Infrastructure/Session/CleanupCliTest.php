@@ -247,6 +247,60 @@ final class CleanupCliTest extends TestCase
         }
     }
 
+    public function testRequiredCleanupIoFailuresExitNonzeroWithTruthfulStatus(): void
+    {
+        $faults = [
+            'filemtime' => 'io_filemtime',
+            'cleanup_open' => 'io_open',
+            'cleanup_unlink' => 'io_unlink',
+            'cleanup_unlock' => 'io_unlock',
+            'cleanup_close' => 'io_close',
+        ];
+        foreach ($faults as $fault => $reason) {
+            $root = $this->makeProjectRoot();
+            $storage = $root . '/storage/sessions';
+            try {
+                $expired = $storage . '/sess_expired';
+                file_put_contents($expired, 'expired');
+                touch($expired, time() - self::ABSOLUTE_SECONDS - 3600);
+                clearstatcache();
+
+                $run = $this->runCli(['--max-work=10000', '--project-root=' . $root], $fault);
+                $this->assertSame(3, $run['exit'], "{$fault} must never produce CLI exit 0: " . $run['stdout']);
+                $this->assertSame('', trim($run['stderr']), "{$fault} must not emit unclassified stderr");
+                $this->assertSame('SATURATED', $run['json']['status'] ?? null);
+                $this->assertSame($reason, $run['json']['reason'] ?? null);
+                $this->assertTrue($run['json']['end_proven'] ?? false, "{$fault}: END telemetry remains independent of I/O failure status");
+                $this->assertTrue(($run['json']['io_failures'] ?? 0) >= 1, "{$fault} must be present in CLI telemetry");
+            } finally {
+                $this->removeTree($root);
+            }
+        }
+    }
+
+    public function testCoordinationLockIoFailuresExitNonzeroWithTruthfulStatus(): void
+    {
+        $faults = [
+            'lock_open' => 'io_open',
+            'lock_chmod' => 'io_chmod',
+            'lock_unlock' => 'io_unlock',
+            'lock_close' => 'io_close',
+        ];
+        foreach ($faults as $fault => $reason) {
+            $root = $this->makeProjectRoot();
+            try {
+                $run = $this->runCli(['--max-work=10000', '--project-root=' . $root], $fault);
+                $this->assertSame(3, $run['exit'], "{$fault} must never produce CLI exit 0: " . $run['stdout']);
+                $this->assertSame('', trim($run['stderr']));
+                $this->assertSame('SATURATED', $run['json']['status'] ?? null);
+                $this->assertSame($reason, $run['json']['reason'] ?? null);
+                $this->assertTrue(($run['json']['io_failures'] ?? 0) >= 1, "{$fault} must be present in CLI telemetry");
+            } finally {
+                $this->removeTree($root);
+            }
+        }
+    }
+
     /**
      * Minimal temp project root: public/, a 0700 private session store and a
      * config/app.php carrying only the session section (all other keys fall
@@ -273,10 +327,18 @@ final class CleanupCliTest extends TestCase
      * @param list<string> $args
      * @return array{exit: int, stdout: string, stderr: string, json: mixed}
      */
-    private function runCli(array $args): array
+    private function runCli(array $args, ?string $fault = null): array
     {
-        $cmd = array_merge([PHP_BINARY, dirname(__DIR__, 4) . '/bin/cleanup-sessions'], $args);
-        $process = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $repoRoot = dirname(__DIR__, 4);
+        $cmd = [PHP_BINARY];
+        if ($fault !== null) {
+            $cmd[] = '-d';
+            $cmd[] = 'auto_prepend_file=' . $repoRoot . '/tests/fixtures/session_operation_faults.php';
+        }
+        $cmd[] = $repoRoot . '/bin/cleanup-sessions';
+        $cmd = array_merge($cmd, $args);
+        $env = $fault === null ? null : array_merge(getenv(), ['OW_SESSION_FAULT' => $fault]);
+        $process = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
         if (!is_resource($process)) {
             $this->fail('could not start the cleanup CLI process');
         }

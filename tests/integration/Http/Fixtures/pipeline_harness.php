@@ -30,6 +30,8 @@ declare(strict_types=1);
  *   project_root    override the project root passed to run() (the bootstrap
  *                   itself is always loaded from the real repo root): a
  *                   nonexistent root exercises the last-resort safe boundary
+ *   fault           optional portable native-session operation fault; loaded
+ *                   before the production autoloader, never a production flag
  * Output: single JSON object on stdout, emitted after all session operations.
  */
 
@@ -46,6 +48,11 @@ $job = json_decode((string)@file_get_contents($jobFile), true);
 if (!is_array($job) || $repoRoot === '') {
     fwrite(STDERR, "invalid harness invocation\n");
     exit(2);
+}
+
+if (isset($job['fault']) && is_string($job['fault']) && $job['fault'] !== '') {
+    putenv('OW_SESSION_FAULT=' . $job['fault']);
+    require $repoRoot . '/tests/fixtures/session_operation_faults.php';
 }
 
 $out = [

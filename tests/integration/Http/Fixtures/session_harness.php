@@ -45,6 +45,10 @@ declare(strict_types=1);
  *                 Pollutes stdout, so combine with result_file.
  *   result_file   when set, the JSON result is written to this file instead
  *                 of stdout (for jobs that deliberately pollute stdout)
+ *   fault         optional portable operation-boundary fault selected from
+ *                 tests/fixtures/session_operation_faults.php (for example
+ *                 filemtime, cleanup_open, cleanup_unlink, cleanup_unlock,
+ *                 cleanup_close); no production test flag is involved
  *
  * Output: single JSON object on stdout. No output may be produced before
  * the session operations (CLI would refuse session_start() afterwards),
@@ -78,6 +82,11 @@ $job = json_decode((string)@file_get_contents($jobFile), true);
 if (!is_array($job) || $repoRoot === '') {
     fwrite(STDERR, "invalid harness invocation\n");
     exit(2);
+}
+
+if (isset($job['fault']) && is_string($job['fault']) && $job['fault'] !== '') {
+    putenv('OW_SESSION_FAULT=' . $job['fault']);
+    require $repoRoot . '/tests/fixtures/session_operation_faults.php';
 }
 
 require $repoRoot . '/src/autoload.php';

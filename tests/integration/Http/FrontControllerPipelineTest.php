@@ -994,6 +994,82 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    public function testCleanupIoFailuresRejectContainedBeforeSessionStart(): void
+    {
+        try {
+            $faults = [
+                'filemtime' => 'io_filemtime',
+                'cleanup_open' => 'io_open',
+                'cleanup_unlink' => 'io_unlink',
+                'cleanup_unlock' => 'io_unlock',
+                'cleanup_close' => 'io_close',
+            ];
+            foreach ($faults as $fault => $reason) {
+                $sessionStorage = $this->tempDir();
+                $workloadStorage = $this->tempDir();
+                $override = $this->override($sessionStorage, $workloadStorage);
+                $expired = $sessionStorage . '/sess_expired';
+                file_put_contents($expired, 'expired');
+                touch($expired, time() - 28800 - 3600);
+                clearstatcache();
+
+                $out = $this->runHarness([
+                    'mode' => 'run',
+                    'config_override' => $override,
+                    'spy_route' => true,
+                    'fault' => $fault,
+                    'server' => $this->server('GET', '/spy'),
+                ]);
+                $this->assertNull($out['threw'], "{$fault} must be contained: " . json_encode($out['threw']));
+                $this->assertSame(503, $out['status'], "{$fault} must never produce online 200 or session creation");
+                $this->assertSame('session.cleanup_saturated', $this->errorCode($out['body']));
+                $this->assertSame($reason, $out['headers']['X-Session-Cleanup-Reason'] ?? null, "{$fault} needs a truthful reason header");
+                $this->assertSecurityHeaders($out['headers']);
+                $this->assertSame(0, $out['spy_calls'], "{$fault} must prevent controller execution");
+                $this->assertFalse($out['session_active'], "{$fault} must prevent an admitted active session");
+                $remainingSessions = array_values(array_diff(glob($sessionStorage . '/sess_*') ?: [], [$expired]));
+                $this->assertSame([], $remainingSessions, "{$fault} must leave no newly created session file");
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCoordinationLockIoFailuresHaveTruthfulContainedStatus(): void
+    {
+        try {
+            $faults = [
+                'lock_open' => 'io_open',
+                'lock_chmod' => 'io_chmod',
+                'lock_unlock' => 'io_unlock',
+                'lock_close' => 'io_close',
+            ];
+            foreach ($faults as $fault => $reason) {
+                $sessionStorage = $this->tempDir();
+                $workloadStorage = $this->tempDir();
+                $override = $this->override($sessionStorage, $workloadStorage);
+
+                $out = $this->runHarness([
+                    'mode' => 'run',
+                    'config_override' => $override,
+                    'spy_route' => true,
+                    'fault' => $fault,
+                    'server' => $this->server('GET', '/spy'),
+                ]);
+                $this->assertNull($out['threw'], "{$fault} must be contained: " . json_encode($out['threw']));
+                $this->assertSame(503, $out['status'], "{$fault} must not report online success");
+                $this->assertSame('session.cleanup_saturated', $this->errorCode($out['body']));
+                $this->assertSame($reason, $out['headers']['X-Session-Cleanup-Reason'] ?? null);
+                $this->assertSecurityHeaders($out['headers']);
+                $this->assertSame(0, $out['spy_calls']);
+                $this->assertFalse($out['session_active'], "{$fault} must not leave an active session");
+                $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], "{$fault} must leave no session file");
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, string> $extra @return array<string, string> */

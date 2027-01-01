@@ -12,11 +12,11 @@ namespace OpenWealth\Infrastructure\Session;
  *
  * The lock file lives inside the already approved private session store, is
  * forced to owner-only 0600 on every acquisition and stays EMPTY — it
- * contains no session IDs, no planning data and no copies of session
- * content. Acquisition is bounded (5 attempts, 10 ms apart, nonblocking
- * flock); failure returns null and callers treat it as explicit SATURATED
- * (retry), never as permission to clean up concurrently. No safety is
- * claimed under arbitrary external mutation of the store.
+ * contains no session IDs, no planning data, no copies of session content.
+ * Acquisition is bounded (5 attempts, 10 ms apart, nonblocking flock).
+ * Expected lock contention returns reason "lock"; failed required I/O returns
+ * a distinct io_* reason and a truthful failure count. No safety is claimed
+ * under arbitrary external mutation of the store.
  */
 final class SessionCleanupLock
 {
@@ -25,40 +25,59 @@ final class SessionCleanupLock
     private const RETRY_MICROSECONDS = 10000;
 
     /**
-     * Acquire the coordination lock, or null when it cannot be acquired
-     * within the bounded nonblocking attempts (caller: explicit SATURATED).
+     * Acquire the coordination lock within the bounded nonblocking attempts.
      *
-     * @return resource|null
+     * @return array{handle: resource|null, reason: ?string, io_failures: int}
      */
-    public static function acquire(string $storagePath): mixed
+    public static function acquire(string $storagePath): array
     {
         $path = rtrim($storagePath, '/\\') . '/' . self::FILENAME;
         for ($attempt = 0; $attempt < self::ATTEMPTS; $attempt++) {
             $handle = @fopen($path, 'c');
             if ($handle === false) {
-                return null;
+                return ['handle' => null, 'reason' => 'io_open', 'io_failures' => 1];
             }
             // Owner-only mode is enforced on every acquisition (this also
             // repairs a mode changed by external action); failure fails closed.
             if (!@chmod($path, 0600)) {
-                fclose($handle);
-                return null;
+                $closeFailed = !fclose($handle);
+                return [
+                    'handle' => null,
+                    'reason' => 'io_chmod',
+                    'io_failures' => $closeFailed ? 2 : 1,
+                ];
             }
             if (flock($handle, LOCK_EX | LOCK_NB)) {
-                return $handle;
+                return ['handle' => $handle, 'reason' => null, 'io_failures' => 0];
             }
-            fclose($handle);
+            if (!fclose($handle)) {
+                return ['handle' => null, 'reason' => 'io_close', 'io_failures' => 1];
+            }
             if ($attempt < self::ATTEMPTS - 1) {
                 usleep(self::RETRY_MICROSECONDS);
             }
         }
-        return null;
+        return ['handle' => null, 'reason' => 'lock', 'io_failures' => 0];
     }
 
-    /** @param resource $lock */
-    public static function release(mixed $lock): void
+    /**
+     * Both release operations are attempted and both returns are checked.
+     *
+     * @param resource $lock
+     * @return array{reason: ?string, io_failures: int}
+     */
+    public static function release(mixed $lock): array
     {
-        flock($lock, LOCK_UN);
-        fclose($lock);
+        $reason = null;
+        $failures = 0;
+        if (!flock($lock, LOCK_UN)) {
+            $reason = 'io_unlock';
+            $failures++;
+        }
+        if (!fclose($lock)) {
+            $reason ??= 'io_close';
+            $failures++;
+        }
+        return ['reason' => $reason, 'io_failures' => $failures];
     }
 }

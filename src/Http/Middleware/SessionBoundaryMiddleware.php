@@ -17,36 +17,15 @@ use OpenWealth\Infrastructure\Session\SessionConfig;
  *
  * Pipeline position (outer to inner): every-request counter admission →
  * THIS stage → HTTPS enforcement → request limits → route matching →
- * descriptor validation → CSRF → controller. The admission therefore
- * precedes ALL session side effects: a request rejected at admission
- * (429/503) creates no session file and performs no cleanup, and a
- * saturation rejection here prevents session_start entirely.
+ * descriptor validation → CSRF → controller. Admission therefore precedes
+ * ALL session side effects. SATURATED cleanup, required I/O failure, or lock
+ * failure produces a contained localized 503 and never reaches the controller.
  *
- * Order inside this stage:
- *   1. validateStorage() — the store boundary is re-validated at request
- *      time (fixed-cost stat calls; a failure throws and is contained by
- *      the kernel boundary as a decorated 500).
- *   2. Acquire the same-store coordination lock (.cleanup.lock — inside the
- *      already approved private store, owner-only 0600, EMPTY: no session
- *      IDs, no planning data, no copies of session content) with a BOUNDED
- *      nonblocking flock (5 attempts, 10 ms apart). Unacquirable → explicit
- *      SATURATED 503 (retry), never concurrent cleanup.
- *   3. One bounded SessionCleanup pass (operation budget C from
- *      SessionConfig::cleanupMaxWork(), deletion cap cleanupBatch()).
- *      SATURATED (budget or deletion cap exhausted before proven END) →
- *      contained localized 503 BEFORE session_start: no session file, no
- *      controller call — never a successful-looking capped pass and never
- *      silent starvation.
- *   4. SessionConfig::apply() (ini verification + session_start) while still
- *      holding the lock, so the cleanup→start transition is serialized
- *      against cooperating requests. The lock is released immediately after
- *      start; the native per-session file lock protects in-flight sessions
- *      from later passes (locked files are skipped and counted truthfully).
- *   5. SessionMiddleware enforces idle/absolute expiry on the active session.
- *
- * No safety is claimed under arbitrary EXTERNAL mutation of the store:
- * cooperating requests serialize via the lock; foreign processes are
- * outside the threat model recorded in ADR-0013.
+ * The coordination lock is held across cleanup + session_start. A release
+ * failure after startup is contained as 503 and the just-started session is
+ * destroyed/closed before the response; this is a rollback of observable
+ * state, not a claim that the release failure happened before session_start.
+ * No safety is claimed under arbitrary EXTERNAL mutation of the store.
  */
 final class SessionBoundaryMiddleware
 {
@@ -63,33 +42,77 @@ final class SessionBoundaryMiddleware
         // Re-validate the store boundary at request time (fail closed).
         $this->config->validateStorage();
 
-        $lock = SessionCleanupLock::acquire($this->config->storagePath());
+        $acquisition = SessionCleanupLock::acquire($this->config->storagePath());
+        $lock = $acquisition['handle'];
         if ($lock === null) {
-            return $this->saturated();
+            return $this->saturated($acquisition['reason'] ?? 'lock');
         }
+
+        $result = null;
+        $response = null;
+        $throwable = null;
         try {
             $result = $this->cleanup->run($this->config->cleanupMaxWork(), $this->config->cleanupBatch());
             if ($result['status'] !== SessionCleanup::STATUS_COMPLETE) {
-                // Explicit SATURATED: never continue to session_start on a
-                // capped, incomplete pass.
-                return $this->saturated();
+                // END plus failed required I/O is still SATURATED, never success.
+                $response = $this->saturated($result['reason'] ?? 'io_error', $result);
+            } else {
+                // session_start while still holding the coordination lock.
+                $this->config->apply();
             }
-            // session_start while still holding the coordination lock.
-            $this->config->apply();
-        } finally {
-            SessionCleanupLock::release($lock);
+        } catch (\Throwable $e) {
+            $throwable = $e;
+        }
+
+        $release = SessionCleanupLock::release($lock);
+        if ($release['reason'] !== null) {
+            $this->rollbackStartedSession();
+            return $this->saturated($release['reason'], is_array($result) ? $result : null);
+        }
+        if ($throwable !== null) {
+            throw $throwable;
+        }
+        if ($response instanceof Response) {
+            return $response;
         }
 
         // Session expiry (idle/absolute) on the now-active session.
         return $this->sessions->handle($request, $next);
     }
 
+    private function rollbackStartedSession(): void
+    {
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            return;
+        }
+        try {
+            $this->sessions->destroyCurrentSession();
+        } catch (\Throwable) {
+            // The contained 503 remains the outer contract; no diagnostic or
+            // session content is logged. Native close is still attempted.
+        } finally {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                @session_write_close();
+            }
+        }
+    }
+
     /**
      * Contained, localized 503 for every saturation path (stable technical
      * code; the message comes only from the external de/en dictionaries).
+     * Operation telemetry contains no paths, session IDs or user data.
+     *
+     * @param array<string, mixed>|null $result
      */
-    private function saturated(): Response
+    private function saturated(string $reason, ?array $result = null): Response
     {
-        return ErrorResponse::localized(503, 'session.cleanup_saturated', $this->translator);
+        $response = ErrorResponse::localized(503, 'session.cleanup_saturated', $this->translator)
+            ->withHeader('X-Session-Cleanup-Reason', $reason);
+        if ($result !== null) {
+            $response = $response
+                ->withHeader('X-Session-Cleanup-Remaining-Work', (string)$result['remaining_work'])
+                ->withHeader('X-Session-Cleanup-Max-Work', (string)$result['max_work']);
+        }
+        return $response;
     }
 }

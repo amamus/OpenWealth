@@ -746,7 +746,7 @@ final class SessionBoundaryTest extends TestCase
         }
     }
 
-    public function testCleanupCountsOnlySuccessfulUnlinks(): void
+    public function testCleanupFailedUnlinksAreSaturatedNotComplete(): void
     {
         $root = $this->makeProjectRoot();
         $storage = $root . '/storage/sessions';
@@ -760,28 +760,58 @@ final class SessionBoundaryTest extends TestCase
             }
             clearstatcache();
 
-            // Adverse filesystem: the store is locked to owner read/execute
-            // (0500) for the pre-session cleanup pass — reading and locking
-            // files still works, but unlink() fails (no write permission on
-            // the directory). A failed deletion must NEVER be counted as
-            // removed (fix round 2 Important 3 / Minor 2, kept in fix round
-            // 3); the file remains for a later pass and the failure is
-            // reported explicitly in the cleanup telemetry. END is still
-            // proven, so the pass completes with truthful failure counts.
+            // Portable operation-boundary fault: validation and the real native
+            // filesystem remain in use; only unlink() returns false. Proven END
+            // is NOT sufficient for COMPLETE while required deletions failed.
             $out = $this->runHarness($this->job($root, $config, [
-                'action' => 'cleanup', 'dir_mode' => 0500, 'max_work' => 1000, 'deletion_cap' => 10,
+                'action' => 'cleanup', 'fault' => 'cleanup_unlink', 'max_work' => 1000, 'deletion_cap' => 10,
             ]));
-            $this->assertNull($out['threw'], 'cleanup must not throw on unlink failure: ' . json_encode($out['threw']));
+            $this->assertNull($out['threw'], 'cleanup must report unlink failure without throwing: ' . json_encode($out['threw']));
             $c = $out['cleanup'] ?? null;
-            $this->assertSame('COMPLETE', $c['status'] ?? null, 'END is proven; unlink failures are reported, not hidden');
-            $this->assertTrue($c['end_proven'] ?? false);
+            $this->assertSame('SATURATED', $c['status'] ?? null, 'failed required unlinks must never produce COMPLETE');
+            $this->assertSame('io_unlink', $c['reason'] ?? null);
+            $this->assertTrue($c['end_proven'] ?? false, 'END may be proven, but the unresolved I/O failure still prevents COMPLETE');
             $this->assertSame(0, $c['removed'] ?? null, 'failed unlinks must not be counted as removed');
             $this->assertSame(3, $c['delete_failures'] ?? null, 'failed unlinks must be reported explicitly');
+            $this->assertSame(3, $c['io_failures'] ?? null, 'required I/O failures need truthful aggregate telemetry');
             $this->assertSame(3, $c['examined'] ?? null, 'the 3 expired files are examined and charged');
             $this->assertSame(3, count(glob($storage . '/sess_xu*') ?: []), 'undeletable files must remain for a later pass');
         } finally {
             @chmod($storage, 0700);
             $this->removeTree($root);
+        }
+    }
+
+    public function testCleanupRequiredOperationFailuresAreNeverComplete(): void
+    {
+        $faults = [
+            'filemtime' => 'io_filemtime',
+            'cleanup_open' => 'io_open',
+            'cleanup_unlock' => 'io_unlock',
+            'cleanup_close' => 'io_close',
+        ];
+        foreach ($faults as $fault => $reason) {
+            $root = $this->makeProjectRoot();
+            $storage = $root . '/storage/sessions';
+            $config = $this->validConfig($storage);
+            try {
+                $file = $storage . '/sess_adverse';
+                file_put_contents($file, 'expired');
+                touch($file, time() - self::ABSOLUTE_SECONDS - 3600);
+                clearstatcache();
+
+                $out = $this->runHarness($this->job($root, $config, [
+                    'action' => 'cleanup', 'fault' => $fault, 'max_work' => 1000, 'deletion_cap' => 10,
+                ]));
+                $this->assertNull($out['threw'], "{$fault} must be reported, not thrown: " . json_encode($out['threw']));
+                $c = $out['cleanup'] ?? null;
+                $this->assertSame('SATURATED', $c['status'] ?? null, "{$fault} must never produce COMPLETE");
+                $this->assertSame($reason, $c['reason'] ?? null, "{$fault} needs a truthful operation reason");
+                $this->assertTrue($c['end_proven'] ?? false, "{$fault}: the final read can still prove END independently of I/O status");
+                $this->assertTrue(($c['io_failures'] ?? 0) >= 1, "{$fault} must increment I/O failure telemetry");
+            } finally {
+                $this->removeTree($root);
+            }
         }
     }
 

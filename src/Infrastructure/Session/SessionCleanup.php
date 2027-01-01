@@ -25,9 +25,13 @@ namespace OpenWealth\Infrastructure\Session;
  *   is ever performed — every pass starts at the beginning.
  * - Never begin an operation without sufficient remaining budget.
  * - COMPLETE is returned only after END is actually proven (the charged final
- *   unsuccessful valid() read) AND the deletion cap never bound.
- * - Budget or deletion-cap exhaustion before proven END returns SATURATED
- *   with truthful telemetry — never successful-looking capped/zero statistics.
+ *   unsuccessful valid() read), the deletion cap never bound, AND no required
+ *   stat/filemtime/open/unlink/unlock/close operation failed. Expected fresh,
+ *   foreign, locked and active-file preservation is not an I/O failure.
+ * - Budget/deletion-cap exhaustion or any unresolved required I/O failure
+ *   returns SATURATED with truthful reason and telemetry — never successful-
+ *   looking capped/zero statistics. Increasing a budget repairs budget
+ *   exhaustion only, never a permanent I/O fault.
  * - Iterator construction/iteration faults throw RuntimeException (fail
  *   closed); they never look like a successful cleanup.
  *
@@ -79,7 +83,7 @@ final class SessionCleanup
      * beginning (no cursor, no seek). Does NOT start a session and does not
      * validate the storage (callers validate first).
      *
-     * @return array{status: string, reason: ?string, examined: int, removed: int, delete_failures: int, locked: int, end_proven: bool, remaining_work: int, max_work: int}
+     * @return array{status: string, reason: ?string, examined: int, removed: int, delete_failures: int, io_failures: int, locked: int, end_proven: bool, remaining_work: int, max_work: int}
      */
     public function run(int $maxWork, int $deletionCap): array
     {
@@ -94,16 +98,19 @@ final class SessionCleanup
         $examined = 0;
         $removed = 0;
         $deleteFailures = 0;
+        $ioFailures = 0;
+        $failureReason = null;
         $locked = 0;
         $endProven = false;
 
-        $result = static function (string $status, ?string $reason) use (&$remaining, &$examined, &$removed, &$deleteFailures, &$locked, &$endProven, $maxWork): array {
+        $result = static function (string $status, ?string $reason) use (&$remaining, &$examined, &$removed, &$deleteFailures, &$ioFailures, &$locked, &$endProven, $maxWork): array {
             return [
                 'status' => $status,
                 'reason' => $reason,
                 'examined' => $examined,
                 'removed' => $removed,
                 'delete_failures' => $deleteFailures,
+                'io_failures' => $ioFailures,
                 'locked' => $locked,
                 'end_proven' => $endProven,
                 'remaining_work' => $remaining,
@@ -111,6 +118,20 @@ final class SessionCleanup
             ];
         };
         $saturated = static fn (string $reason): array => $result(self::STATUS_SATURATED, $reason);
+        $recordIoFailure = static function (string $reason) use (&$ioFailures, &$failureReason): void {
+            $ioFailures++;
+            if ($failureReason === null) {
+                $failureReason = $reason;
+            }
+        };
+        $releaseFile = static function (mixed $handle, bool $locked) use ($recordIoFailure): void {
+            if ($locked && !flock($handle, LOCK_UN)) {
+                $recordIoFailure('io_unlock');
+            }
+            if (!fclose($handle)) {
+                $recordIoFailure('io_close');
+            }
+        };
 
         $charge = static function (int $cost) use (&$remaining): bool {
             if ($remaining < $cost) {
@@ -160,7 +181,9 @@ final class SessionCleanup
                             }
                             clearstatcache(true, $file);
                             $mtime = @filemtime($file);
-                            if ($mtime !== false && $mtime < $threshold) {
+                            if ($mtime === false) {
+                                $recordIoFailure('io_filemtime');
+                            } elseif ($mtime < $threshold) {
                                 // Expired candidate: the deletion cap is checked
                                 // BEFORE any deletion work begins; exhaustion
                                 // before proven END is explicit SATURATED.
@@ -175,44 +198,44 @@ final class SessionCleanup
                                 $handle = @fopen($file, 'r');
                                 if ($handle === false) {
                                     $remaining += self::COST_CLOSE_RESERVE; // refund unused reserve
+                                    $recordIoFailure('io_open');
                                 } else {
                                     // Lock with the unlock reserve pre-charged.
                                     if (!$charge(self::COST_LOCK + self::COST_UNLOCK_RESERVE)) {
-                                        fclose($handle); // spends the close reserve
-                                        return $saturated('budget');
+                                        $releaseFile($handle, false); // spends the close reserve
+                                        return $saturated($failureReason ?? 'budget');
                                     }
                                     if (!flock($handle, LOCK_EX | LOCK_NB)) {
-                                        // Locked by an in-flight request: never
-                                        // delete underneath it; counted truthfully.
+                                        // Locked by an in-flight request: expected
+                                        // preservation, NOT an I/O failure.
                                         $remaining += self::COST_UNLOCK_RESERVE; // refund unused reserve
                                         $locked++;
-                                        fclose($handle); // spends the close reserve
+                                        $releaseFile($handle, false); // spends the close reserve
                                     } else {
                                         // Recheck under the lock.
                                         if (!$charge(self::COST_STAT)) {
-                                            flock($handle, LOCK_UN);
-                                            fclose($handle);
-                                            return $saturated('budget');
+                                            $releaseFile($handle, true);
+                                            return $saturated($failureReason ?? 'budget');
                                         }
                                         clearstatcache(true, $file);
                                         $mtime2 = @filemtime($file);
-                                        if ($mtime2 !== false && $mtime2 < $threshold) {
+                                        if ($mtime2 === false) {
+                                            $recordIoFailure('io_filemtime');
+                                        } elseif ($mtime2 < $threshold) {
                                             if (!$charge(self::COST_UNLINK)) {
-                                                flock($handle, LOCK_UN);
-                                                fclose($handle);
-                                                return $saturated('budget');
+                                                $releaseFile($handle, true);
+                                                return $saturated($failureReason ?? 'budget');
                                             }
                                             if (@unlink($file)) {
                                                 $removed++;
                                             } else {
                                                 // A failed deletion is never counted
-                                                // as removed; the file remains for a
-                                                // later pass and the failure is reported.
+                                                // as removed and always prevents COMPLETE.
                                                 $deleteFailures++;
+                                                $recordIoFailure('io_unlink');
                                             }
                                         }
-                                        flock($handle, LOCK_UN); // spends the unlock reserve
-                                        fclose($handle);         // spends the close reserve
+                                        $releaseFile($handle, true); // spends both reserves
                                     }
                                 }
                             }
@@ -232,8 +255,12 @@ final class SessionCleanup
             throw new \RuntimeException('session cleanup iterator fault; failing closed', 0, $e);
         }
 
-        // END was proven by the charged final unsuccessful read and the
-        // deletion cap never bound → COMPLETE.
+        // END alone is insufficient: every required operation must also have
+        // succeeded. Expected locked/active preservation never increments the
+        // I/O failure count and remains compatible with COMPLETE.
+        if ($failureReason !== null) {
+            return $saturated($failureReason);
+        }
         return $result(self::STATUS_COMPLETE, null);
     }
 }

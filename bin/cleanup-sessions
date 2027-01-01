@@ -16,21 +16,20 @@ declare(strict_types=1);
  * planning-data copies, no scheduler and no hosting claim.
  *
  * Exit codes (stable, machine-readable JSON on stdout):
- *   0  COMPLETE            — END proven within budget B; the deletion cap is
- *                            unbounded here so the operator-sized budget B is
- *                            the only bound (no cap-prevented pending deletion)
- *   3  SATURATED           — budget B or the coordination lock exhausted
- *                            before proven END; increase B and rerun (finite
- *                            eventual recovery for a finite store)
+ *   0  COMPLETE            — END proven within budget B, no required operation
+ *                            failed, and coordination release succeeded
+ *   3  SATURATED           — budget B/lock exhausted or a required I/O operation
+ *                            failed. Increasing B repairs budget exhaustion ONLY;
+ *                            it does not repair a permanent I/O fault.
  *   2  invalid_invocation
  *   4  configuration_error
- *   5  io_error
+ *   5  io_error (contained exception taxonomy)
  *
  * Output never contains paths, session IDs or financial data; exception
  * messages (which can contain paths) are never printed. Fresh, foreign,
- * own, locked and active files are never touched but consume accounted
- * work. Recovery is OPERATOR-INVOKED: no automatic eventual-cleanup,
- * scheduler, hosting or production-readiness claim is made.
+ * locked and active files are preserved but consume accounted work; expired
+ * unlocked own files may be removed. Recovery is OPERATOR-INVOKED: no automatic
+ * eventual-cleanup, scheduler, hosting or production-readiness claim is made.
  *
  * Honest host limitation: the io_error exit (5) is implemented fail-closed
  * but is not deterministically triggerable on the development host — storage
@@ -84,14 +83,16 @@ try {
 }
 
 // --- same coordination lock as the online stage ---------------------------
-$lock = SessionCleanupLock::acquire($sessionConfig->storagePath());
+$acquisition = SessionCleanupLock::acquire($sessionConfig->storagePath());
+$lock = $acquisition['handle'];
 if ($lock === null) {
     $emit([
         'status' => SessionCleanup::STATUS_SATURATED,
-        'reason' => 'lock',
+        'reason' => $acquisition['reason'] ?? 'lock',
         'examined' => 0,
         'removed' => 0,
         'delete_failures' => 0,
+        'io_failures' => $acquisition['io_failures'],
         'locked' => 0,
         'end_proven' => false,
         'remaining_work' => $maxWork,
@@ -101,16 +102,24 @@ if ($lock === null) {
 
 // --- one bounded pass with the SAME accounting as online cleanup ----------
 try {
-    // The deletion cap is unbounded for operator recovery: the
-    // operator-sized budget B is the only bound, so increasing B always
-    // suffices for a finite store.
+    // The deletion cap is unbounded for operator recovery. Increasing B can
+    // repair budget exhaustion for a finite store, never a permanent I/O fault.
     $result = (new SessionCleanup($sessionConfig))->run($maxWork, PHP_INT_MAX);
     $exitCode = $result['status'] === SessionCleanup::STATUS_COMPLETE ? 0 : 3;
 } catch (\Throwable) {
-    $result = ['status' => 'ERROR', 'error' => 'io_error'];
+    $result = ['status' => 'ERROR', 'error' => 'io_error', 'io_failures' => 1];
     $exitCode = 5;
-} finally {
-    SessionCleanupLock::release($lock);
+}
+
+$release = SessionCleanupLock::release($lock);
+if ($release['reason'] !== null) {
+    $result['io_failures'] = ($result['io_failures'] ?? 0) + $release['io_failures'];
+    if ($exitCode === 0 || $exitCode === 3) {
+        $result['status'] = SessionCleanup::STATUS_SATURATED;
+        $result['reason'] = $release['reason'];
+        $result['end_proven'] ??= false;
+        $exitCode = 3;
+    }
 }
 
 $emit($result, $exitCode);
