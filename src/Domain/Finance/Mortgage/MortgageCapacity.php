@@ -116,34 +116,100 @@ final class MortgageCapacity
         if ($fixationMonths !== null && $fixationMonths <= 0) {
             throw new \InvalidArgumentException('Fixation months must be > 0');
         }
+        $iterations = 0;
+        $evaluatedThroughMonth = null;
+
+        // No capped-payment schedule can repay more than payment * term in principal.
+        $productExceedsEnvelope = $termMonths > intdiv(MonetaryMath::MAX_CENTS, $paymentCents);
+        $upperBound = $productExceedsEnvelope
+            ? MonetaryMath::MAX_CENTS
+            : $paymentCents * $termMonths;
+        $upperBoundLowered = $productExceedsEnvelope;
+        if ($policyCapCents !== null && $policyCapCents < $upperBound) {
+            $upperBound = $policyCapCents;
+            $upperBoundLowered = true;
+        }
+
         if ($fixationMonths !== null && $fixationMonths < $termMonths) {
+            $minimumEvaluation = $this->evaluateCandidate(
+                1,
+                $annualNominalRate,
+                $paymentCents,
+                $termMonths,
+                $iterations,
+                $evaluatedThroughMonth,
+                $fixationMonths
+            );
+            if ($minimumEvaluation->state === 'infeasible') {
+                return new MortgageCapacityResult(
+                    state: 'infeasible',
+                    maximumPrincipalCents: null,
+                    upperBoundCents: $upperBound,
+                    nextCentPrincipalCents: 1,
+                    capacityEvaluation: null,
+                    nextCentEvaluation: $minimumEvaluation,
+                    searchIterations: $iterations,
+                    evaluatedThroughMonth: $evaluatedThroughMonth,
+                    assumptionRequired: false,
+                    engineVersion: EngineVersion::VERSION,
+                );
+            }
+
+            $upperEvaluation = null;
+            if ($upperBoundLowered) {
+                $upperEvaluation = $upperBound === 1
+                    ? $minimumEvaluation
+                    : $this->evaluateCandidate(
+                        $upperBound,
+                        $annualNominalRate,
+                        $paymentCents,
+                        $termMonths,
+                        $iterations,
+                        $evaluatedThroughMonth,
+                        $fixationMonths
+                    );
+            }
+            if ($upperEvaluation?->state === 'repaid') {
+                if ($policyCapCents !== null && $upperBound === $policyCapCents) {
+                    $state = 'policy_capped';
+                } elseif ($upperBound === MonetaryMath::MAX_CENTS) {
+                    $state = 'envelope_capped';
+                } else {
+                    throw new \RuntimeException('Lowered capacity bound has no binding cap');
+                }
+
+                return new MortgageCapacityResult(
+                    state: $state,
+                    maximumPrincipalCents: $upperBound,
+                    upperBoundCents: $upperBound,
+                    nextCentPrincipalCents: null,
+                    capacityEvaluation: $upperEvaluation,
+                    nextCentEvaluation: null,
+                    searchIterations: $iterations,
+                    evaluatedThroughMonth: $evaluatedThroughMonth,
+                    assumptionRequired: false,
+                    engineVersion: EngineVersion::VERSION,
+                );
+            }
+
             return new MortgageCapacityResult(
                 state: 'fixation_limited',
                 maximumPrincipalCents: null,
-                upperBoundCents: null,
+                upperBoundCents: $upperBound,
                 nextCentPrincipalCents: null,
                 capacityEvaluation: null,
                 nextCentEvaluation: null,
-                searchIterations: 0,
-                evaluatedThroughMonth: $fixationMonths,
+                searchIterations: $iterations,
+                evaluatedThroughMonth: $evaluatedThroughMonth,
                 assumptionRequired: true,
                 engineVersion: EngineVersion::VERSION,
             );
-        }
-
-        // No capped-payment schedule can repay more than payment * term in principal.
-        $upperBound = $termMonths > intdiv(MonetaryMath::MAX_CENTS, $paymentCents)
-            ? MonetaryMath::MAX_CENTS
-            : $paymentCents * $termMonths;
-        if ($policyCapCents !== null) {
-            $upperBound = min($upperBound, $policyCapCents);
         }
 
         $low = 0;
         $high = $upperBound;
         $best = 0;
         $bestEvaluation = null;
-        $iterations = 0;
         while ($low <= $high) {
             $middle = $low + intdiv($high - $low, 2);
             if ($middle === 0) {
@@ -155,7 +221,8 @@ final class MortgageCapacity
                 $annualNominalRate,
                 $paymentCents,
                 $termMonths,
-                $iterations
+                $iterations,
+                $evaluatedThroughMonth
             );
             if ($evaluation->state === 'repaid') {
                 $best = $middle;
@@ -176,7 +243,8 @@ final class MortgageCapacity
                 $annualNominalRate,
                 $paymentCents,
                 $termMonths,
-                $iterations
+                $iterations,
+                $evaluatedThroughMonth
             );
             if ($nextEvaluation->state === 'repaid') {
                 throw new \RuntimeException('Capacity search invariant failed at one cent');
@@ -193,7 +261,8 @@ final class MortgageCapacity
                 $annualNominalRate,
                 $paymentCents,
                 $termMonths,
-                $iterations
+                $iterations,
+                $evaluatedThroughMonth
             );
             if ($nextEvaluation->state === 'repaid') {
                 throw new \RuntimeException('Capacity search invariant failed at the next cent');
@@ -208,7 +277,7 @@ final class MortgageCapacity
             capacityEvaluation: $bestEvaluation,
             nextCentEvaluation: $nextEvaluation,
             searchIterations: $iterations,
-            evaluatedThroughMonth: $termMonths,
+            evaluatedThroughMonth: $evaluatedThroughMonth,
             assumptionRequired: false,
             engineVersion: EngineVersion::VERSION,
         );
@@ -220,17 +289,26 @@ final class MortgageCapacity
         int $paymentCents,
         int $termMonths,
         int &$iterations,
+        ?int &$evaluatedThroughMonth,
+        ?int $fixationMonths = null,
     ): MortgageResidualResult {
         if ($iterations >= $this->maxSearchIterations) {
             throw new \OverflowException('Mortgage capacity search iteration bound exceeded');
         }
         $iterations++;
-        return $this->evaluateResidual(
+        $evaluation = $this->evaluateResidual(
             $principalCents,
             $annualNominalRate,
             $paymentCents,
-            $termMonths
+            $termMonths,
+            $fixationMonths
         );
+        foreach ($evaluation->entries as $entry) {
+            if ($evaluatedThroughMonth === null || $entry->month > $evaluatedThroughMonth) {
+                $evaluatedThroughMonth = $entry->month;
+            }
+        }
+        return $evaluation;
     }
 
     private function assertPrincipalPaymentAndRate(

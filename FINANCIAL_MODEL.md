@@ -287,32 +287,53 @@ rates and values on both sides of a half-cent tie.
   overflow is never wrapped or silently truncated. Aggregate-rate calculations
   retain the M1 envelope and failure behavior.
 
-## 11. Mortgage residual and capacity in 0.3.0
+## 11. Mortgage residual and capacity in 0.3.1
 
 `MortgageCapacity::evaluateResidual()` composes `AmortizationScheduleGenerator::generateWithPayment()`.
 It never calls `generate()` to force an adjusted maturity payment at a reporting date.
 Regular payments remain capped; early payoff returns the actual adjusted final payment
 and first zero-balance month. Positive residual states are `beyond_horizon`; payment at
 or below interest returns `infeasible` with null residual rather than numeric zero.
+Engine `0.3.0` introduced these calculations; `0.3.1` remediates fixation probes and
+result metadata without adding a successor-rate calculation.
 
-Fixation input is limited to whole monthly posting periods. When fixation ends before
-the requested reporting month or capacity term, the result is `fixation_limited` with
-`assumptionRequired=true`; no current rate is extended and no month beyond fixation is
-emitted. Successor-rate, refinancing, partial-period, and special-repayment behavior
-remain M4 scope rather than an implicit Task 4 assumption.
+Fixation input is limited to whole monthly posting periods, and no posting beyond
+fixation is emitted. A loan repaid within fixation returns `repaid`. A positive residual
+when fixation ends before the requested reporting month returns `fixation_limited` with
+`assumptionRequired=true`. Successor-rate, refinancing, partial-period, and
+special-repayment behavior remain M4 scope rather than an implicit Task 4 assumption.
 
-`largestPrincipal()` uses the checked upper bound `min(payment × term, policy cap,
+`largestPrincipal()` uses the checked upper bound `U = min(payment × term, policy cap,
 MonetaryMath::MAX_CENTS)`. The product is guarded with integer division before multiply.
 For non-negative nominal rates, posted interest and closing balances are monotonic in
 opening principal, so binary search can find the largest fully repaid integer principal.
-Every candidate uses the same capped `generateWithPayment()` path. The next cent is
-also evaluated and must fail unless an explicit policy cap or the monetary envelope
+Every candidate uses the same capped `generateWithPayment()` path. In a full-term search
+the next cent is also evaluated and must fail unless policy or the monetary envelope
 prevents that check. Candidate negative amortisation makes only that candidate
 infeasible; invalid arithmetic and work-bound overflow are not swallowed.
 
-The default horizon is 600 months and at most 64 candidate evaluations are allowed;
-configured `term × iteration` work is capped at 1,000,000 postings. Results expose the
-actual evaluation count and engine version. Reference checks include zero-rate capacity
-`9999999` with next-cent residual `1`, positive-rate capacity `9901` with next cent
-`9902` and residual `1`, early payoff month `2`/final payment `40000`, and the 12-month
-residual `88436194` cents under the existing documented tolerance.
+When `fixation < term`, capacity first evaluates a one-cent probe through fixation. If
+that probe is infeasible, monotonic posted interest proves that no larger positive
+principal is feasible, so the result is `infeasible` with `assumptionRequired=false`.
+Otherwise, an unlowered natural bound `U = payment × term` needs no upper probe: actual
+payments through fixation total at most `payment × fixation < U`, so U cannot be repaid
+inside fixation and the result remains `fixation_limited`. If policy or the monetary
+envelope lowers U, that upper bound is probed through fixation (reusing the one-cent
+probe when `U = 1`). A repaid upper probe proves every smaller positive allowed principal
+repaid by monotonicity, producing `policy_capped` or `envelope_capped` with maximum U and
+no successor assumption. Policy takes deterministic precedence if both caps bind. An
+unrepaid upper probe remains `fixation_limited`; no natural-bound `optimal` branch or
+fabricated beyond-fixation next-cent evaluation exists.
+
+The default horizon is 600 months and at most 64 candidate evaluations, including both
+fixation probes, are allowed; configured `term × iteration` work is capped at 1,000,000
+postings. `searchIterations` counts actual evaluations. `evaluatedThroughMonth` is the
+maximum month in actual entries across every evaluation, including discarded binary-
+search candidates; it is not a claim that every candidate reached that month, and null
+means no evaluation retained an entry. `MortgageCapacityResult` enforces state-specific evidence:
+caps require a repaid proven maximum, `optimal` requires an actual failed next-cent
+evaluation, `infeasible` requires failed one-cent evidence, and `fixation_limited`
+requires real probe metadata with no maximum or next-cent claim. Reference checks include
+zero-rate capacity `9999999` with next-cent residual `1`, positive-rate capacity `9901`
+with next cent `9902` and residual `1`, early payoff month `2`/final payment `40000`,
+and the 12-month residual `88436194` cents under the existing documented tolerance.

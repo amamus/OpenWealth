@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Tests\Unit\Domain\Finance\Mortgage;
 
+use OpenWealth\Domain\Finance\MonetaryMath;
 use OpenWealth\Domain\Finance\Mortgage\AmortizationScheduleGenerator;
 use OpenWealth\Domain\Finance\Mortgage\MortgageCapacity;
 use OpenWealth\Tests\Framework\TestCase;
@@ -154,13 +155,96 @@ final class MortgageCapacityTest extends TestCase
         $capacity = $this->capacity()->largestPrincipal(487475, 0.048, 336, null, 6);
         $this->assertSame('fixation_limited', $capacity->state);
         $this->assertNull($capacity->maximumPrincipalCents);
-        $this->assertNull($capacity->upperBoundCents);
+        $this->assertSame(163791600, $capacity->upperBoundCents);
         $this->assertNull($capacity->capacityEvaluation);
         $this->assertNull($capacity->nextCentEvaluation);
         $this->assertNull($capacity->nextCentPrincipalCents);
-        $this->assertSame(0, $capacity->searchIterations);
-        $this->assertSame(6, $capacity->evaluatedThroughMonth);
+        $this->assertSame(1, $capacity->searchIterations);
+        $this->assertSame(1, $capacity->evaluatedThroughMonth);
         $this->assertTrue($capacity->assumptionRequired);
+    }
+
+    public function testFixationCapacityPropagatesProvenOneCentInfeasibility(): void
+    {
+        $result = $this->capacity()->largestPrincipal(1, 6.0, 12, null, 6);
+
+        $this->assertSame('infeasible', $result->state);
+        $this->assertNull($result->maximumPrincipalCents);
+        $this->assertSame(12, $result->upperBoundCents);
+        $this->assertNull($result->capacityEvaluation);
+        $this->assertSame(1, $result->nextCentPrincipalCents);
+        $this->assertTrue($result->nextCentEvaluation !== null);
+        $this->assertSame('infeasible', $result->nextCentEvaluation->state);
+        $this->assertNull($result->nextCentEvaluation->evaluatedThroughMonth);
+        $this->assertSame(1, $result->searchIterations);
+        $this->assertNull($result->evaluatedThroughMonth);
+        $this->assertFalse($result->assumptionRequired);
+    }
+
+    public function testFixationUpperBoundNotRepaidRetainsSuccessorAssumption(): void
+    {
+        $result = $this->capacity()->largestPrincipal(100, 0.0, 12, 1000, 6);
+
+        $this->assertSame('fixation_limited', $result->state);
+        $this->assertNull($result->maximumPrincipalCents);
+        $this->assertSame(1000, $result->upperBoundCents);
+        $this->assertNull($result->capacityEvaluation);
+        $this->assertNull($result->nextCentPrincipalCents);
+        $this->assertNull($result->nextCentEvaluation);
+        $this->assertSame(2, $result->searchIterations);
+        $this->assertSame(6, $result->evaluatedThroughMonth);
+        $this->assertTrue($result->assumptionRequired);
+    }
+
+    public function testFixationPolicyCapRepaidEarlyNeedsNoSuccessorAssumption(): void
+    {
+        $result = $this->capacity()->largestPrincipal(100, 0.0, 12, 100, 6);
+
+        $this->assertSame('policy_capped', $result->state);
+        $this->assertSame(100, $result->maximumPrincipalCents);
+        $this->assertSame(100, $result->upperBoundCents);
+        $this->assertNull($result->nextCentPrincipalCents);
+        $this->assertNull($result->nextCentEvaluation);
+        $this->assertTrue($result->capacityEvaluation !== null);
+        $this->assertSame('repaid', $result->capacityEvaluation->state);
+        $this->assertSame(1, $result->capacityEvaluation->payoffMonth);
+        $this->assertSame(2, $result->searchIterations);
+        $this->assertSame(1, $result->evaluatedThroughMonth);
+        $this->assertFalse($result->assumptionRequired);
+    }
+
+    public function testFixationMonetaryEnvelopeCapRepaidImmediatelyNeedsNoSuccessor(): void
+    {
+        $result = $this->capacity()->largestPrincipal(
+            MonetaryMath::MAX_CENTS,
+            0.0,
+            2,
+            null,
+            1
+        );
+
+        $this->assertSame('envelope_capped', $result->state);
+        $this->assertSame(MonetaryMath::MAX_CENTS, $result->maximumPrincipalCents);
+        $this->assertSame(MonetaryMath::MAX_CENTS, $result->upperBoundCents);
+        $this->assertNull($result->nextCentPrincipalCents);
+        $this->assertNull($result->nextCentEvaluation);
+        $this->assertTrue($result->capacityEvaluation !== null);
+        $this->assertSame('repaid', $result->capacityEvaluation->state);
+        $this->assertSame(1, $result->capacityEvaluation->payoffMonth);
+        $this->assertSame(2, $result->searchIterations);
+        $this->assertSame(1, $result->evaluatedThroughMonth);
+        $this->assertFalse($result->assumptionRequired);
+    }
+
+    public function testCapacityEvaluatedThroughMonthUsesActualPostings(): void
+    {
+        $result = $this->capacity()->largestPrincipal(100, 0.0, 12, 100);
+
+        $this->assertSame('policy_capped', $result->state);
+        $this->assertSame(100, $result->maximumPrincipalCents);
+        $this->assertTrue($result->capacityEvaluation !== null);
+        $this->assertSame(1, $result->capacityEvaluation->payoffMonth);
+        $this->assertSame(1, $result->evaluatedThroughMonth);
     }
 
     public function testPolicyCapPreventsTheNextCentCheckAndIsExplicit(): void
@@ -191,6 +275,12 @@ final class MortgageCapacityTest extends TestCase
         $limited = new MortgageCapacity(new AmortizationScheduleGenerator(), 600, 2);
         $this->assertThrows(
             static fn (): mixed => $limited->largestPrincipal(3333333, 0.0, 3),
+            \OverflowException::class
+        );
+
+        $oneProbe = new MortgageCapacity(new AmortizationScheduleGenerator(), 600, 1);
+        $this->assertThrows(
+            static fn (): mixed => $oneProbe->largestPrincipal(100, 0.0, 12, 100, 6),
             \OverflowException::class
         );
     }
