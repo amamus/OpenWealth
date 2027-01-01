@@ -8,8 +8,7 @@ namespace OpenWealth\Http;
  *
  * Slice 1A implemented the minimum contract required by the session
  * middleware (status and body pass-through); slice 1B added headers() for
- * throttle responses. The immutable withHeader() is added by the final
- * slice together with its own failing test.
+ * throttle responses; slice 1C added the immutable withHeader().
  */
 final class Response
 {
@@ -35,5 +34,19 @@ final class Response
     public function body(): string
     {
         return $this->body;
+    }
+
+    /**
+     * Return a NEW instance with the given header set (replacing an
+     * existing header of the same name); this instance is unchanged.
+     */
+    public function withHeader(string $name, string $value): self
+    {
+        if (trim($name) === '' || str_contains($name, "\r") || str_contains($name, "\n") || str_contains($value, "\r") || str_contains($value, "\n")) {
+            throw new \InvalidArgumentException('header names and values must not contain CR/LF');
+        }
+        $headers = $this->headers;
+        $headers[$name] = $value;
+        return new self($this->status, $headers, $this->body);
     }
 }

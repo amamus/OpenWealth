@@ -1,0 +1,63 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Unit\Infrastructure\I18n;
+
+use OpenWealth\Infrastructure\I18n\Translator;
+use OpenWealth\Tests\Framework\TestCase;
+
+/**
+ * Minimal Translator created under M2 Task 1 controller ruling 1; Task 2
+ * extends this API and these dictionaries rather than duplicating them.
+ */
+final class TranslatorTest extends TestCase
+{
+    public function testTranslatesFromExternalDictionariesInBothLocales(): void
+    {
+        $dir = dirname(__DIR__, 4) . '/translations';
+
+        $de = new Translator('de-DE', $dir);
+        $this->assertSame('de-DE', $de->locale());
+        $this->assertSame('Seite nicht gefunden', $de->trans('error.404.title'));
+        $this->assertSame('Ein Fehler ist aufgetreten', $de->trans('error.500.title'));
+
+        $en = new Translator('en-GB', $dir);
+        $this->assertSame('en-GB', $en->locale());
+        $this->assertSame('Page not found', $en->trans('error.404.title'));
+        $this->assertSame('An error occurred', $en->trans('error.500.title'));
+
+        // Both locales carry the same key set for the Task 1 strings.
+        foreach (['error.404.title', 'error.404.message', 'error.500.title', 'error.500.message', 'error.generic.title', 'error.generic.message', 'route.home.title', 'route.home.heading', 'route.logout.confirmation'] as $key) {
+            $this->assertTrue($de->trans($key) !== '', "de missing {$key}");
+            $this->assertTrue($en->trans($key) !== '', "en missing {$key}");
+        }
+    }
+
+    public function testMissingKeyFailsLoudly(): void
+    {
+        $translator = new Translator('de-DE', dirname(__DIR__, 4) . '/translations');
+        $this->assertThrows(
+            static fn() => $translator->trans('no.such.key'),
+            \RuntimeException::class,
+            'missing keys must fail loudly instead of rendering raw key names'
+        );
+    }
+
+    public function testUnsupportedLocaleOrMissingDictionaryFailsLoudly(): void
+    {
+        $dir = dirname(__DIR__, 4) . '/translations';
+        $this->assertThrows(
+            static fn() => new Translator('fr-FR', $dir),
+            \RuntimeException::class,
+            'a locale without a dictionary must fail loudly'
+        );
+        $this->assertThrows(
+            static fn() => new Translator('de-DE', '/nonexistent-dir'),
+            \RuntimeException::class
+        );
+        $this->assertThrows(
+            static fn() => new Translator('not a locale', $dir),
+            \InvalidArgumentException::class
+        );
+    }
+}

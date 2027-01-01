@@ -1,0 +1,20 @@
+# OpenWealth front controller — Apache 2.4 (M2 Task 1)
+# Document root must point to public/. All private files (config, src,
+# storage, translations, templates) live outside the web root.
+
+Options -Indexes
+DirectoryIndex index.php
+
+RewriteEngine On
+
+# Route everything that is not an existing file or directory through the
+# front controller. Existing assets under public/assets/ are served directly.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L]
+
+# Deny direct access to dotfiles (including this .htaccess) and to any
+# private file that might end up inside the web root.
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>

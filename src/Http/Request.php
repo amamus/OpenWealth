@@ -7,10 +7,9 @@ namespace OpenWealth\Http;
  * Immutable HTTP request value object.
  *
  * Slice 1A implemented the minimum contract required by the session
- * middleware (construction plus method/path); slice 1B added body,
- * rawBody, remoteAddr and header for workload admission. The remaining
- * accessors of the Task 1 contract (query, isSecure) are added by the
- * final slice together with their own failing tests.
+ * middleware (construction plus method/path); slice 1B added body, rawBody,
+ * remoteAddr and header for workload admission; slice 1C added query and
+ * isSecure for routing and HTTPS enforcement.
  */
 final class Request
 {
@@ -96,5 +95,28 @@ final class Request
             ? ($this->server[$key] ?? null)
             : ($this->server['HTTP_' . $key] ?? null);
         return is_string($value) ? $value : null;
+    }
+
+    /**
+     * Query parameter as a string, or the default when absent or not a
+     * string (array values never leak through as strings).
+     */
+    public function query(string $key, ?string $default = null): ?string
+    {
+        $value = $this->queryParams[$key] ?? null;
+        return is_string($value) ? $value : $default;
+    }
+
+    /**
+     * Whether the request arrived over HTTPS, from the server environment
+     * (never from client-supplied forwarding headers).
+     */
+    public function isSecure(): bool
+    {
+        $https = $this->server['HTTPS'] ?? null;
+        if (is_string($https) && $https !== '' && strtolower($https) !== 'off') {
+            return true;
+        }
+        return (string)($this->server['SERVER_PORT'] ?? '') === '443';
     }
 }

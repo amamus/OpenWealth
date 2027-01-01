@@ -1,0 +1,138 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Unit\Http;
+
+use OpenWealth\Http\Request;
+use OpenWealth\Http\Response;
+use OpenWealth\Http\Router;
+use OpenWealth\Tests\Framework\TestCase;
+
+final class RouterTest extends TestCase
+{
+    public function testRouterDispatchesExplicitMethodAndPath(): void
+    {
+        $router = new Router();
+        $seen = [];
+        $router->add('GET', '/alpha', static function (Request $request) use (&$seen): Response {
+            $seen[] = ['GET', $request->path()];
+            return new Response(200, [], 'alpha-get');
+        });
+        $router->add('POST', '/alpha', static function (Request $request) use (&$seen): Response {
+            $seen[] = ['POST', $request->path()];
+            return new Response(201, [], 'alpha-post');
+        });
+        $router->add('get', '/beta', static fn(Request $request): Response => new Response(200, [], 'beta'));
+
+        $response = $router->dispatch($this->request('GET', '/alpha'));
+        $this->assertSame(200, $response->status());
+        $this->assertSame('alpha-get', $response->body());
+
+        $response = $router->dispatch($this->request('POST', '/alpha'));
+        $this->assertSame(201, $response->status());
+        $this->assertSame('alpha-post', $response->body());
+
+        // Method names are normalised case-insensitively on registration.
+        $response = $router->dispatch($this->request('GET', '/beta'));
+        $this->assertSame(200, $response->status());
+        $this->assertSame('beta', $response->body());
+
+        $this->assertSame([['GET', '/alpha'], ['POST', '/alpha']], $seen);
+    }
+
+    public function testUnknownRouteReturns404AndWrongMethodReturns405(): void
+    {
+        $router = new Router();
+        $calls = 0;
+        $router->add('GET', '/alpha', static function (Request $request) use (&$calls): Response {
+            $calls++;
+            return new Response(200, [], 'ok');
+        });
+
+        $response = $router->dispatch($this->request('GET', '/nope'));
+        $this->assertSame(404, $response->status());
+        $this->assertSame('http.not_found', $this->errorCode($response));
+        $this->assertSame(0, $calls, 'unknown path must not invoke any handler');
+
+        $response = $router->dispatch($this->request('POST', '/alpha'));
+        $this->assertSame(405, $response->status());
+        $this->assertSame('http.method_not_allowed', $this->errorCode($response));
+        $this->assertSame('GET', $response->headers()['Allow'] ?? null, '405 must advertise the allowed methods');
+        $this->assertSame(0, $calls, 'wrong method must not invoke any handler');
+
+        // Unknown method on an unknown path is still a 404 (path matching first).
+        $response = $router->dispatch($this->request('DELETE', '/nope'));
+        $this->assertSame(404, $response->status());
+        $this->assertSame(0, $calls);
+    }
+
+    public function testBeforeHandlerHookRunsAfterMatchingAndBeforeController(): void
+    {
+        $router = new Router();
+        $controllerCalls = 0;
+        $hookCalls = 0;
+        $router->add('POST', '/work', static function (Request $request) use (&$controllerCalls): Response {
+            $controllerCalls++;
+            return new Response(200, [], 'done');
+        });
+
+        // Hook returns a Response: it short-circuits before the controller.
+        $response = $router->dispatch(
+            $this->request('POST', '/work'),
+            static function (Request $request) use (&$hookCalls): Response {
+                $hookCalls++;
+                return new Response(403, [], 'hook-rejected');
+            }
+        );
+        $this->assertSame(403, $response->status());
+        $this->assertSame('hook-rejected', $response->body());
+        $this->assertSame(1, $hookCalls);
+        $this->assertSame(0, $controllerCalls, 'hook response must prevent controller invocation');
+
+        // Hook returns null: the controller runs.
+        $response = $router->dispatch(
+            $this->request('POST', '/work'),
+            static function (Request $request) use (&$hookCalls): ?Response {
+                $hookCalls++;
+                return null;
+            }
+        );
+        $this->assertSame(200, $response->status());
+        $this->assertSame(2, $hookCalls);
+        $this->assertSame(1, $controllerCalls);
+
+        // Route matching happens first: the hook never runs for unknown paths.
+        $response = $router->dispatch(
+            $this->request('POST', '/unknown'),
+            static function (Request $request) use (&$hookCalls): ?Response {
+                $hookCalls++;
+                return null;
+            }
+        );
+        $this->assertSame(404, $response->status());
+        $this->assertSame(2, $hookCalls, 'hook must not run when no route matched');
+        $this->assertSame(1, $controllerCalls);
+    }
+
+    public function testHandlerMustReturnAResponse(): void
+    {
+        $router = new Router();
+        $router->add('GET', '/broken', static fn(Request $request): string => 'not-a-response');
+        $request = $this->request('GET', '/broken');
+        $this->assertThrows(
+            static fn() => $router->dispatch($request),
+            \UnexpectedValueException::class
+        );
+    }
+
+    private function request(string $method, string $path): Request
+    {
+        return Request::fromGlobals(['REQUEST_METHOD' => $method, 'REQUEST_URI' => $path], [], [], '');
+    }
+
+    private function errorCode(Response $response): ?string
+    {
+        $decoded = json_decode($response->body(), true);
+        return is_array($decoded) ? ($decoded['error']['code'] ?? null) : null;
+    }
+}
