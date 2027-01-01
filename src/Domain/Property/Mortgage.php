@@ -5,6 +5,7 @@ namespace OpenWealth\Domain\Property;
 
 use OpenWealth\Domain\Model\CanonicalCodec;
 use OpenWealth\Domain\Model\MoneyInput;
+use OpenWealth\Domain\Model\Provenance;
 use OpenWealth\Domain\Model\ScalarInput;
 
 /** Basic canonical mortgage input; calculation and refinancing behavior remain separate. */
@@ -50,9 +51,12 @@ final class Mortgage
         if ($fixationStart !== null && $fixationEnd !== null && $fixationEnd < $fixationStart) {
             throw new \InvalidArgumentException('Fixation end must not precede fixation start');
         }
-        $residualDate = CanonicalCodec::knownDate($residualDebtDate);
-        if ($residualDebtCents->cents !== null && $residualDate === null) {
-            throw new \InvalidArgumentException('A known residual debt requires its effective date');
+        CanonicalCodec::knownDate($residualDebtDate);
+        if (
+            $residualDebtCents->cents !== null
+            && $residualDebtDate->provenance === Provenance::NotApplicable
+        ) {
+            throw new \InvalidArgumentException('A known residual debt cannot have a not-applicable date');
         }
     }
 

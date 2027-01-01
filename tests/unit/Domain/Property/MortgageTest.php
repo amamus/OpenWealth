@@ -69,12 +69,21 @@ final class MortgageTest extends TestCase
         $this->assertSame('unknown', $mortgage->residualDebtCents->provenance->value);
     }
 
-    public function testResidualValueRequiresItsOwnDateAndFixationMustBeOrdered(): void
+    public function testResidualDateProvenanceAndFixationOrderingAreDistinct(): void
     {
+        $unknownDate = self::validData([
+            'residualDebtCents' => ['value' => 88436194, 'provenance' => 'estimated'],
+            'residualDebtDate' => ['value' => null, 'provenance' => 'unknown'],
+        ]);
+        $mortgage = Mortgage::fromArray($unknownDate);
+        $this->assertSame($unknownDate, $mortgage->toArray());
+        $this->assertSame(88436194, $mortgage->residualDebtCents->requireKnownCents());
+        $this->assertNull($mortgage->residualDebtDate->value);
+
         $this->assertThrows(
             static fn (): Mortgage => Mortgage::fromArray(self::validData([
                 'residualDebtCents' => ['value' => 88436194, 'provenance' => 'estimated'],
-                'residualDebtDate' => ['value' => null, 'provenance' => 'unknown'],
+                'residualDebtDate' => ['value' => null, 'provenance' => 'not_applicable'],
             ])),
             \InvalidArgumentException::class
         );

@@ -192,6 +192,55 @@ final class InputSnapshotValidatorTest extends TestCase
         $this->assertSame('restricted', InputSnapshot::fromArray($unknownValue)->household->assets[0]->availability->requireKnown());
     }
 
+    public function testResidualDateProvenanceSeparatesMissingInformationFromContradiction(): void
+    {
+        $known = CanonicalSnapshotFixtures::validData();
+        $known['properties'][0]['mortgages'][0]['residualDebtCents'] = [
+            'value' => 88436194,
+            'provenance' => 'estimated',
+        ];
+        $known['properties'][0]['mortgages'][0]['residualDebtDate'] = [
+            'value' => '2037-01-01',
+            'provenance' => 'estimated',
+        ];
+        $knownResult = $this->validator()->validate($known);
+        $this->assertTrue($knownResult->isValid());
+        $this->assertTrue($knownResult->isComplete());
+        $this->assertSame([], $knownResult->issues());
+        $this->assertSame($known, InputSnapshot::fromArray($known)->toArray());
+
+        $unknown = $known;
+        $unknown['properties'][0]['mortgages'][0]['residualDebtDate'] = [
+            'value' => null,
+            'provenance' => 'unknown',
+        ];
+        $unknownResult = $this->validator()->validate($unknown);
+        $this->assertSingleIssue(
+            $unknownResult,
+            'properties[0].mortgages[0].residualDebtDate',
+            'validation.properties.mortgages.residual_debt_date.unknown',
+            'missing_information'
+        );
+        $this->assertTrue($unknownResult->isValid());
+        $this->assertFalse($unknownResult->isComplete());
+        $this->assertSame($unknown, InputSnapshot::fromArray($unknown)->toArray());
+
+        $notApplicable = $known;
+        $notApplicable['properties'][0]['mortgages'][0]['residualDebtDate'] = [
+            'value' => null,
+            'provenance' => 'not_applicable',
+        ];
+        $this->assertSingleIssue(
+            $this->validator()->validate($notApplicable),
+            'properties[0].mortgages[0].residualDebtDate',
+            'validation.properties.mortgages.residual_debt_date.cross_field_invariant'
+        );
+        $this->assertThrows(
+            static fn (): InputSnapshot => InputSnapshot::fromArray($notApplicable),
+            \InvalidArgumentException::class
+        );
+    }
+
     public function testUnknownKeysAreRejectedWithoutEchoingSubmittedKeyNames(): void
     {
         $root = CanonicalSnapshotFixtures::validData(['secret-root-key' => 'secret-value']);
