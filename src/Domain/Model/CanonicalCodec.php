@@ -63,6 +63,17 @@ final class CanonicalCodec
         return $input->value;
     }
 
+    public static function knownInt(ScalarInput $input): ?int
+    {
+        if ($input->value === null) {
+            return null;
+        }
+        if (!is_int($input->value)) {
+            throw new \InvalidArgumentException('Expected an integer input');
+        }
+        return $input->value;
+    }
+
     public static function knownDate(ScalarInput $input): ?string
     {
         $value = self::knownString($input);
