@@ -242,7 +242,7 @@ final class InputSchema
             'effectiveDate' => self::scalar('date', ['allowNotApplicable' => false]),
             'amountCents' => self::money(0),
             'factor' => self::scalar('float', ['min' => 0.0, 'max' => 1.0]),
-            'relatedEntityId' => self::scalar('string'),
+            'relatedEntityId' => self::scalar('string', ['pattern' => 'id']),
         ];
     }
 

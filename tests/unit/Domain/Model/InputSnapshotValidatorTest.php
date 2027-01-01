@@ -386,6 +386,21 @@ final class InputSnapshotValidatorTest extends TestCase
         );
     }
 
+    public function testRelatedEntityIdFormatIsRejectedBeforeReferenceChecking(): void
+    {
+        $data = CanonicalSnapshotFixtures::validData();
+        $data['household']['scheduledEvents'][0]['relatedEntityId'] = [
+            'value' => 'bad id',
+            'provenance' => 'confirmed',
+        ];
+
+        $this->assertSingleIssue(
+            $this->validator()->validate($data),
+            'household.scheduledEvents[0].relatedEntityId',
+            'validation.household.scheduled_events.related_entity_id.invalid_value'
+        );
+    }
+
     public function testIssueOrderIsDeterministicAcrossRepeatedValidation(): void
     {
         $data = CanonicalSnapshotFixtures::validData(['schemaVersion' => 2]);
