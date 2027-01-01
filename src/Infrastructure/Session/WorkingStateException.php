@@ -19,7 +19,9 @@ final class WorkingStateException extends \RuntimeException
         'invalid_mode',
         'invalid_locale',
         'revision_conflict',
+        'session_closed',
         'close_failed',
+        'close_warning',
     ];
     private const OUTCOMES = ['REJECTED', 'UNKNOWN'];
 

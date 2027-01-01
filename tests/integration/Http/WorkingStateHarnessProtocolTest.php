@@ -150,6 +150,7 @@ final class WorkingStateHarnessProtocolTest extends TestCase
                 'spyCalls' => 0,
                 'closeCalls' => 1,
                 'sessionActive' => false,
+                'nativeCloseSerializedWholeSession' => true,
                 'csrfPreserved' => true,
                 'fresh' => false,
             ],

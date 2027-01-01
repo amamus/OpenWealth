@@ -766,6 +766,233 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testSimulationCopiesStateAndReleasesLockBeforeSpy(): void
+    {
+        $this->assertSimulationApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = $this->establishSnapshot($env, $jar, $data);
+            $out = $this->request($env, $jar, 'POST', '/working-state/simulate', [
+                'expected_revision' => 1,
+                'client_sequence' => 2,
+            ], [
+                'expected_snapshot' => $data,
+                'expected_json' => $json,
+                'verify_native_close' => true,
+            ]);
+            $this->assertSame('OK', $out['_status'] ?? null);
+            $this->assertSame(1, $out['revision'] ?? null);
+            $this->assertSame('COMPLETE', $out['commit'] ?? null);
+            $this->assertSame(1, $out['spyCalls'] ?? null, 'simulation spy runs once after checked close');
+            $this->assertSame(1, $out['closeCalls'] ?? null);
+            $this->assertTrue($out['lockReleased'] ?? false, 'native lock must be released before simulation spy');
+            $this->assertFalse($out['sessionActive'] ?? true);
+            $this->assertTrue($out['nativeCloseSerializedWholeSession'] ?? false, 'close must serialize all Task 1 and working-state bytes');
+            $this->assertTrue($out['canonicalMatch'] ?? false, 'simulation receives the validated request-local copy');
+            $this->assertTrue($out['csrfAccessRejected'] ?? false, 'CSRF admission is revoked before close');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testStaleSimulationRejectsAndClosesWithoutSpy(): void
+    {
+        $this->assertSimulationApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $out = $this->request($env, $jar, 'POST', '/working-state/simulate', [
+                'expected_revision' => 0,
+                'client_sequence' => 2,
+            ]);
+            $this->assertSame('revision_conflict', $out['_category'] ?? null);
+            $this->assertSame(409, $out['httpStatus'] ?? null);
+            $this->assertSame(1, $out['closeCalls'] ?? null, 'stale admitted exit must close');
+            $this->assertSame(0, $out['spyCalls'] ?? null, 'stale preview must not reach simulation');
+            $this->assertTrue($out['simulationPrevented'] ?? false);
+            $this->assertFalse($out['sessionActive'] ?? true);
+            $this->assertSame(1, $out['revision'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCorruptSimulationRejectsAndClosesWithoutSpy(): void
+    {
+        $this->assertSimulationApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $out = $this->request($env, $jar, 'POST', '/working-state/simulate', [
+                'expected_revision' => 1,
+                'client_sequence' => 2,
+            ], [
+                'observe_unchanged' => true,
+                'inject' => ['snapshot_json' => '{'],
+            ]);
+            $this->assertSame('invalid_snapshot', $out['_category'] ?? null);
+            $this->assertSame(1, $out['closeCalls'] ?? null, 'corrupt admitted exit must close');
+            $this->assertSame(0, $out['spyCalls'] ?? null);
+            $this->assertTrue($out['simulationPrevented'] ?? false);
+            $this->assertTrue($out['sessionUnchanged'] ?? false, 'corrupt read must not mutate state');
+            $this->assertFalse($out['sessionActive'] ?? true);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testInvalidPreviewSequenceRejectsAndClosesWithoutSpy(): void
+    {
+        $this->assertSimulationApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $out = $this->request($env, $jar, 'POST', '/working-state/simulate', [
+                'expected_revision' => 1,
+                'client_sequence' => 9007199254740992,
+            ]);
+            $this->assertSame('invalid_client_sequence', $out['_category'] ?? null);
+            $this->assertSame(1, $out['closeCalls'] ?? null);
+            $this->assertSame(0, $out['spyCalls'] ?? null);
+            $this->assertTrue($out['simulationPrevented'] ?? false);
+            $this->assertSame(1, $out['revision'] ?? null);
+            $this->assertFalse($out['sessionActive'] ?? true);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCloseWarningAndExceptionAreUnknownAndContainDiagnostics(): void
+    {
+        $this->assertSimulationApi();
+        foreach (['warning' => 'close_warning', 'throw' => 'close_failed'] as $fault => $category) {
+            $env = $this->environment();
+            try {
+                $jar = [];
+                $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+                $out = $this->request($env, $jar, 'POST', '/working-state/simulate', [
+                    'expected_revision' => 1,
+                    'client_sequence' => 2,
+                ], ['close_fault' => $fault, 'previous_handler_probe' => true]);
+                $this->assertSame($category, $out['_category'] ?? null);
+                $this->assertSame('UNKNOWN', $out['_outcome'] ?? null);
+                $this->assertSame(500, $out['httpStatus'] ?? null);
+                $this->assertSame(1, $out['closeCalls'] ?? null, 'no close retry after failure/warning');
+                $this->assertSame($fault === 'warning' ? 1 : 0, $out['closeWarnings'] ?? null);
+                $this->assertSame(0, $out['spyCalls'] ?? null, 'close failure must prevent simulation');
+                $this->assertTrue($out['simulationPrevented'] ?? false);
+                $this->assertTrue($out['previousHandlerRestored'] ?? false, 'scoped diagnostic handler must be restored');
+                $this->assertFalse($out['rawWarningReflected'] ?? true, 'raw diagnostics must not be reflected');
+                $this->assertFalse($out['sessionActive'] ?? true);
+            } finally {
+                $this->cleanupTempDirs();
+            }
+        }
+    }
+
+    public function testFailedCloseCannotBeRetriedInSameRequest(): void
+    {
+        $this->assertSimulationApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = $this->establishSnapshot($env, $jar, $data);
+            $out = $this->request($env, $jar, 'POST', '/working-state/retry', [
+                'expected_revision' => 1,
+                'client_sequence' => 2,
+            ], ['close_fault' => 'false']);
+            $this->assertSame('session_closed', $out['_category'] ?? null, 'same-request retry must be rejected');
+            $this->assertSame('close_failed', $out['reason'] ?? null, 'first close failure remains fixed-safe');
+            $this->assertSame('UNKNOWN', $out['commit'] ?? null, 'first commit outcome remains UNKNOWN');
+            $this->assertSame(1, $out['closeCalls'] ?? null, 'failed close must not be retried');
+            $this->assertSame(0, $out['spyCalls'] ?? null);
+
+            $read = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 4,
+            ], ['expected_snapshot' => $data, 'expected_json' => $json]);
+            $this->assertSame(1, $read['revision'] ?? null);
+            $this->assertSame('quick', $read['mode'] ?? null);
+            $this->assertTrue($read['canonicalMatch'] ?? false, 'retry must not mutate working state');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testManualNativeReopenCannotRestoreSameRequestWrite(): void
+    {
+        $this->assertSimulationApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = $this->establishSnapshot($env, $jar, $data);
+            $out = $this->request($env, $jar, 'POST', '/working-state/reopen', [
+                'expected_revision' => 1,
+                'client_sequence' => 2,
+            ]);
+            $this->assertSame('session_closed', $out['_category'] ?? null);
+            $this->assertTrue($out['manualReopenRejected'] ?? false, 'manual native reopen must not restore write admission');
+            $this->assertSame(1, $out['closeCalls'] ?? null);
+            $this->assertTrue($out['sessionActive'] ?? false, 'test must prove rejection even after manual reopen');
+
+            $read = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 4,
+            ], ['expected_snapshot' => $data, 'expected_json' => $json]);
+            $this->assertSame(1, $read['revision'] ?? null);
+            $this->assertSame('quick', $read['mode'] ?? null);
+            $this->assertTrue($read['canonicalMatch'] ?? false);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testLaterNewAdmittedRequestCanWriteWithSameCookieAndCsrf(): void
+    {
+        $this->assertSimulationApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = $this->establishSnapshot($env, $jar, $data);
+            $this->request($env, $jar, 'POST', '/working-state/simulate', [
+                'expected_revision' => 1,
+                'client_sequence' => 2,
+            ]);
+            $write = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => null,
+                'mode' => 'expert',
+                'expected_revision' => 1,
+                'client_sequence' => 3,
+            ], [
+                'expected_snapshot' => $data,
+                'expected_json' => $json,
+                'expected_new_admission' => true,
+            ]);
+            $this->assertSame(2, $write['revision'] ?? null, 'new admitted request may write with same cookie/CSRF/revision');
+            $this->assertTrue($write['newAdmissionWriteAccepted'] ?? false);
+            $this->assertTrue($write['presentedIdAccepted'] ?? false, 'same cookie is replayed');
+            $this->assertTrue($write['csrfPreserved'] ?? false, 'same CSRF token is preserved');
+            $this->assertTrue($write['canonicalMatch'] ?? false);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    private function assertSimulationApi(): void
+    {
+        $this->assertStoreApi();
+        $this->assertTrue(
+            method_exists(WorkingStateStore::class, 'readForSimulation'),
+            'WorkingStateStore::readForSimulation is missing'
+        );
+    }
+
     private function assertStoreApi(): void
     {
         $this->assertTrue(class_exists(WorkingStateStore::class), 'WorkingStateStore is missing');

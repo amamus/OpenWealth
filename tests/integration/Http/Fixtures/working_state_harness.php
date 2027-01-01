@@ -19,6 +19,7 @@ use OpenWealth\Tests\Integration\Http\Fixtures\WorkingStateHarnessProtocol;
 final class WorkingStateHarnessClose implements SessionClosePort
 {
     public int $calls = 0;
+    public int $warnings = 0;
 
     public function __construct(private readonly string $fault = 'none')
     {
@@ -27,7 +28,14 @@ final class WorkingStateHarnessClose implements SessionClosePort
     public function close(): bool
     {
         $this->calls++;
+        if ($this->fault === 'warning') {
+            $this->warnings++;
+            trigger_error('private-close-warning-canary', E_USER_WARNING);
+        }
         $result = session_write_close();
+        if ($this->fault === 'throw') {
+            throw new \RuntimeException('private-close-exception-canary');
+        }
         if ($this->fault === 'false') {
             return false;
         }
@@ -76,6 +84,9 @@ function working_state_inject(array $job, array &$session): void
             throw new \InvalidArgumentException('Invalid private injection key');
         }
         $session['working_state'][$inject['nested_key']] = $inject['nested_value'] ?? null;
+    }
+    if (array_key_exists('snapshot_json', $inject)) {
+        $session['working_state']['snapshot_json'] = $inject['snapshot_json'];
     }
     foreach (['created_at', 'last_activity'] as $timestamp) {
         if (array_key_exists($timestamp, $inject)) {
@@ -262,10 +273,35 @@ try {
     $afterSession = null;
     $storeShared = false;
     $storeCalls = 0;
+    $simulationCalls = 0;
+    $lockReleasedAtSpy = false;
+    $previousHandlerCalls = 0;
+    $nativeExpected = null;
+    $nativeId = null;
+    $resultReasonOverride = null;
+    $resultCommitOverride = null;
 
-    $invoke = static function (callable $operation) use (&$domainResult, &$domainError, &$beforeSession, &$afterSession, &$storeCalls): Response {
+    $invoke = static function (callable $operation) use (
+        &$domainResult, &$domainError, &$beforeSession, &$afterSession, &$storeCalls,
+        &$previousHandlerCalls, &$nativeExpected, &$nativeId, $job
+    ): Response {
         $storeCalls++;
         $beforeSession = $_SESSION;
+        $probePrevious = ($job['request']['previous_handler_probe'] ?? false) === true;
+        if ($probePrevious) {
+            set_error_handler(static function () use (&$previousHandlerCalls): bool {
+                $previousHandlerCalls++;
+                return true;
+            });
+        }
+        if (($job['request']['verify_native_close'] ?? false) === true) {
+            $encoded = session_encode();
+            if (!is_string($encoded)) {
+                throw new \RuntimeException('Private native-session encoding failed');
+            }
+            $nativeExpected = $encoded;
+            $nativeId = session_id();
+        }
         try {
             $domainResult = $operation();
             return new Response(200);
@@ -273,6 +309,10 @@ try {
             $domainError = $error;
             return new Response(working_state_status($error));
         } finally {
+            if ($probePrevious) {
+                trigger_error('previous-handler-probe', E_USER_NOTICE);
+                restore_error_handler();
+            }
             $afterSession = $_SESSION;
         }
     };
@@ -282,7 +322,10 @@ try {
         Translator $translator,
         CsrfTokenProvider $csrfTokens,
         ?WorkingStateStore $store,
-    ) use ($job, $invoke, &$storeShared): void {
+    ) use (
+        $job, $invoke, $close, &$storeShared, &$simulationCalls, &$lockReleasedAtSpy,
+        &$resultReasonOverride, &$resultCommitOverride
+    ): void {
         $storeShared = $store instanceof WorkingStateStore;
         if (!$storeShared) {
             throw new \RuntimeException('Shared working-state store was not composed');
@@ -297,6 +340,71 @@ try {
             return $invoke(static fn (): array => $store->read(
                 $request,
                 working_state_value($request->body(), 'client_sequence')
+            ));
+        }, RouteWorkload::nonCalculation());
+
+        $router->add('POST', '/working-state/simulate', static function (Request $request) use (
+            $store, $invoke, $job, $close, &$simulationCalls, &$lockReleasedAtSpy
+        ): Response {
+            working_state_inject($job, $_SESSION);
+            $body = $request->body();
+            return $invoke(static function () use (
+                $store, $request, $body, $close, &$simulationCalls, &$lockReleasedAtSpy
+            ): array {
+                $state = $store->readForSimulation(
+                    $request,
+                    working_state_value($body, 'expected_revision'),
+                    working_state_value($body, 'client_sequence')
+                );
+                $simulationCalls++;
+                $lockReleasedAtSpy = session_status() === PHP_SESSION_NONE && $close->calls === 1;
+                return $state;
+            });
+        }, RouteWorkload::nonCalculation());
+
+        $router->add('POST', '/working-state/retry', static function (Request $request) use (
+            $store, $invoke, &$resultReasonOverride, &$resultCommitOverride
+        ): Response {
+            $body = $request->body();
+            try {
+                $store->readForSimulation(
+                    $request,
+                    working_state_value($body, 'expected_revision'),
+                    working_state_value($body, 'client_sequence')
+                );
+            } catch (WorkingStateException $first) {
+                $resultReasonOverride = $first->reason();
+                $resultCommitOverride = $first->outcome();
+                return $invoke(static fn (): array => $store->write(
+                    $request,
+                    null,
+                    'expert',
+                    working_state_value($body, 'expected_revision'),
+                    working_state_value($body, 'client_sequence') + 1
+                ));
+            }
+            throw new \RuntimeException('Expected close failure was not observed');
+        }, RouteWorkload::nonCalculation());
+
+        $router->add('POST', '/working-state/reopen', static function (Request $request) use (
+            $store, $invoke, $csrfTokens
+        ): Response {
+            $body = $request->body();
+            $store->readForSimulation(
+                $request,
+                working_state_value($body, 'expected_revision'),
+                working_state_value($body, 'client_sequence')
+            );
+            if (!session_start()) {
+                throw new \RuntimeException('Manual native reopen failed in test driver');
+            }
+            $csrfTokens->enterRequestScope();
+            return $invoke(static fn (): array => $store->write(
+                $request,
+                null,
+                'expert',
+                working_state_value($body, 'expected_revision'),
+                working_state_value($body, 'client_sequence') + 1
             ));
         }, RouteWorkload::nonCalculation());
 
@@ -362,12 +470,24 @@ try {
         'snapshotPresent' => $snapshot !== null || (is_string($snapshotJson) && $snapshotJson !== ''),
         'storeShared' => $storeShared,
         'storeCalls' => $storeCalls,
-        'spyCalls' => 0,
+        'spyCalls' => $simulationCalls,
         'closeCalls' => $close->calls,
+        'closeWarnings' => $close->warnings,
+        'lockReleased' => $lockReleasedAtSpy,
         'sessionActive' => session_status() === PHP_SESSION_ACTIVE,
+        'simulationPrevented' => $simulationCalls === 0 && $domainError instanceof WorkingStateException,
+        'manualReopenRejected' => ($requestJob['path'] ?? null) === '/working-state/reopen'
+            && $domainError instanceof WorkingStateException
+            && $domainError->reason() === 'session_closed'
+            && session_status() === PHP_SESSION_ACTIVE
+            && $close->calls === 1,
+        'rawWarningReflected' => false,
         'topLevelKeyCount' => count($_SESSION),
         'workingStateKeyCount' => count($rawWorking),
     ];
+    if (($requestJob['previous_handler_probe'] ?? false) === true) {
+        $result['previousHandlerRestored'] = $previousHandlerCalls === 1;
+    }
 
     $expectedJson = $requestJob['expected_json'] ?? null;
     $expectedSnapshot = $requestJob['expected_snapshot'] ?? null;
@@ -432,6 +552,13 @@ try {
     if (is_array($job['scan'] ?? null)) {
         $result += working_state_canary_scan($job['scan']);
     }
+    if (is_string($nativeExpected) && is_string($nativeId) && $nativeId !== '') {
+        $nativeBytes = file_get_contents($config['session']['storage_path'] . '/sess_' . $nativeId);
+        if (!is_string($nativeBytes)) {
+            throw new \RuntimeException('Private native close verification read failed');
+        }
+        $result['nativeCloseSerializedWholeSession'] = hash_equals($nativeExpected, $nativeBytes);
+    }
 
     $presentedId = is_string($requestJob['session_id'] ?? null) ? $requestJob['session_id'] : null;
     if ($presentedId !== null && $presentedId !== '') {
@@ -448,6 +575,12 @@ try {
         if (($requestJob['path'] ?? null) === '/logout') {
             $result['logoutCleanup'] = $retiredFiles === 0 && $_SESSION === [];
         }
+    }
+    if (($requestJob['expected_new_admission'] ?? false) === true) {
+        $result['newAdmissionWriteAccepted'] = $response->status() === 200
+            && ($result['presentedIdAccepted'] ?? false)
+            && ($result['csrfPreserved'] ?? false)
+            && $revision === 2;
     }
     $admissionCount = 0;
     $admissionFile = $config['workload']['storage_path'] . '/global.count';
@@ -480,6 +613,12 @@ try {
         $result['reason'] = $domainError->reason();
     } elseif ($hasBoundaryError) {
         $result['reason'] = $boundaryReason;
+    }
+    if (is_string($resultReasonOverride)) {
+        $result['reason'] = $resultReasonOverride;
+    }
+    if (is_string($resultCommitOverride)) {
+        $result['commit'] = $resultCommitOverride;
     }
     $message = [
         'protocol' => WorkingStateHarnessProtocol::PROTOCOL,

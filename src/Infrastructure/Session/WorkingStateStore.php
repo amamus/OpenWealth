@@ -21,6 +21,8 @@ final class WorkingStateStore
     private const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
     private readonly SessionClosePort $closePort;
+    /** @var \WeakMap<Request, true> */
+    private \WeakMap $closedRequests;
 
     public function __construct(
         private readonly WorkingStateCodec $codec,
@@ -29,6 +31,7 @@ final class WorkingStateStore
         ?SessionClosePort $closePort = null,
     ) {
         $this->closePort = $closePort ?? new NativeSessionClose();
+        $this->closedRequests = new \WeakMap();
     }
 
     /**
@@ -39,6 +42,40 @@ final class WorkingStateStore
         $this->assertAdmitted($request);
         $sequence = WorkingStateRevision::assertClientSequence($clientSequence);
         return $this->result($this->currentState(), $sequence, 'NOT_ATTEMPTED');
+    }
+
+    /**
+     * Copy validated request-local state, optionally check expected revision,
+     * and close on EVERY admitted exit before any simulation spy can run.
+     * The provider guard proves Task 1 admission, not CSRF validation; route
+     * composition must place non-GET controllers after CsrfMiddleware.
+     *
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     */
+    public function readForSimulation(
+        Request $request,
+        mixed $expectedRevision,
+        mixed $clientSequence,
+    ): array {
+        $this->assertAdmitted($request);
+        try {
+            $current = $this->currentState();
+            $sequence = WorkingStateRevision::assertClientSequence($clientSequence);
+            if ($expectedRevision !== null) {
+                $expected = WorkingStateRevision::assertRevision($expectedRevision);
+                $this->assertRevisionMatch($current, $expected);
+            }
+            $copy = [
+                'revision' => $current['revision'],
+                'mode' => $current['mode'],
+                'snapshot' => $current['snapshot'],
+                'snapshot_json' => $current['snapshot_json'],
+                'locale' => $current['locale'],
+            ];
+            return $this->result($copy, $sequence, 'COMPLETE');
+        } finally {
+            $this->close($request);
+        }
     }
 
     /**
@@ -112,7 +149,7 @@ final class WorkingStateStore
                 'locale' => $this->locales->locale(),
             ], $sequence, 'COMPLETE');
         } finally {
-            $this->close();
+            $this->close($request);
         }
     }
 
@@ -150,7 +187,7 @@ final class WorkingStateStore
             $current['locale'] = $this->locales->locale();
             return $this->result($current, $sequence, 'COMPLETE');
         } finally {
-            $this->close();
+            $this->close($request);
         }
     }
 
@@ -173,6 +210,9 @@ final class WorkingStateStore
 
     private function assertAdmitted(Request $request): void
     {
+        if (isset($this->closedRequests[$request])) {
+            throw new WorkingStateException('session_closed');
+        }
         try {
             $this->csrfTokens->assertRequestScope();
         } catch (\Throwable) {
@@ -281,12 +321,39 @@ final class WorkingStateStore
         ];
     }
 
-    private function close(): void
+    private function close(Request $request): void
     {
+        if (isset($this->closedRequests[$request])) {
+            throw new WorkingStateException('session_closed');
+        }
+        // Mark before the attempt so failure can never be retried in this
+        // request, even if native state remains uncertain.
+        $this->closedRequests[$request] = true;
+
         // Revoke Task 1 admission BEFORE every close attempt. The boundary's
         // own finally remains idempotent; no token can be issued after this.
         $this->csrfTokens->exitRequestScope();
-        $closed = $this->closePort->close();
+        $diagnostics = 0;
+        set_error_handler(static function (int $errno) use (&$diagnostics): bool {
+            // Count only the level; never retain or reflect raw warning text.
+            $diagnostics++;
+            return true;
+        });
+        try {
+            try {
+                $closed = $this->closePort->close();
+            } catch (\Throwable) {
+                $closed = false;
+            }
+        } finally {
+            restore_error_handler();
+        }
+
+        // Native close serializes the WHOLE admitted session, including Task
+        // 1 activity/CSRF/locale changes, not only working_state bytes.
+        if ($diagnostics > 0) {
+            throw new WorkingStateException('close_warning', 'UNKNOWN');
+        }
         if (!$closed || session_status() !== PHP_SESSION_NONE) {
             throw new WorkingStateException('close_failed', 'UNKNOWN');
         }

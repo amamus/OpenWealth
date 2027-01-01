@@ -66,6 +66,7 @@ final class WorkingStateHarnessProtocol
         'closeCalls' => 'count',
         'closeWarnings' => 'count',
         'sessionActive' => 'bool',
+        'nativeCloseSerializedWholeSession' => 'bool',
         'csrfAccessRejected' => 'bool',
         'csrfPreserved' => 'bool',
         'timestampsPreserved' => 'bool',
