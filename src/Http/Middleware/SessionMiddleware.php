@@ -24,15 +24,21 @@ use OpenWealth\Infrastructure\Session\SessionConfig;
  * (constant memory), never touches the current session's own file, skips files
  * locked by in-flight requests, removes only files untouched for longer than
  * the absolute lifetime, and bounds BOTH total examination work
- * (cleanupBatch * TOTAL_EXAMINATION_MULTIPLIER files per call, fresh files
- * included) and deletions (cleanupBatch expired files per call).
+ * (cleanupBatch * TOTAL_EXAMINATION_MULTIPLIER entries per call) and deletions
+ * (cleanupBatch expired files per call). EVERY traversed non-dot directory
+ * entry — non-session files, directories, session-shaped directories and the
+ * current session's own file — is charged against the total examination cap
+ * BEFORE any prefix filtering or isFile() stat work, so the cap bounds total
+ * directory work, not just deletion candidates. A failed unlink is never
+ * counted as removed; it is reported explicitly as a delete failure and the
+ * file remains for a later pass.
  */
 final class SessionMiddleware
 {
     private const TOTAL_EXAMINATION_MULTIPLIER = 10;
 
-    /** @var array{examined: int, removed: int} */
-    private array $lastCleanupStats = ['examined' => 0, 'removed' => 0];
+    /** @var array{examined: int, removed: int, delete_failures: int} */
+    private array $lastCleanupStats = ['examined' => 0, 'removed' => 0, 'delete_failures' => 0];
 
     public function __construct(private readonly SessionConfig $config)
     {
@@ -72,9 +78,11 @@ final class SessionMiddleware
 
     /**
      * Telemetry for the last cleanup pass (operations monitoring and tests;
-     * contains counts only, never session content).
+     * contains counts only, never session content). delete_failures reports
+     * expired files whose unlink() failed; they are NOT counted as removed
+     * and remain for a later pass.
      *
-     * @return array{examined: int, removed: int}
+     * @return array{examined: int, removed: int, delete_failures: int}
      */
     public function lastCleanupStats(): array
     {
@@ -125,10 +133,11 @@ final class SessionMiddleware
 
         $examined = 0;
         $removed = 0;
+        $deleteFailures = 0;
         try {
             $iterator = new \DirectoryIterator($storagePath);
         } catch (\UnexpectedValueException) {
-            $this->lastCleanupStats = ['examined' => 0, 'removed' => 0];
+            $this->lastCleanupStats = ['examined' => 0, 'removed' => 0, 'delete_failures' => 0];
             return;
         }
 
@@ -136,17 +145,25 @@ final class SessionMiddleware
             if ($entry->isDot()) {
                 continue;
             }
+            if ($removed >= $deletionCap) {
+                break; // deletion cap reached: stop all further work
+            }
+            if ($examined >= $examinationCap) {
+                break; // total examination work is bounded
+            }
+            // Charge EVERY traversed non-dot entry against the total cap
+            // BEFORE any filtering or stat work: non-session files,
+            // directories, session-shaped directories and the current
+            // session's own file all consume examination budget, so the cap
+            // bounds total directory work (fix round 2, Important 3).
+            $examined++;
             $name = $entry->getFilename();
-            if (!str_starts_with($name, 'sess_') || $name === $ownFile) {
-                continue; // own file is never examined or touched
+            if ($name === $ownFile || !str_starts_with($name, 'sess_')) {
+                continue; // own file is charged but never touched
             }
             if (!$entry->isFile()) {
                 continue;
             }
-            if ($examined >= $examinationCap || $removed >= $deletionCap) {
-                break; // both total examination work and deletions are bounded
-            }
-            $examined++;
             $file = $entry->getPathname();
             clearstatcache(true, $file);
             $mtime = @filemtime($file);
@@ -165,13 +182,20 @@ final class SessionMiddleware
             clearstatcache(true, $file);
             $mtime = @filemtime($file);
             if ($mtime !== false && $mtime < $threshold) {
-                @unlink($file);
-                $removed++;
+                if (@unlink($file)) {
+                    $removed++;
+                } else {
+                    // Explicit failure handling: a failed deletion is never
+                    // counted as removed; the file remains and is retried on
+                    // a later pass. The examination cap still bounds the
+                    // number of attempts per pass.
+                    $deleteFailures++;
+                }
             }
             flock($handle, LOCK_UN);
             fclose($handle);
         }
 
-        $this->lastCleanupStats = ['examined' => $examined, 'removed' => $removed];
+        $this->lastCleanupStats = ['examined' => $examined, 'removed' => $removed, 'delete_failures' => $deleteFailures];
     }
 }

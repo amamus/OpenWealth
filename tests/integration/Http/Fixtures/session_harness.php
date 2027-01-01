@@ -26,6 +26,11 @@ declare(strict_types=1);
  *   hostile_gc    set gc_probability=1/gc_divisor=1 before apply() (inherited
  *                 hostile php.ini simulation)
  *   dummy_handler register a non-files save handler before apply()
+ *   dir_mode      int mode applied to the storage directory AFTER apply()
+ *                 (session file already created) and restored to 0700 in a
+ *                 finally block after the action: adverse filesystem
+ *                 simulation, e.g. 0500 makes cleanup unlink() fail while
+ *                 reads/locks still work
  *
  * Output: single JSON object on stdout. No output may be produced before
  * the session operations (CLI would refuse session_start() afterwards),
@@ -146,6 +151,14 @@ try {
 
     if ($action !== 'apply_only') {
         $middleware = new OpenWealth\Http\Middleware\SessionMiddleware($config);
+        // Adverse filesystem simulation (fix round 2): lock the store AFTER
+        // apply() created the session file; restored in finally before the
+        // session is written back.
+        $dirMode = $job['dir_mode'] ?? null;
+        if (is_int($dirMode)) {
+            @chmod($config->storagePath(), $dirMode);
+            clearstatcache();
+        }
         try {
             if ($action === 'destroy') {
                 $middleware->destroyCurrentSession();
@@ -190,6 +203,11 @@ try {
         } catch (\Throwable $e) {
             $out['threw_at'] = 'handle';
             throw $e;
+        } finally {
+            if (is_int($dirMode)) {
+                @chmod($config->storagePath(), 0700);
+                clearstatcache();
+            }
         }
     }
 

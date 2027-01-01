@@ -509,7 +509,19 @@ final class SessionBoundaryTest extends TestCase
             clearstatcache();
             $out = $this->runHarness($this->job($root, $config));
             $this->assertNull($out['threw']);
-            $this->assertSame(['examined' => 10, 'removed' => 10], $out['cleanup'] ?? null, 'deletion cap binds at batch size');
+            $stats = $out['cleanup'] ?? null;
+            $this->assertSame(10, $stats['removed'] ?? null, 'deletion cap binds at batch size');
+            // Recorded contract correction (fix round 2, Important 3): every
+            // traversed non-dot entry is now charged against the examination
+            // cap BEFORE filtering, including the current session's own file.
+            // The own file's directory position is hash-ordered, so examined
+            // is 10 (own file beyond the deletion-cap break) or 11 (own file
+            // charged inside the traversed prefix); removed and the remaining
+            // file count stay exact.
+            $this->assertTrue(
+                in_array($stats['examined'] ?? null, [10, 11], true),
+                'examination must charge every traversed entry including possibly the own session file: ' . json_encode($stats)
+            );
             $this->assertSame(190, count(glob($storage . '/sess_x*') ?: []));
 
             // Scenario 2: mostly FRESH files (which never increment the
@@ -537,6 +549,92 @@ final class SessionBoundaryTest extends TestCase
         } finally {
             $this->removeTree($root);
             $this->removeTree($root2);
+        }
+    }
+
+    public function testCleanupChargesEveryTraversedEntryBeforeFiltering(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        $config['session']['cleanup_batch'] = 10; // examination cap 100, deletion cap 10
+        try {
+            $old = time() - self::ABSOLUTE_SECONDS - 3600;
+            // 150 non-session files, 5 non-session directories and 2
+            // directories whose names LOOK like session files: every traversed
+            // non-dot entry must be charged against the total examination cap
+            // BEFORE any prefix filtering or isFile() stat work (fix round 2,
+            // Important 3 — previously only session-file candidates were
+            // charged, so arbitrary numbers of other_* entries were traversed
+            // uncounted).
+            for ($i = 0; $i < 150; $i++) {
+                file_put_contents($storage . '/other_' . str_pad((string)$i, 4, '0', STR_PAD_LEFT), 'x');
+            }
+            for ($i = 0; $i < 5; $i++) {
+                mkdir($storage . '/other_dir_' . $i);
+            }
+            for ($i = 0; $i < 2; $i++) {
+                mkdir($storage . '/sess_dir_' . $i);
+            }
+            // Only 3 expired session files exist, so the deletion cap (10) can
+            // never bind; the examination cap (100) must bind at exactly 100
+            // charged entries regardless of directory iteration order.
+            for ($i = 0; $i < 3; $i++) {
+                $file = $storage . '/sess_xe' . $i;
+                file_put_contents($file, 'expired');
+                touch($file, $old);
+            }
+            clearstatcache();
+
+            $out = $this->runHarness($this->job($root, $config));
+            $this->assertNull($out['threw'], 'cleanup must not throw: ' . json_encode($out['threw']));
+            $stats = $out['cleanup'] ?? null;
+            $this->assertSame(100, $stats['examined'] ?? null, 'every traversed non-dot entry must be charged before filtering, so the total cap binds at exactly 100');
+            $this->assertTrue(($stats['removed'] ?? 99) <= 3, 'at most the 3 expired session files can be removed');
+            $this->assertSame(0, $stats['delete_failures'] ?? null, 'no deletion failures in a writable store');
+            $this->assertSame(150, count(glob($storage . '/other_0*') ?: []), 'non-session files must never be touched');
+            $this->assertSame(5, count(glob($storage . '/other_dir_*', GLOB_ONLYDIR) ?: []), 'non-session directories must never be touched');
+            $this->assertSame(2, count(glob($storage . '/sess_dir_*', GLOB_ONLYDIR) ?: []), 'session-shaped directories must never be removed');
+            $this->assertSame(200, $out['response']['status'] ?? null, 'the request must still be served');
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    public function testCleanupCountsOnlySuccessfulUnlinks(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        $config['session']['cleanup_batch'] = 10;
+        try {
+            $old = time() - self::ABSOLUTE_SECONDS - 3600;
+            for ($i = 0; $i < 3; $i++) {
+                $file = $storage . '/sess_xu' . $i;
+                file_put_contents($file, 'expired');
+                touch($file, $old);
+            }
+            clearstatcache();
+
+            // Adverse filesystem: after apply() created the own session file,
+            // the store is locked to owner read/execute (0500) — reading and
+            // locking files still works, but unlink() fails (no write
+            // permission on the directory). A failed deletion must NEVER be
+            // counted as removed (fix round 2, Important 3 / Minor 2); the
+            // file remains for a later pass and the failure is reported
+            // explicitly in the cleanup telemetry.
+            $out = $this->runHarness($this->job($root, $config, ['dir_mode' => 0500]));
+            $this->assertNull($out['threw'], 'cleanup must not throw on unlink failure: ' . json_encode($out['threw']));
+            $stats = $out['cleanup'] ?? null;
+            $this->assertSame(0, $stats['removed'] ?? null, 'failed unlinks must not be counted as removed');
+            $this->assertSame(3, $stats['delete_failures'] ?? null, 'failed unlinks must be reported explicitly');
+            $this->assertSame(4, $stats['examined'] ?? null, 'all traversed entries (3 expired files + own file) must be charged');
+            $this->assertSame(3, count(glob($storage . '/sess_xu*') ?: []), 'undeletable files must remain for a later pass');
+            $this->assertSame(200, $out['response']['status'] ?? null, 'the request must still be served');
+            $this->assertTrue(is_file($storage . '/sess_' . $out['session_id']), 'own session file must exist');
+        } finally {
+            @chmod($storage, 0700);
+            $this->removeTree($root);
         }
     }
 
