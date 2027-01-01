@@ -12,7 +12,10 @@ declare(strict_types=1);
  * escaped; no user-facing text is hardcoded — the label is a translation
  * key resolved through the shared Translator at render time. No JavaScript
  * and no financial calculation live here (previews are interaction only;
- * authoritative results come from PHP).
+ * authoritative results come from PHP). Slice 3C2 adds the matching
+ * data-slider-field/data-slider-range/data-slider-number hooks consumed by
+ * the deferred local public/assets/app.js (progressive value
+ * synchronization only); no inline event handlers are rendered.
  *
  * Runs in the ViewRenderer method scope ($this = ViewRenderer).
  *
@@ -43,8 +46,8 @@ $minAttr = $this->escape((string) $min);
 $maxAttr = $this->escape((string) $max);
 $stepAttr = $this->escape((string) $step);
 $valueAttr = $this->escape((string) $value);
-?><div class="slider-field">
+?><div class="slider-field" data-slider-field>
 <label id="<?= $this->escape($labelId) ?>" for="<?= $this->escape($numberId) ?>"><?= $this->escape($this->trans($labelKey)) ?></label>
-<input type="range" id="<?= $this->escape($rangeId) ?>" name="<?= $this->escape($rangeName) ?>" min="<?= $minAttr ?>" max="<?= $maxAttr ?>" step="<?= $stepAttr ?>" value="<?= $valueAttr ?>" aria-labelledby="<?= $this->escape($labelId) ?>">
-<input type="number" id="<?= $this->escape($numberId) ?>" name="<?= $this->escape($numberName) ?>" min="<?= $minAttr ?>" max="<?= $maxAttr ?>" step="<?= $stepAttr ?>" value="<?= $valueAttr ?>">
+<input type="range" id="<?= $this->escape($rangeId) ?>" name="<?= $this->escape($rangeName) ?>" min="<?= $minAttr ?>" max="<?= $maxAttr ?>" step="<?= $stepAttr ?>" value="<?= $valueAttr ?>" aria-labelledby="<?= $this->escape($labelId) ?>" data-slider-range>
+<input type="number" id="<?= $this->escape($numberId) ?>" name="<?= $this->escape($numberName) ?>" min="<?= $minAttr ?>" max="<?= $maxAttr ?>" step="<?= $stepAttr ?>" value="<?= $valueAttr ?>" data-slider-number>
 </div>

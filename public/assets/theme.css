@@ -1,0 +1,25 @@
+/* OpenWealth local theme values (M2 Task 3 slice 3C2).
+ * Light values are the default; dark values follow the user agent via
+ * prefers-color-scheme (no toggle, no storage, no third-party resource).
+ * Contrast ratios for the fixed normal-text/background and
+ * focus-indicator/background pairs are computed from these exact values by
+ * tests/unit/Http/LocalAssetsTest (static mathematical evidence using the
+ * WCAG relative-luminance formula — not real-browser or certification
+ * evidence; manual verification is the separate 3D activity). */
+
+:root {
+  color-scheme: light dark;
+  --color-bg: #ffffff;
+  --color-text: #1a1a1a;
+  --color-link: #0b5cad;
+  --color-focus-outline: #0b5cad;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #121212;
+    --color-text: #f0f0f0;
+    --color-link: #8ab4f8;
+    --color-focus-outline: #8ab4f8;
+  }
+}

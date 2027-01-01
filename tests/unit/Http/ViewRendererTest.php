@@ -660,7 +660,9 @@ final class ViewRendererTest extends TestCase
             'contentTemplate' => 'error.php',
             'contentVariables' => ['message' => 'M', 'content' => '<b>raw</b>'],
         ]);
-        $this->assertFalse(str_contains($output, '<script>'), 'layout must never echo a raw content variable');
+        $this->assertSame(1, substr_count($output, '<script'), 'only the deferred local asset script may exist');
+        $this->assertTrue(str_contains($output, '<script src="/assets/app.js" defer></script>'));
+        $this->assertFalse(str_contains($output, 'alert(1)'), 'the raw content payload must never be echoed');
         $this->assertFalse(str_contains($output, '<b>raw</b>'), 'content variables reach only the content template');
         $this->assertTrue(str_contains($output, '<p>M</p>'));
     }
@@ -861,6 +863,39 @@ final class ViewRendererTest extends TestCase
         $this->assertTrue(str_contains($errorEn, '<h1>Page not found</h1>'));
         $this->assertTrue(str_contains($errorEn, 'The requested page does not exist or has been moved.'));
         $this->assertSame(PHP_SESSION_NONE, session_status(), 'rendering must not require a session');
+    }
+
+    public function testSliderFieldExposesMatchingDataSliderHooksWithoutInlineHandlers(): void
+    {
+        // Slice 3C2: matching progressive-enhancement hooks on the partial,
+        // referenced by the deferred local app.js — with every prior contract
+        // (label, exact number, escaping, locale, distinct names) intact.
+        $renderer = $this->renderer($this->templatesRoot());
+        $output = $renderer->render('partials/slider-field.php', $this->sliderVariables());
+
+        $this->assertSame(1, substr_count($output, 'data-slider-field'));
+        $this->assertSame(1, substr_count($output, 'data-slider-range'));
+        $this->assertSame(1, substr_count($output, 'data-slider-number'));
+        $this->assertSame(1, preg_match('/<div class="slider-field" data-slider-field>/', $output));
+        $this->assertSame(1, preg_match('/<input type="range"[^>]*data-slider-range[^>]*>/', $output));
+        $this->assertSame(1, preg_match('/<input type="number"[^>]*data-slider-number[^>]*>/', $output));
+
+        // The deferred local script references exactly these hooks.
+        $jsPath = $this->projectRoot() . '/public/assets/app.js';
+        $this->assertTrue(is_file($jsPath), 'public/assets/app.js must exist');
+        $js = (string) file_get_contents($jsPath);
+        foreach (['data-slider-field', 'data-slider-range', 'data-slider-number'] as $hook) {
+            $this->assertTrue(str_contains($js, $hook), "app.js must reference {$hook}");
+        }
+
+        // No inline event handlers; native inputs keep their exact contracts.
+        $this->assertSame(0, preg_match('~\son[a-z]+\s*=~i', $output), 'no inline event handlers may be rendered');
+        $this->assertSame(1, substr_count($output, '<input type="range"'));
+        $this->assertSame(1, substr_count($output, '<input type="number"'));
+        $this->assertTrue(str_contains($output, 'name="rate_preview"'));
+        $this->assertTrue(str_contains($output, 'name="rate"'));
+        $this->assertTrue(str_contains($output, 'aria-labelledby="rate-label"'));
+        $this->assertTrue(str_contains($output, 'for="rate-number"'));
     }
 
     private function renderer(string $root): ViewRenderer

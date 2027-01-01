@@ -1,0 +1,124 @@
+/* OpenWealth local layout rules (M2 Task 3 slice 3C2) — mobile-first.
+ * Static local file: its existence is not real-browser evidence (the
+ * controller-led 3D manual activity is separate). No external imports, no
+ * inline styles, no third-party resources, no cards or decoration, and no
+ * animation (a reduced-motion guard below covers any future transition). */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 1rem;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+main {
+  display: block;
+  max-width: 40rem;
+  margin: 0 auto;
+}
+
+h1 {
+  font-size: 1.5rem;
+  line-height: 1.25;
+  margin: 0 0 1rem;
+}
+
+a {
+  color: var(--color-link);
+}
+
+/* Skip link: off-screen until keyboard focus, then clearly visible. */
+a[href="#main-content"] {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  padding: 0.5rem 1rem;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-weight: 700;
+  z-index: 10;
+}
+
+a[href="#main-content"]:focus-visible {
+  left: 0;
+  outline: 3px solid var(--color-focus-outline);
+  outline-offset: 2px;
+}
+
+/* Visible keyboard focus for every interactive element. */
+:focus-visible {
+  outline: 3px solid var(--color-focus-outline);
+  outline-offset: 2px;
+}
+
+/* Slider field: simple semantic layout, no cards, no decoration. */
+.slider-field {
+  margin: 1rem 0;
+}
+
+.slider-field label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+.slider-field input[type="range"] {
+  width: 100%;
+}
+
+.slider-field input[type="number"] {
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.25rem;
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-text);
+}
+
+/* Min-width enhancement: roomier layout and a side-by-side slider pair. */
+@media (min-width: 40rem) {
+  body {
+    padding: 2rem;
+  }
+
+  h1 {
+    font-size: 2rem;
+  }
+
+  .slider-field {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    align-items: end;
+  }
+
+  .slider-field label {
+    grid-column: 1 / -1;
+  }
+
+  .slider-field input[type="number"] {
+    margin-top: 0;
+  }
+}
+
+/* No animation or transition is used today; this guard ensures any future
+ * one respects the user's reduced-motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

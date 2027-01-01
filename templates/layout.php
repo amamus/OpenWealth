@@ -13,8 +13,9 @@ declare(strict_types=1);
  * are contained exactly like top-level ones (fixed message, buffer cleanup,
  * previous error handler restored). Primary navigation lives in the content
  * partial where navigation exists (page.php) with its own translation-backed
- * label; asset links are deliberately 3C2. No inline styles, no scripts, no
- * third-party URLs.
+ * label. Local root-relative assets are linked from the head (slice 3C2):
+ * theme.css values, app.css mobile-first rules and the deferred progressive
+ * app.js — no inline styles, no inline scripts, no third-party URLs.
  *
  * Contract violations (missing or wrong-typed variables) fail closed into the
  * fixed containment message "template rendering failed".
@@ -42,6 +43,9 @@ $lang = isset($locale) && is_string($locale) && $locale !== '' ? $locale : $this
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= $this->escape($title) ?></title>
+<link rel="stylesheet" href="/assets/theme.css">
+<link rel="stylesheet" href="/assets/app.css">
+<script src="/assets/app.js" defer></script>
 </head>
 <body>
 <a href="#main-content"><?= $this->escape($this->trans('navigation.skip_to_content')) ?></a>
