@@ -10,10 +10,15 @@ namespace OpenWealth\Infrastructure\Session;
  * absolute expiry, bounded cleanup).
  *
  * fromArray() validates all scalar values and throws InvalidArgumentException
- * on anything invalid. apply() re-validates the storage location and throws
- * RuntimeException BEFORE session_start() when the configuration is unsafe
- * (missing, not a directory, symlink, world-writable, unwritable, or inside
- * the public web root). There is no silent fallback to any other location.
+ * on anything invalid. Cookie invariants are strict and have NO weakened
+ * exception: Secure, HttpOnly and SameSite=Strict are required unconditionally
+ * (no development exception has been owner-approved). apply() re-validates the
+ * storage location and throws RuntimeException BEFORE session_start() when the
+ * configuration is unsafe: missing, not a directory, symlinked (final component
+ * or parent), not owned by the runtime user, not exactly mode 0700, not
+ * writable, inside the public web root, or when the native save handler is not
+ * the files handler. Native GC is disabled because cleanup is application-owned
+ * and deterministic. There is no silent fallback to any other location.
  *
  * Missing keys fall back to the documented technical defaults below; these
  * are abuse-prevention defaults, not financial-policy advice.
@@ -24,7 +29,7 @@ final class SessionConfig
     private const DEFAULT_IDLE_SECONDS = 1800;
     private const DEFAULT_ABSOLUTE_SECONDS = 28800;
     private const DEFAULT_CLEANUP_BATCH = 100;
-    private const ALLOWED_SAMESITE = ['Strict', 'Lax', 'None'];
+    private const REQUIRED_DIRECTORY_MODE = 0700;
 
     private function __construct(
         private readonly string $storagePath,
@@ -66,15 +71,18 @@ final class SessionConfig
         }
         $cleanupBatch = self::positiveInt($section['cleanup_batch'] ?? self::DEFAULT_CLEANUP_BATCH, 'session.cleanup_batch');
 
-        $cookieSecure = self::boolValue($section['cookie_secure'] ?? true, 'session.cookie_secure');
-        $cookieHttponly = self::boolValue($section['cookie_httponly'] ?? true, 'session.cookie_httponly');
+        $cookieSecure = $section['cookie_secure'] ?? true;
+        if ($cookieSecure !== true) {
+            throw new \InvalidArgumentException('session.cookie_secure must be true; weakened cookie flags are not permitted');
+        }
+        $cookieHttponly = $section['cookie_httponly'] ?? true;
+        if ($cookieHttponly !== true) {
+            throw new \InvalidArgumentException('session.cookie_httponly must be true; weakened cookie flags are not permitted');
+        }
 
         $cookieSamesite = $section['cookie_samesite'] ?? 'Strict';
-        if (!is_string($cookieSamesite) || !in_array($cookieSamesite, self::ALLOWED_SAMESITE, true)) {
-            throw new \InvalidArgumentException('session.cookie_samesite must be one of: ' . implode(', ', self::ALLOWED_SAMESITE));
-        }
-        if ($cookieSamesite === 'None' && !$cookieSecure) {
-            throw new \InvalidArgumentException('session.cookie_samesite=None requires session.cookie_secure=true');
+        if ($cookieSamesite !== 'Strict') {
+            throw new \InvalidArgumentException('session.cookie_samesite must be Strict; weakened cookie flags are not permitted');
         }
 
         return new self(
@@ -101,6 +109,12 @@ final class SessionConfig
             throw new \LogicException('SessionConfig::apply() requires that no session is active yet');
         }
 
+        // The owner-approved store is the native files handler only; any other
+        // handler could write session state outside the approved store.
+        if (ini_get('session.save_handler') !== 'files') {
+            throw new \RuntimeException('the native files session save handler is required; failing closed');
+        }
+
         ini_set('session.save_path', $this->storagePath);
         ini_set('session.use_cookies', '1');
         ini_set('session.use_only_cookies', '1');
@@ -108,10 +122,16 @@ final class SessionConfig
         ini_set('session.use_trans_sid', '0');
         ini_set('session.cookie_lifetime', '0');
         ini_set('session.cookie_path', '/');
+        // Validated unconditionally to true/true/Strict in fromArray().
         ini_set('session.cookie_secure', $this->cookieSecure ? '1' : '0');
         ini_set('session.cookie_httponly', $this->cookieHttponly ? '1' : '0');
         ini_set('session.cookie_samesite', $this->cookieSamesite);
-        // Align the native garbage collector with the absolute lifetime.
+        // Cleanup is application-owned and deterministic (SessionMiddleware),
+        // so the native garbage collector must never delete files during
+        // session_start() outside the configured batch bound.
+        ini_set('session.gc_probability', '0');
+        ini_set('session.gc_divisor', '1');
+        // Align the native lifetime setting with the absolute lifetime.
         ini_set('session.gc_maxlifetime', (string)$this->absoluteSeconds);
 
         if (!session_start()) {
@@ -153,8 +173,10 @@ final class SessionConfig
             throw new \RuntimeException('session public root cannot be verified; failing closed');
         }
 
-        if (is_link($this->storagePath)) {
-            throw new \RuntimeException('session storage path must not be a symlink; failing closed');
+        // Symlink-safe: neither the storage directory nor its parent may be a
+        // symlink, so the write target cannot be redirected after validation.
+        if (is_link($this->storagePath) || is_link(dirname($this->storagePath))) {
+            throw new \RuntimeException('session storage path and its parent must not be symlinks; failing closed');
         }
 
         $storage = realpath($this->storagePath);
@@ -168,8 +190,12 @@ final class SessionConfig
             throw new \RuntimeException('session storage must be outside the public web root; failing closed');
         }
         $perms = fileperms($storage);
-        if ($perms !== false && ($perms & 0002) !== 0) {
-            throw new \RuntimeException('session storage must not be world-writable; failing closed');
+        if ($perms === false || ($perms & 0777) !== self::REQUIRED_DIRECTORY_MODE) {
+            throw new \RuntimeException('session storage directory mode must be exactly 0700 (owner-only); failing closed');
+        }
+        $runtimeUid = function_exists('posix_getuid') ? posix_getuid() : getmyuid();
+        if (fileowner($storage) !== $runtimeUid) {
+            throw new \RuntimeException('session storage must be owned by the runtime user; failing closed');
         }
         if (!is_writable($storage)) {
             throw new \RuntimeException('session storage must be writable; failing closed');
@@ -180,14 +206,6 @@ final class SessionConfig
     {
         if (!is_int($value) || $value <= 0) {
             throw new \InvalidArgumentException("{$key} must be a positive integer");
-        }
-        return $value;
-    }
-
-    private static function boolValue(mixed $value, string $key): bool
-    {
-        if (!is_bool($value)) {
-            throw new \InvalidArgumentException("{$key} must be a boolean");
         }
         return $value;
     }

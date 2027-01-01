@@ -14,14 +14,26 @@ use OpenWealth\Infrastructure\Session\SessionConfig;
  * the logout flow. Runs after SessionConfig::apply() and before CSRF.
  *
  * Expiry is enforced logically on use via timestamps stored in the session
- * itself; file cleanup is a conservative hygiene pass that only removes
- * files untouched for longer than the absolute lifetime, skips files locked
- * by in-flight requests, never touches the current session's own file, and
- * examines/removes at most SessionConfig::cleanupBatch() expired files per
- * call.
+ * itself; the boundary is inclusive (exactly idle/absolute seconds of
+ * inactivity expires). Corrupt or legacy state (non-integer or missing
+ * timestamps alongside other data) is discarded entirely and the id
+ * regenerated — it is never stamped fresh while preserving old data.
+ *
+ * File cleanup is a deterministic, application-owned hygiene pass (native GC
+ * is disabled by SessionConfig): it streams the store with a DirectoryIterator
+ * (constant memory), never touches the current session's own file, skips files
+ * locked by in-flight requests, removes only files untouched for longer than
+ * the absolute lifetime, and bounds BOTH total examination work
+ * (cleanupBatch * TOTAL_EXAMINATION_MULTIPLIER files per call, fresh files
+ * included) and deletions (cleanupBatch expired files per call).
  */
 final class SessionMiddleware
 {
+    private const TOTAL_EXAMINATION_MULTIPLIER = 10;
+
+    /** @var array{examined: int, removed: int} */
+    private array $lastCleanupStats = ['examined' => 0, 'removed' => 0];
+
     public function __construct(private readonly SessionConfig $config)
     {
     }
@@ -36,17 +48,19 @@ final class SessionMiddleware
         $createdAt = $_SESSION['created_at'] ?? null;
         $lastActivity = $_SESSION['last_activity'] ?? null;
 
-        if (!is_int($createdAt) || !is_int($lastActivity)) {
+        if ($_SESSION === []) {
             // Fresh session: stamp both lifetimes.
             $_SESSION['created_at'] = $now;
             $_SESSION['last_activity'] = $now;
-        } elseif ($now - $createdAt > $this->config->absoluteSeconds() || $now - $lastActivity > $this->config->idleSeconds()) {
-            // Expired: discard all server-side state and regenerate the id so
-            // a stale cookie can never resurrect expired data.
-            $_SESSION = [];
-            session_regenerate_id(true);
-            $_SESSION['created_at'] = $now;
-            $_SESSION['last_activity'] = $now;
+        } elseif (!is_int($createdAt) || !is_int($lastActivity)) {
+            // Corrupt or legacy state: discard everything and regenerate the
+            // id so malformed data can never be preserved under a fresh
+            // lifetime (fail closed).
+            $this->discardAndRegenerate($now);
+        } elseif ($now - $createdAt >= $this->config->absoluteSeconds() || $now - $lastActivity >= $this->config->idleSeconds()) {
+            // Expired (inclusive boundary): discard all server-side state and
+            // regenerate the id so a stale cookie can never resurrect data.
+            $this->discardAndRegenerate($now);
         } else {
             $_SESSION['last_activity'] = $now;
         }
@@ -54,6 +68,17 @@ final class SessionMiddleware
         $this->cleanupExpiredFiles($now);
 
         return $next($request);
+    }
+
+    /**
+     * Telemetry for the last cleanup pass (operations monitoring and tests;
+     * contains counts only, never session content).
+     *
+     * @return array{examined: int, removed: int}
+     */
+    public function lastCleanupStats(): array
+    {
+        return $this->lastCleanupStats;
     }
 
     /**
@@ -82,37 +107,52 @@ final class SessionMiddleware
         session_destroy();
     }
 
+    private function discardAndRegenerate(int $now): void
+    {
+        $_SESSION = [];
+        session_regenerate_id(true);
+        $_SESSION['created_at'] = $now;
+        $_SESSION['last_activity'] = $now;
+    }
+
     private function cleanupExpiredFiles(int $now): void
     {
         $storagePath = rtrim($this->config->storagePath(), '/\\');
         $threshold = $now - $this->config->absoluteSeconds();
-        $batch = $this->config->cleanupBatch();
+        $deletionCap = $this->config->cleanupBatch();
+        $examinationCap = $deletionCap * self::TOTAL_EXAMINATION_MULTIPLIER;
         $ownFile = 'sess_' . session_id();
 
-        $entries = @scandir($storagePath);
-        if ($entries === false) {
+        $examined = 0;
+        $removed = 0;
+        try {
+            $iterator = new \DirectoryIterator($storagePath);
+        } catch (\UnexpectedValueException) {
+            $this->lastCleanupStats = ['examined' => 0, 'removed' => 0];
             return;
         }
 
-        $examined = 0;
-        foreach ($entries as $entry) {
-            if (!str_starts_with($entry, 'sess_') || $entry === $ownFile) {
+        foreach ($iterator as $entry) {
+            if ($entry->isDot()) {
                 continue;
             }
-            $file = $storagePath . '/' . $entry;
-            if (!is_file($file)) {
+            $name = $entry->getFilename();
+            if (!str_starts_with($name, 'sess_') || $name === $ownFile) {
+                continue; // own file is never examined or touched
+            }
+            if (!$entry->isFile()) {
                 continue;
             }
+            if ($examined >= $examinationCap || $removed >= $deletionCap) {
+                break; // both total examination work and deletions are bounded
+            }
+            $examined++;
+            $file = $entry->getPathname();
             clearstatcache(true, $file);
             $mtime = @filemtime($file);
             if ($mtime === false || $mtime >= $threshold) {
-                // Not expired: does not consume the bounded batch budget.
-                continue;
+                continue; // fresh file: examined but never removed
             }
-            if ($examined >= $batch) {
-                break;
-            }
-            $examined++;
             $handle = @fopen($file, 'r');
             if ($handle === false) {
                 continue;
@@ -126,9 +166,12 @@ final class SessionMiddleware
             $mtime = @filemtime($file);
             if ($mtime !== false && $mtime < $threshold) {
                 @unlink($file);
+                $removed++;
             }
             flock($handle, LOCK_UN);
             fclose($handle);
         }
+
+        $this->lastCleanupStats = ['examined' => $examined, 'removed' => $removed];
     }
 }

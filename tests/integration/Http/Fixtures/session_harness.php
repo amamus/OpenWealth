@@ -19,9 +19,13 @@ declare(strict_types=1);
  *   config        full application config array (with a 'session' section)
  *   session_id    cookie-jar session id to adopt before start, or null
  *   action        'apply_only' | 'handle' | 'destroy'
- *   poke          assoc array written into $_SESSION before handle()
+ *   poke          assoc array written into $_SESSION before handle(); a value
+ *                 of {"$now_minus": N} resolves to time()-N inside the child
  *   marker        string written into $_SESSION['marker'] after handle()
  *   request       ['method' =>, 'uri' =>, 'remote_addr' =>]
+ *   hostile_gc    set gc_probability=1/gc_divisor=1 before apply() (inherited
+ *                 hostile php.ini simulation)
+ *   dummy_handler register a non-files save handler before apply()
  *
  * Output: single JSON object on stdout. No output may be produced before
  * the session operations (CLI would refuse session_start() afterwards),
@@ -30,6 +34,24 @@ declare(strict_types=1);
 
 ini_set('display_errors', 'stderr');
 error_reporting(E_ALL);
+
+/**
+ * Non-files save handler used to prove SessionConfig fails closed before
+ * session_start() when the native files handler is not configured.
+ */
+class FixRound1DummySessionHandler implements \SessionHandlerInterface
+{
+    public static int $writes = 0;
+
+    public function open(string $path, string $name): bool { return true; }
+    public function close(): bool { return true; }
+    public function read(string $id): string|false { return ''; }
+    public function write(string $id, string $data): bool { self::$writes++; return true; }
+    public function destroy(string $id): bool { return true; }
+    public function gc(int $max_lifetime): int|false { return 0; }
+    public function create_sid(): string { return bin2hex(random_bytes(16)); }
+    public function validateId(string $id): bool { return true; }
+}
 
 $jobFile = $argv[1] ?? '';
 $repoRoot = $argv[2] ?? '';
@@ -59,6 +81,9 @@ $out = [
     ],
     'request_seen' => null,
     'response' => null,
+    'gc_probability' => null,
+    'dummy_writes' => 0,
+    'cleanup' => null,
 ];
 
 $required = [
@@ -90,6 +115,17 @@ try {
         session_id($job['session_id']);
     }
 
+    if (!empty($job['hostile_gc'])) {
+        // Simulate an inherited hostile php.ini: native GC would run on every
+        // session_start() unless the application disables it.
+        ini_set('session.gc_probability', '1');
+        ini_set('session.gc_divisor', '1');
+    }
+    if (!empty($job['dummy_handler'])) {
+        // Simulate a host that registered a non-files save handler.
+        session_set_save_handler(new FixRound1DummySessionHandler(), true);
+    }
+
     try {
         $config = OpenWealth\Infrastructure\Session\SessionConfig::fromArray(
             $job['config'],
@@ -116,6 +152,11 @@ try {
             } else {
                 if (isset($job['poke']) && is_array($job['poke'])) {
                     foreach ($job['poke'] as $key => $value) {
+                        if (is_array($value) && isset($value['$now_minus'])) {
+                            // Resolved against the CHILD clock so boundary
+                            // assertions are deterministic.
+                            $value = time() - (int)$value['$now_minus'];
+                        }
                         $_SESSION[$key] = $value;
                     }
                 }
@@ -140,6 +181,7 @@ try {
                 );
                 $out['request_seen'] = $seen;
                 $out['response'] = ['status' => $response->status(), 'body' => $response->body()];
+                $out['cleanup'] = $middleware->lastCleanupStats();
                 if (isset($job['marker']) && is_string($job['marker']) && session_status() === PHP_SESSION_ACTIVE) {
                     // Simulate controller work during the request.
                     $_SESSION['marker'] = $job['marker'];
@@ -156,6 +198,8 @@ try {
     $out['session_data'] = $_SESSION ?? [];
     $out['module'] = session_module_name();
     $out['save_path'] = ini_get('session.save_path');
+    $out['gc_probability'] = ini_get('session.gc_probability');
+    $out['dummy_writes'] = FixRound1DummySessionHandler::$writes;
     $out['cookie_params'] = session_get_cookie_params();
     $out['ini'] = [
         'use_strict_mode' => ini_get('session.use_strict_mode'),

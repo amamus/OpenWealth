@@ -65,6 +65,7 @@ final class SessionBoundaryTest extends TestCase
             $this->assertSame(PHP_SESSION_NONE, $out['session_status'], 'no session may start for non-directory storage');
 
             // Invalid scalar values are rejected by fromArray before any start.
+            // Weakened cookie flags have NO owner-approved exception (fix round 1).
             $base = $this->validConfig($storage);
             $cases = [
                 'idle_seconds zero' => ['idle_seconds' => 0],
@@ -74,7 +75,10 @@ final class SessionBoundaryTest extends TestCase
                 'absolute wrong type' => ['absolute_seconds' => 28800.5],
                 'cleanup_batch zero' => ['cleanup_batch' => 0],
                 'samesite invalid' => ['cookie_samesite' => 'Bogus'],
-                'samesite None without Secure' => ['cookie_samesite' => 'None', 'cookie_secure' => false],
+                'samesite Lax weakened' => ['cookie_samesite' => 'Lax'],
+                'samesite None weakened' => ['cookie_samesite' => 'None'],
+                'cookie_secure false weakened' => ['cookie_secure' => false],
+                'cookie_httponly false weakened' => ['cookie_httponly' => false],
                 'storage_path empty' => ['storage_path' => ''],
             ];
             foreach ($cases as $label => $override) {
@@ -305,6 +309,225 @@ final class SessionBoundaryTest extends TestCase
                     'unexpected non-session file in the approved store: ' . basename($file)
                 );
             }
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    public function testNonPrivateDirectoryModesAndSymlinkedPathsAreRejected(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        try {
+            // Group/other permission bits are not private: 0755 lets other local
+            // users list session ids, 0770 lets group users replace files.
+            foreach ([0755, 0770, 0777] as $mode) {
+                chmod($storage, $mode);
+                clearstatcache();
+                $out = $this->runHarness($this->job($root, $this->validConfig($storage), ['action' => 'apply_only']));
+                $this->assertTrue($out['threw'] !== null, sprintf('mode %o must be rejected', $mode));
+                $this->assertSame(PHP_SESSION_NONE, $out['session_status'], sprintf('no session may start for mode %o', $mode));
+                $this->assertSame([], $this->sessionFiles($root), sprintf('no session files for mode %o', $mode));
+            }
+            chmod($storage, 0700);
+            clearstatcache();
+
+            // A symlinked storage directory must be rejected.
+            $realDir = $root . '/storage/real';
+            mkdir($realDir, 0700, true);
+            $linkDir = $root . '/storage/link';
+            symlink($realDir, $linkDir);
+            $out = $this->runHarness($this->job($root, $this->validConfig($linkDir), ['action' => 'apply_only']));
+            $this->assertTrue($out['threw'] !== null, 'symlinked storage directory must be rejected');
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status']);
+
+            // A symlinked PARENT directory must be rejected as well.
+            $realParent = $root . '/realparent';
+            mkdir($realParent . '/sessions', 0700, true);
+            $linkParent = $root . '/linkparent';
+            symlink($realParent, $linkParent);
+            $out = $this->runHarness($this->job($root, $this->validConfig($linkParent . '/sessions'), ['action' => 'apply_only']));
+            $this->assertTrue($out['threw'] !== null, 'symlinked parent directory must be rejected');
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status']);
+        } finally {
+            @chmod($storage, 0700);
+            $this->removeTree($root);
+        }
+    }
+
+    public function testNativeFilesHandlerIsRequiredBeforeStartup(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        try {
+            // A host that registered a non-files save handler must fail closed
+            // BEFORE session_start(): the dummy handler must never write.
+            $out = $this->runHarness($this->job($root, $this->validConfig($storage), [
+                'action' => 'apply_only',
+                'dummy_handler' => true,
+            ]));
+            $this->assertTrue($out['threw'] !== null, 'non-files save handler must be rejected: ' . json_encode($out));
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status'], 'no session may start with a non-files handler');
+            $this->assertSame(0, $out['dummy_writes'], 'the non-files handler must never write session state');
+            $this->assertSame([], $this->sessionFiles($root), 'no session files may be created');
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    public function testNativeGcIsDisabledAndCleanupIsDeterministic(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            $now = time();
+            $old = $now - self::ABSOLUTE_SECONDS - 3600;
+            for ($i = 0; $i < 250; $i++) {
+                $file = $storage . '/sess_0expired' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
+                file_put_contents($file, 'expired');
+                touch($file, $old);
+            }
+            for ($i = 0; $i < 3; $i++) {
+                $file = $storage . '/sess_9fresh' . $i;
+                file_put_contents($file, 'fresh');
+                touch($file, $now);
+            }
+            clearstatcache();
+
+            // Hostile inherited GC settings (probability 1, divisor 1) must be
+            // overridden by apply(); cleanup stays exactly batch-bounded. The
+            // deletion count and remaining files are deterministic; the
+            // examined count is order-dependent (the deletion cap can bind
+            // first) and is proven exactly in testCleanupBoundsTotalExaminationWork.
+            $jar = null;
+            $expectedRemaining = [150, 50, 0];
+            $expectedRemoved = [100, 100, 50];
+            foreach ([1, 2, 3] as $run) {
+                $job = $this->job($root, $config, ['hostile_gc' => true]);
+                if ($jar !== null) {
+                    $job['session_id'] = $jar; // same jar: no extra session files accumulate
+                }
+                $out = $this->runHarness($job);
+                $this->assertNull($out['threw'], "run {$run} must not throw: " . json_encode($out['threw']));
+                $this->assertSame('0', $out['gc_probability'], 'apply() must disable native GC');
+                $jar = $out['session_id'];
+                $remaining = count(glob($storage . '/sess_0expired*') ?: []);
+                $this->assertSame($expectedRemaining[$run - 1], $remaining, "run {$run}: expired files remaining");
+                $this->assertSame(3, count(glob($storage . '/sess_9fresh*') ?: []), "run {$run}: fresh files survive");
+                $stats = $out['cleanup'] ?? null;
+                $this->assertSame($expectedRemoved[$run - 1], $stats['removed'] ?? null, "run {$run}: exactly the bounded batch removed (native GC would have deleted all 250 at start)");
+                $this->assertTrue(($stats['examined'] ?? 0) >= ($stats['removed'] ?? 0), "run {$run}: examined covers removed");
+                // Native handler creates session files with owner-only mode.
+                $ownFile = $storage . '/sess_' . $jar;
+                $this->assertTrue(is_file($ownFile));
+                $this->assertSame(0600, fileperms($ownFile) & 0777, 'session files must be created 0600');
+            }
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
+    public function testCleanupBoundsTotalExaminationWork(): void
+    {
+        $root = $this->makeProjectRoot();
+        $root2 = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $storage2 = $root2 . '/storage/sessions';
+        try {
+            // Scenario 1: all files expired, batch 10 (examination cap 100,
+            // deletion cap 10). The deletion cap binds first: exactly 10
+            // examined, 10 removed, 190 remain. Names avoid the hex session-id
+            // charset so globs cannot collide with the real session file.
+            $config = $this->validConfig($storage);
+            $config['session']['cleanup_batch'] = 10;
+            $now = time();
+            $old = $now - self::ABSOLUTE_SECONDS - 3600;
+            for ($i = 0; $i < 200; $i++) {
+                $file = $storage . '/sess_x' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
+                file_put_contents($file, 'expired');
+                touch($file, $old);
+            }
+            clearstatcache();
+            $out = $this->runHarness($this->job($root, $config));
+            $this->assertNull($out['threw']);
+            $this->assertSame(['examined' => 10, 'removed' => 10], $out['cleanup'] ?? null, 'deletion cap binds at batch size');
+            $this->assertSame(190, count(glob($storage . '/sess_x*') ?: []));
+
+            // Scenario 2: mostly FRESH files (which never increment the
+            // deletion counter) plus a few expired ones. The TOTAL examination
+            // cap (10x batch = 100) must bind: exactly 100 files examined even
+            // though 155 candidates exist. The deletion cap (10) can never bind
+            // here because only 5 expired files exist.
+            $config2 = $this->validConfig($storage2);
+            $config2['session']['cleanup_batch'] = 10;
+            for ($i = 0; $i < 150; $i++) {
+                file_put_contents($storage2 . '/sess_zf' . str_pad((string)$i, 4, '0', STR_PAD_LEFT), 'fresh');
+            }
+            for ($i = 0; $i < 5; $i++) {
+                $file = $storage2 . '/sess_qe' . str_pad((string)$i, 4, '0', STR_PAD_LEFT);
+                file_put_contents($file, 'expired');
+                touch($file, $old);
+            }
+            clearstatcache();
+            $out2 = $this->runHarness($this->job($root2, $config2));
+            $this->assertNull($out2['threw']);
+            $stats = $out2['cleanup'] ?? null;
+            $this->assertSame(100, $stats['examined'] ?? null, 'total examination work must be capped at 10x batch');
+            $this->assertTrue(($stats['removed'] ?? 99) <= 5, 'at most the 5 expired files can be removed');
+            $this->assertSame(150, count(glob($storage2 . '/sess_zf*') ?: []), 'fresh files always survive');
+        } finally {
+            $this->removeTree($root);
+            $this->removeTree($root2);
+        }
+    }
+
+    public function testMalformedSessionStateIsDiscardedAndExpiryBoundaryIsInclusive(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            // Corrupt/legacy state (non-integer timestamp) with other data
+            // present must be discarded entirely and the id regenerated —
+            // not stamped fresh while preserving the old data (fix round 1,
+            // Minor 1, fixed and declared in the fix report).
+            $a = $this->runHarness($this->job($root, $config, ['marker' => 'CORRUPT-MARKER']));
+            $this->assertNull($a['threw']);
+            $jarA = $a['session_id'];
+            $b = $this->runHarness($this->job($root, $config, [
+                'session_id' => $jarA,
+                'poke' => ['created_at' => 'not-an-integer'],
+            ]));
+            $this->assertNull($b['threw']);
+            $this->assertFalse(isset($b['session_data']['marker']), 'corrupt session state must be discarded');
+            $this->assertTrue($b['session_id'] !== $jarA, 'corrupt state must regenerate the id');
+            $this->assertFalse(is_file($storage . '/sess_' . $jarA), 'corrupt session file must be deleted');
+
+            // Expiry boundary is inclusive: exactly idle_seconds of inactivity
+            // expires the session (>= semantics, verified against the child
+            // clock via relative pokes so the assertion is deterministic).
+            $c = $this->runHarness($this->job($root, $config, ['marker' => 'BOUNDARY-MARKER']));
+            $this->assertNull($c['threw']);
+            $jarC = $c['session_id'];
+            $d = $this->runHarness($this->job($root, $config, [
+                'session_id' => $jarC,
+                'poke' => ['last_activity' => ['$now_minus' => self::IDLE_SECONDS]],
+            ]));
+            $this->assertNull($d['threw']);
+            $this->assertFalse(isset($d['session_data']['marker']), 'exactly idle_seconds of inactivity must expire the session');
+            $this->assertTrue($d['session_id'] !== $jarC, 'boundary expiry must regenerate the id');
+
+            // Control: comfortably inside the idle window keeps data and id.
+            $e = $this->runHarness($this->job($root, $config, ['marker' => 'INSIDE-MARKER']));
+            $jarE = $e['session_id'];
+            $f = $this->runHarness($this->job($root, $config, [
+                'session_id' => $jarE,
+                'poke' => ['last_activity' => ['$now_minus' => self::IDLE_SECONDS - 60]],
+            ]));
+            $this->assertNull($f['threw']);
+            $this->assertSame($jarE, $f['session_id'], 'inside the idle window the id must be kept');
+            $this->assertSame('INSIDE-MARKER', $f['session_data']['marker'] ?? null);
         } finally {
             $this->removeTree($root);
         }
