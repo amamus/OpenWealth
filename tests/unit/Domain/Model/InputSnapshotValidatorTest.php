@@ -127,6 +127,21 @@ final class InputSnapshotValidatorTest extends TestCase
             'validation.household.income_sources.monthly_amount_cents.invalid_type'
         );
 
+        $malformedLocale = CanonicalSnapshotFixtures::validData();
+        $malformedLocale['household']['incomeSources'][0]['monthlyAmountCents'] = [
+            'value' => '1.234,56',
+            'provenance' => 'estimated',
+        ];
+        $this->assertSingleIssue(
+            $this->validator()->validate($malformedLocale),
+            'household.incomeSources[0].monthlyAmountCents',
+            'validation.household.income_sources.monthly_amount_cents.invalid_type'
+        );
+        $this->assertThrows(
+            static fn (): InputSnapshot => InputSnapshot::fromArray($malformedLocale),
+            \InvalidArgumentException::class
+        );
+
         $overflow = CanonicalSnapshotFixtures::validData();
         $overflow['household']['incomeSources'][0]['monthlyAmountCents'] = [
             'value' => MonetaryMath::MAX_CENTS + 1,

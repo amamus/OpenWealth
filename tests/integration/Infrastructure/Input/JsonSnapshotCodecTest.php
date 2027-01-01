@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Tests\Integration\Infrastructure\Input;
 
+use OpenWealth\Domain\Finance\MonetaryMath;
 use OpenWealth\Domain\Model\InputLimits;
 use OpenWealth\Domain\Model\InputSnapshot;
 use OpenWealth\Domain\Model\InputSnapshotValidator;
@@ -46,21 +47,18 @@ final class JsonSnapshotCodecTest extends TestCase
     {
         $codec = new JsonSnapshotCodec();
         $data = CanonicalSnapshotFixtures::validData();
-        $json = str_replace(
-            [
-                '"recognitionFactor":{"value":1.0',
-                '"expectedRentalGrowth":{"value":0.0',
-                '"annualFeeRate":{"value":0.0',
-                '"landAreaSquareMetres":{"value":500.0',
-            ],
-            [
-                '"recognitionFactor":{"value":1',
-                '"expectedRentalGrowth":{"value":0',
-                '"annualFeeRate":{"value":0',
-                '"landAreaSquareMetres":{"value":500',
-            ],
-            $codec->encode($data)
-        );
+        $json = $codec->encode($data);
+        $cases = [
+            ['"recognitionFactor":{"value":1.0', '"recognitionFactor":{"value":1', 2],
+            ['"expectedRentalGrowth":{"value":0.0', '"expectedRentalGrowth":{"value":0', 1],
+            ['"annualFeeRate":{"value":0.0', '"annualFeeRate":{"value":0', 2],
+            ['"landAreaSquareMetres":{"value":500.0', '"landAreaSquareMetres":{"value":500', 2],
+        ];
+        foreach ($cases as [$search, $replace, $expectedReplacements]) {
+            $replacements = 0;
+            $json = str_replace($search, $replace, $json, $replacements);
+            $this->assertSame($expectedReplacements, $replacements);
+        }
 
         $decoded = $codec->decode($json);
 
@@ -95,11 +93,67 @@ final class JsonSnapshotCodecTest extends TestCase
         ];
 
         foreach ($cases as [$search, $replace, $path, $code]) {
-            $decoded = $codec->decode(str_replace($search, $replace, $codec->encode($data)));
+            $replacements = 0;
+            $json = str_replace($search, $replace, $codec->encode($data), $replacements);
+            $this->assertSame(1, $replacements);
+            $decoded = $codec->decode($json);
             $validation = $this->validator()->validate($decoded);
 
             $this->assertSame([
                 ['fieldPath' => $path, 'code' => $code, 'severity' => 'error'],
+            ], $validation->issues());
+            $this->assertThrows(
+                static fn (): InputSnapshot => InputSnapshot::fromArray($decoded),
+                \InvalidArgumentException::class
+            );
+        }
+    }
+
+    public function testJsonMonetaryEnvelopeUsesExactIntegerSemantics(): void
+    {
+        $codec = new JsonSnapshotCodec();
+        $data = CanonicalSnapshotFixtures::validData();
+        $maximum = $data;
+        $maximum['household']['incomeSources'][0]['monthlyAmountCents'] = [
+            'value' => MonetaryMath::MAX_CENTS,
+            'provenance' => 'estimated',
+        ];
+
+        $decodedMaximum = $codec->decode($codec->encode($maximum));
+        $this->assertSame($maximum, $decodedMaximum);
+        $this->assertSame($maximum, InputSnapshot::fromArray($decodedMaximum)->toArray());
+        $maximumValidation = $this->validator()->validate($decodedMaximum);
+        $this->assertTrue($maximumValidation->isValid());
+        $this->assertTrue($maximumValidation->isComplete());
+        $this->assertSame([], $maximumValidation->issues());
+
+        $cases = [
+            [(string) (MonetaryMath::MAX_CENTS + 1), 'out_of_range', false],
+            ['9223372036854775808', 'invalid_type', true],
+        ];
+        foreach ($cases as [$token, $reason, $expectsFloat]) {
+            $replacements = 0;
+            $json = str_replace(
+                '"monthlyAmountCents":{"value":200000',
+                '"monthlyAmountCents":{"value":' . $token,
+                $codec->encode($data),
+                $replacements
+            );
+            $this->assertSame(1, $replacements);
+            $decoded = $codec->decode($json);
+            $value = $decoded['household']['incomeSources'][0]['monthlyAmountCents']['value'];
+            $this->assertSame($expectsFloat, is_float($value));
+            if (!$expectsFloat) {
+                $this->assertTrue(is_int($value));
+            }
+
+            $validation = $this->validator()->validate($decoded);
+            $this->assertSame([
+                [
+                    'fieldPath' => 'household.incomeSources[0].monthlyAmountCents',
+                    'code' => 'validation.household.income_sources.monthly_amount_cents.' . $reason,
+                    'severity' => 'error',
+                ],
             ], $validation->issues());
             $this->assertThrows(
                 static fn (): InputSnapshot => InputSnapshot::fromArray($decoded),

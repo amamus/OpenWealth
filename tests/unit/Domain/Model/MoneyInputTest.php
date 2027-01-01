@@ -79,6 +79,17 @@ final class MoneyInputTest extends TestCase
         );
     }
 
+    public function testCanonicalMoneyRoundTripPreservesTheAcceptedMaximumExactly(): void
+    {
+        $data = ['value' => MonetaryMath::MAX_CENTS, 'provenance' => 'confirmed'];
+
+        $input = MoneyInput::fromArray($data);
+
+        $this->assertSame(MonetaryMath::MAX_CENTS, $input->requireKnownCents());
+        $this->assertSame($data, $input->toArray());
+        $this->assertSame($data, MoneyInput::fromArray($input->toArray())->toArray());
+    }
+
     public function testCanonicalMoneyRoundTripPreservesIntegerZeroAndProvenance(): void
     {
         $input = MoneyInput::fromArray(['value' => 0, 'provenance' => 'estimated']);
