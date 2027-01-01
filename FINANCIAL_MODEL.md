@@ -1,17 +1,21 @@
 # OpenWealth Financial Model
 
-**Status:** Milestone 1 foundation; engine `0.1.1`; input schema `1`.
+**Status:** M1 foundation plus local M2 Task 4 candidate; engine `0.2.0`; input schema `1`.
 **Requirements baseline:** `MasterImplementationPrompt.md` and `docs/superpowers/specs/2026-12-31-openwealth-master-design.md`.
 
 This document describes the calculations that exist in Tasks 2–7 and the rules for
-later modules. It does not claim that the complete monthly planning engine, persistence,
-or later-milestone accounting flows already exist.
+later modules. Engine `0.2.0` adds the local Task 4 acquisition-source derivation
+described in §8. Task 4 is still in progress and has no independent acceptance or
+publication claim. The complete monthly planning engine, persistence, and later-milestone
+accounting flows do not yet exist.
 
 ## 1. Scope and engine versioning
 
 The M1 engine covers mortgage annuity payments and schedules, investment projection,
-inflation adjustment, net-wealth snapshots, and acquisition-cost derivation. The PHP
-domain engine is deterministic, presentation-free, and independent of the database.
+inflation adjustment, net-wealth snapshots, and acquisition-cost derivation. Engine
+`0.2.0` adds canonical itemised/dual-source acquisition derivation without changing
+the M1 formulas. The PHP domain engine is deterministic, presentation-free, and
+independent of the database.
 
 `EngineVersion::VERSION` follows semantic versioning independently of the application:
 
@@ -55,8 +59,9 @@ presented as the original calculation (§56).
 3. Final mortgage payments are capped at balance + interest and clear the balance exactly.
 4. Payout and sale-proceeds checkpoints must use the same canonical rounding primitive
    when those flows are introduced; they are not implemented in M1.
-5. Acquisition price is rounded half-up; costs are the exact budget residual. The
-   reverse budget calculation is rounded half-up.
+5. Aggregate-rate acquisition price is rounded half-up; costs are the exact budget
+   residual. The reverse budget calculation is rounded half-up. Itemised fixed-cent
+   acquisition costs use checked integer addition and require no rounding.
 6. Inflation-adjusted monetary values are rounded half-up to cents. Real return remains
    an unrounded float. Integer net-wealth addition/subtraction needs no rounding.
 
@@ -164,10 +169,32 @@ costs = B - price                 # exact residual; price + costs = B
 budget_from_price = halfUpToCents(X * (1 + c))
 ```
 
-Both input directions are implemented. Deriving costs as the residual makes the forward
-budget identity exact even after rounding. Transaction costs are never included in
-market value. Fixture B also round-trips exactly; no claim is made that independently
-rounded arbitrary inputs must always round-trip without a cent difference.
+Both aggregate-rate input directions are implemented. Deriving costs as the residual
+makes the forward budget identity exact even after rounding. Transaction costs are never
+included in market value. Fixture B also round-trips exactly; no claim is made that
+independently rounded arbitrary inputs must always round-trip without a cent difference.
+
+Engine `0.2.0` adds the canonical `AcquisitionDerivation` service. For itemised fixed
+costs `C` (the checked sum of transfer tax, notary, registry, broker, renovation,
+construction, contingency, and other explicit costs), it uses:
+
+```text
+budget_from_price = MonetaryMath::add(X, C)
+price_from_budget = B - C                 # requires B > C; bounded by construction
+price + costs = total budget              # exact integer-cent identity
+```
+
+Every itemised cost must be known; explicit zero is valid, while unknown cost or source
+information raises `IncompleteInputException` and is never replaced by zero. Dual sources
+are accepted only when exactly consistent; a conflict raises
+`AcquisitionConflictException` and neither source is overwritten. Checked-sum overflow
+raises `OverflowException`.
+
+For the aggregate-rate basis, the service composes `AcquisitionCostCalculator` rather
+than duplicating its formula. Dual aggregate sources use `totalBudgetFromPrice` as the
+consistency check. Derived results record source direction, derived field, cost basis,
+engine version, and input schema version separately from the original inputs. They have
+no market-value field, so acquisition/transaction costs cannot become market value.
 
 ## 9. Independent reference fixtures
 
@@ -196,7 +223,7 @@ The second Python check independently sums discounted instalments at 80 decimal
 digits and compares the PHP quote and every posted field, including near-zero
 rates and values on both sides of a half-cent tie.
 
-## 10. Numerical limits and failure behaviour in 0.1.1
+## 10. Numerical limits and failure behaviour
 
 - Calculators accept integer money from −9,007,199,254,740,991 to
   +9,007,199,254,740,991 cents (±(2^53 − 1)), subject to each field's sign
@@ -219,3 +246,7 @@ rates and values on both sides of a half-cent tie.
 - Monthly investment rounding explains the −5% fixture ending at 950001 cents.
   Signed withdrawals can produce negative balances. M2 must define how
   unavailable funds and deficits are reported before exposing withdrawals.
+- Engine `0.2.0` itemised acquisition sums use `MonetaryMath::add` at every step.
+  Unknown sources/costs are incomplete, dual-source conflicts are explicit, and
+  overflow is never wrapped or silently truncated. Aggregate-rate calculations
+  retain the M1 envelope and failure behavior.

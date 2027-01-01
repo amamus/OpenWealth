@@ -1,0 +1,209 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Unit\Domain\Property;
+
+use OpenWealth\Domain\Finance\MonetaryMath;
+use OpenWealth\Domain\Model\IncompleteInputException;
+use OpenWealth\Domain\Property\Acquisition;
+use OpenWealth\Domain\Property\AcquisitionConflictException;
+use OpenWealth\Domain\Property\AcquisitionCostCalculator;
+use OpenWealth\Domain\Property\AcquisitionDerivation;
+use OpenWealth\Tests\Framework\TestCase;
+
+final class AcquisitionDerivationTest extends TestCase
+{
+    public function testItemisedPriceDerivesExactBudgetCostsAndMetadata(): void
+    {
+        $result = $this->derivation()->derive(Acquisition::fromArray(self::validData()));
+
+        $this->assertSame(80000000, $result->purchasePriceCents);
+        $this->assertSame(84300000, $result->totalBudgetCents);
+        $this->assertSame(4300000, $result->costsCents);
+        $this->assertSame(84300000, $result->purchasePriceCents + $result->costsCents);
+        $this->assertSame([
+            'purchasePriceCents' => 80000000,
+            'totalBudgetCents' => 84300000,
+            'costsCents' => 4300000,
+            'sourceDirection' => 'purchase_price',
+            'derivedField' => 'totalBudgetCents',
+            'costBasis' => 'itemised_fixed_cents',
+            'engineVersion' => '0.2.0',
+            'inputSchemaVersion' => 1,
+        ], $result->toArray());
+        $this->assertFalse(array_key_exists('estimatedMarketValueCents', $result->toArray()));
+    }
+
+    public function testItemisedBudgetDerivesExactPriceWithoutTreatingCostsAsMarketValue(): void
+    {
+        $result = $this->derivation()->derive(Acquisition::fromArray(self::validData([
+            'purchasePriceCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'totalBudgetCents' => ['value' => 84300000, 'provenance' => 'confirmed'],
+            'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
+        ])));
+
+        $this->assertSame(80000000, $result->purchasePriceCents);
+        $this->assertSame(84300000, $result->totalBudgetCents);
+        $this->assertSame(4300000, $result->costsCents);
+        $this->assertSame('purchasePriceCents', $result->derivedField);
+        $this->assertSame('total_budget', $result->sourceDirection);
+    }
+
+    public function testDualItemisedSourcesMustBeExactlyConsistent(): void
+    {
+        $consistent = $this->derivation()->derive(Acquisition::fromArray(self::validData([
+            'totalBudgetCents' => ['value' => 84300000, 'provenance' => 'confirmed'],
+            'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
+        ])));
+
+        $this->assertSame(80000000, $consistent->purchasePriceCents);
+        $this->assertSame(84300000, $consistent->totalBudgetCents);
+        $this->assertNull($consistent->derivedField);
+        $this->assertSame('both', $consistent->sourceDirection);
+
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::validData([
+                'totalBudgetCents' => ['value' => 84300001, 'provenance' => 'confirmed'],
+                'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
+            ]))),
+            AcquisitionConflictException::class
+        );
+    }
+
+    public function testAggregateRateComposesFixtureBInBothDirections(): void
+    {
+        $fromBudget = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+            'purchasePriceCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'totalBudgetCents' => ['value' => 100000000, 'provenance' => 'confirmed'],
+            'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
+        ])));
+        $fromPrice = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+            'purchasePriceCents' => ['value' => 92592593, 'provenance' => 'confirmed'],
+            'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'sourceDirection' => ['value' => 'purchase_price', 'provenance' => 'confirmed'],
+        ])));
+
+        $this->assertSame(92592593, $fromBudget->purchasePriceCents);
+        $this->assertSame(100000000, $fromBudget->totalBudgetCents);
+        $this->assertSame(7407407, $fromBudget->costsCents);
+        $this->assertSame('aggregate_rate', $fromBudget->costBasis);
+        $this->assertSame(92592593, $fromPrice->purchasePriceCents);
+        $this->assertSame(100000000, $fromPrice->totalBudgetCents);
+        $this->assertSame(7407407, $fromPrice->costsCents);
+    }
+
+    public function testZeroAggregateRateIsNotTreatedAsMissing(): void
+    {
+        $result = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+            'purchasePriceCents' => ['value' => 100000000, 'provenance' => 'confirmed'],
+            'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'sourceDirection' => ['value' => 'purchase_price', 'provenance' => 'confirmed'],
+            'transactionCostRate' => ['value' => 0.0, 'provenance' => 'confirmed'],
+        ])));
+
+        $this->assertSame(100000000, $result->purchasePriceCents);
+        $this->assertSame(100000000, $result->totalBudgetCents);
+        $this->assertSame(0, $result->costsCents);
+    }
+
+    public function testDualAggregateSourcesRejectACentConflict(): void
+    {
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+                'purchasePriceCents' => ['value' => 92592593, 'provenance' => 'confirmed'],
+                'totalBudgetCents' => ['value' => 100000001, 'provenance' => 'confirmed'],
+                'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
+            ]))),
+            AcquisitionConflictException::class
+        );
+    }
+
+    public function testUnknownSourceOrCostIsIncompleteInsteadOfZero(): void
+    {
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::validData([
+                'sourceDirection' => ['value' => null, 'provenance' => 'unknown'],
+            ]))),
+            IncompleteInputException::class
+        );
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::validData([
+                'transferTaxCents' => ['value' => null, 'provenance' => 'unknown'],
+            ]))),
+            IncompleteInputException::class
+        );
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::validData([
+                'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
+                'totalBudgetCents' => ['value' => null, 'provenance' => 'unknown'],
+                'sourceDirection' => ['value' => null, 'provenance' => 'unknown'],
+            ]))),
+            IncompleteInputException::class
+        );
+    }
+
+    public function testItemisedCostSumUsesCheckedCentArithmetic(): void
+    {
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::validData([
+                'transferTaxCents' => ['value' => MonetaryMath::MAX_CENTS, 'provenance' => 'estimated'],
+                'notaryCostsCents' => ['value' => MonetaryMath::MAX_CENTS, 'provenance' => 'estimated'],
+            ]))),
+            \OverflowException::class
+        );
+    }
+
+    private function derivation(): AcquisitionDerivation
+    {
+        return new AcquisitionDerivation(new AcquisitionCostCalculator());
+    }
+
+    /** @param array<string, mixed> $overrides
+     *  @return array<string, mixed>
+     */
+    private static function aggregateData(array $overrides = []): array
+    {
+        return self::validData(array_merge([
+            'costBasis' => ['value' => 'aggregate_rate', 'provenance' => 'confirmed'],
+            'transactionCostRate' => ['value' => 0.08, 'provenance' => 'estimated'],
+            'transferTaxCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'notaryCostsCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'landRegistryCostsCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'brokerFeesCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'renovationExpensesCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'constructionCostsCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'contingencyReservesCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'otherAcquisitionCostsCents' => ['value' => null, 'provenance' => 'not_applicable'],
+        ], $overrides));
+    }
+
+    /** @param array<string, mixed> $overrides
+     *  @return array<string, mixed>
+     */
+    private static function validData(array $overrides = []): array
+    {
+        return array_merge([
+            'id' => 'acquisition-1',
+            'acquisitionType' => ['value' => 'existing_property', 'provenance' => 'confirmed'],
+            'acquisitionDate' => ['value' => '2027-06-01', 'provenance' => 'estimated'],
+            'purchasePriceCents' => ['value' => 80000000, 'provenance' => 'confirmed'],
+            'totalBudgetCents' => ['value' => null, 'provenance' => 'not_applicable'],
+            'sourceDirection' => ['value' => 'purchase_price', 'provenance' => 'confirmed'],
+            'costBasis' => ['value' => 'itemised_fixed_cents', 'provenance' => 'confirmed'],
+            'transactionCostRate' => ['value' => null, 'provenance' => 'not_applicable'],
+            'transferTaxCents' => ['value' => 4000000, 'provenance' => 'estimated'],
+            'notaryCostsCents' => ['value' => 200000, 'provenance' => 'estimated'],
+            'landRegistryCostsCents' => ['value' => 100000, 'provenance' => 'estimated'],
+            'brokerFeesCents' => ['value' => 0, 'provenance' => 'confirmed'],
+            'renovationExpensesCents' => ['value' => 0, 'provenance' => 'confirmed'],
+            'constructionCostsCents' => ['value' => 0, 'provenance' => 'confirmed'],
+            'contingencyReservesCents' => ['value' => 0, 'provenance' => 'confirmed'],
+            'otherAcquisitionCostsCents' => ['value' => 0, 'provenance' => 'confirmed'],
+            'availableEquityCents' => ['value' => 20000000, 'provenance' => 'estimated'],
+            'retainedCashReservesCents' => ['value' => 5000000, 'provenance' => 'estimated'],
+            'expectedMonthlyOwnershipCostsCents' => ['value' => 100000, 'provenance' => 'estimated'],
+            'expectedMonthlyMaintenanceCents' => ['value' => 50000, 'provenance' => 'estimated'],
+            'expectedPropertyAppreciation' => ['value' => 0.02, 'provenance' => 'estimated'],
+        ], $overrides);
+    }
+}
