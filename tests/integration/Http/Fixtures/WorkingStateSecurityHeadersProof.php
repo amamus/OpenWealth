@@ -11,9 +11,13 @@ use OpenWealth\Http\Response;
  * securityHeadersPresent from the ACTUAL response with EXACT mandatory
  * values — never loose substring or mere-presence checks:
  *
- *   - Content-Security-Policy must contain the exact directive
- *     "frame-ancestors 'none'" (other configured directives may surround
- *     it; lookalike directive names or a weakened directive do not count);
+ *   - Content-Security-Policy must contain EXACTLY ONE frame-ancestors
+ *     directive (counted by exact directive name followed by whitespace or
+ *     end — lookalikes such as frame-ancestorsx or xframe-ancestors never
+ *     match) and that single trimmed directive must equal exactly
+ *     "frame-ancestors 'none'". Duplicates are rejected in either order
+ *     (CSP3 first-directive-wins would honor an unsafe first occurrence);
+ *     other unrelated configured directives may surround it;
  *   - Referrer-Policy exactly "no-referrer";
  *   - X-Content-Type-Options exactly "nosniff";
  *   - X-Frame-Options exactly "DENY";
@@ -41,13 +45,35 @@ final class WorkingStateSecurityHeadersProof
     public static function present(Response $response, bool $secure): bool
     {
         $headers = $response->headers();
-        $csp = $headers['Content-Security-Policy'] ?? null;
-        $directives = is_string($csp) ? array_map('trim', explode(';', $csp)) : [];
-        return in_array(self::CSP_FRAME_ANCESTORS_DIRECTIVE, $directives, true)
+        return self::cspEnforcesFrameAncestorsNone($headers['Content-Security-Policy'] ?? null)
             && ($headers['Referrer-Policy'] ?? null) === self::REFERRER_POLICY
             && ($headers['X-Content-Type-Options'] ?? null) === self::CONTENT_TYPE_OPTIONS
             && ($headers['X-Frame-Options'] ?? null) === self::FRAME_OPTIONS
             && ($headers['Cache-Control'] ?? null) === self::CACHE_CONTROL
             && (!$secure || ($headers['Strict-Transport-Security'] ?? null) === self::STRICT_TRANSPORT_SECURITY);
+    }
+
+    /**
+     * Exactly one frame-ancestors directive, counted by exact directive name
+     * (the name must be followed by whitespace or end, so lookalikes such as
+     * frame-ancestorsx or xframe-ancestors never match), whose trimmed value
+     * is exactly "frame-ancestors 'none'". Duplicate directives are rejected
+     * in either order: CSP3 first-directive-wins would honor an unsafe first
+     * occurrence, so containment alone is not sufficient (review F-5).
+     */
+    private static function cspEnforcesFrameAncestorsNone(mixed $csp): bool
+    {
+        if (!is_string($csp)) {
+            return false;
+        }
+        $frameAncestorsDirectives = [];
+        foreach (explode(';', $csp) as $directive) {
+            $directive = trim($directive);
+            if (preg_match('/^frame-ancestors(?=\s|$)/', $directive) === 1) {
+                $frameAncestorsDirectives[] = $directive;
+            }
+        }
+        return count($frameAncestorsDirectives) === 1
+            && $frameAncestorsDirectives[0] === self::CSP_FRAME_ANCESTORS_DIRECTIVE;
     }
 }

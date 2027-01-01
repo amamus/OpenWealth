@@ -628,6 +628,46 @@ final class WorkingStateTest extends TestCase
         );
     }
 
+    public function testSecurityHeadersProofRejectsUnsafeFirstDuplicateFrameAncestorsThroughRealKernel(): void
+    {
+        // Review F-5: CSP3 first-directive-wins honors the unsafe first
+        // occurrence; a duplicate frame-ancestors directive must fail even
+        // when a later occurrence is the exact mandatory directive.
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self'; frame-ancestors *; frame-ancestors 'none'"],
+            false,
+            'CSP duplicate frame-ancestors unsafe first'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsSafeFirstDuplicateFrameAncestorsThroughRealKernel(): void
+    {
+        // Duplicates are rejected in EITHER order through the real kernel.
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self'; frame-ancestors 'none'; frame-ancestors *"],
+            false,
+            'CSP duplicate frame-ancestors safe first'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsRepeatedIdenticalFrameAncestorsThroughRealKernel(): void
+    {
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self'; frame-ancestors 'none'; frame-ancestors 'none'"],
+            false,
+            'CSP repeated identical frame-ancestors directives'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsMultipleUnsafeFirstDuplicatesThroughRealKernel(): void
+    {
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "frame-ancestors *; frame-ancestors *; frame-ancestors 'none'"],
+            false,
+            'CSP multiple unsafe-first frame-ancestors duplicates'
+        );
+    }
+
     public function testStrictCookieParametersPrivateStoreAndFixationResistance(): void
     {
         $this->assertStoreApi();

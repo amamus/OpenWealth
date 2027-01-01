@@ -36,6 +36,8 @@ final class WorkingStateSecurityHeadersProofTest extends TestCase
             ['no frame-ancestors directive', "default-src 'self'", false],
             ['only frame-ancestors *', "frame-ancestors *", false],
             ['lookalike directive name', "default-src 'self'; xframe-ancestors 'none'", false],
+            ['lookalike name frame-ancestorsx', "default-src 'self'; frame-ancestorsx 'none'", false],
+            ['bare directive name without value', "default-src 'self'; frame-ancestors", false],
             ['directive weakened with extra source', "default-src 'self'; frame-ancestors 'none' 'self'", false],
             ['exact directive among other directives', "default-src 'self'; frame-ancestors 'none'; img-src 'self'", true],
             ['exact directive without space after semicolon', "default-src 'self';frame-ancestors 'none'", true],
@@ -49,6 +51,51 @@ final class WorkingStateSecurityHeadersProofTest extends TestCase
         $headers = $this->mandatoryHeaders();
         unset($headers['Content-Security-Policy']);
         $this->assertFalse($this->proof($headers, true), 'CSP case: header missing');
+    }
+
+    public function testCspRejectsDuplicateFrameAncestorsUnsafeFirst(): void
+    {
+        // Review F-5: CSP3 first-directive-wins honors the unsafe first
+        // occurrence, so any duplicate frame-ancestors directive must fail
+        // even when one occurrence is the exact mandatory directive.
+        $cases = [
+            ['unsafe first then exact', "default-src 'self'; frame-ancestors *; frame-ancestors 'none'", false],
+            ['multiple unsafe first then exact', "frame-ancestors *; frame-ancestors *; frame-ancestors 'none'", false],
+            ['two unsafe duplicates', "frame-ancestors *; frame-ancestors *", false],
+        ];
+        foreach ($cases as [$label, $csp, $expected]) {
+            $headers = $this->mandatoryHeaders();
+            $headers['Content-Security-Policy'] = $csp;
+            $this->assertSame($expected, $this->proof($headers, true), "CSP duplicate case: {$label}");
+        }
+    }
+
+    public function testCspRejectsDuplicateFrameAncestorsSafeFirst(): void
+    {
+        // Duplicates are rejected in EITHER order, even when the first
+        // occurrence is the exact mandatory directive.
+        $cases = [
+            ['exact first then unsafe', "default-src 'self'; frame-ancestors 'none'; frame-ancestors *", false],
+            ['exact first then exact', "frame-ancestors 'none'; default-src 'self'; frame-ancestors 'none'", false],
+        ];
+        foreach ($cases as [$label, $csp, $expected]) {
+            $headers = $this->mandatoryHeaders();
+            $headers['Content-Security-Policy'] = $csp;
+            $this->assertSame($expected, $this->proof($headers, true), "CSP duplicate case: {$label}");
+        }
+    }
+
+    public function testCspRejectsRepeatedIdenticalFrameAncestorsDirectives(): void
+    {
+        $cases = [
+            ['exact repeated twice', "default-src 'self'; frame-ancestors 'none'; frame-ancestors 'none'", false],
+            ['exact repeated three times', "frame-ancestors 'none'; frame-ancestors 'none'; frame-ancestors 'none'", false],
+        ];
+        foreach ($cases as [$label, $csp, $expected]) {
+            $headers = $this->mandatoryHeaders();
+            $headers['Content-Security-Policy'] = $csp;
+            $this->assertSame($expected, $this->proof($headers, true), "CSP duplicate case: {$label}");
+        }
     }
 
     public function testReferrerPolicyMustBeExactlyNoReferrer(): void
