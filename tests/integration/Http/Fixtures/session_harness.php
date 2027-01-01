@@ -31,6 +31,12 @@ declare(strict_types=1);
  *                 finally block after the action: adverse filesystem
  *                 simulation, e.g. 0500 makes cleanup unlink() fail while
  *                 reads/locks still work
+ *   output_before_handle  echo to stdout AFTER apply() but BEFORE the
+ *                 middleware runs (fix round 3, Minor 4): makes
+ *                 session_regenerate_id() fail with "headers already sent".
+ *                 Pollutes stdout, so combine with result_file.
+ *   result_file   when set, the JSON result is written to this file instead
+ *                 of stdout (for jobs that deliberately pollute stdout)
  *
  * Output: single JSON object on stdout. No output may be produced before
  * the session operations (CLI would refuse session_start() afterwards),
@@ -149,6 +155,13 @@ try {
         throw $e;
     }
 
+    if (!empty($job['output_before_handle'])) {
+        // Fix round 3 (Minor 4): emit output AFTER apply() but BEFORE the
+        // middleware runs, so session_regenerate_id() fails ("headers already
+        // sent") — the adverse trigger for the unchecked-regeneration path.
+        echo "output before handle\n";
+    }
+
     if ($action !== 'apply_only') {
         $middleware = new OpenWealth\Http\Middleware\SessionMiddleware($config);
         // Adverse filesystem simulation (fix round 2): lock the store AFTER
@@ -236,4 +249,11 @@ try {
     $out['session_id'] = session_id();
 }
 
-echo json_encode($out);
+// When the job requested early output (output_before_handle), stdout is
+// deliberately polluted, so the result goes to a result FILE instead
+// (same pattern as session_ini_probe.php).
+if (isset($job['result_file']) && is_string($job['result_file']) && $job['result_file'] !== '') {
+    file_put_contents($job['result_file'], (string)json_encode($out));
+} else {
+    echo json_encode($out);
+}

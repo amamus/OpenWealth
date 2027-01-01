@@ -124,7 +124,12 @@ final class SessionMiddleware
     private function discardAndRegenerate(int $now): void
     {
         $_SESSION = [];
-        session_regenerate_id(true);
+        // Fix round 3 (re-review Minor 4): a failed regeneration must fail
+        // closed — the kernel boundary contains the throw as a decorated 500 —
+        // instead of continuing with a stale session id.
+        if (!session_regenerate_id(true)) {
+            throw new \RuntimeException('session id regeneration failed; failing closed');
+        }
         $_SESSION['created_at'] = $now;
         $_SESSION['last_activity'] = $now;
     }

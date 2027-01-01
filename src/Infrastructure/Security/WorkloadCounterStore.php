@@ -76,6 +76,14 @@ final class WorkloadCounterStore
         if ($windowSeconds <= 0 || $clientLimit <= 0 || $globalLimit <= 0 || $maxClientBuckets <= 0) {
             throw new \InvalidArgumentException('workload counter limits must be positive integers');
         }
+        // Fix round 3 (re-review Minor 3): checked work-cap arithmetic. The
+        // enumeration cap is maxClientBuckets * TOTAL_WORK_MULTIPLIER +
+        // TOTAL_WORK_ALLOWANCE; refuse values whose multiplication would
+        // overflow to float and destroy the integer bound.
+        $maxSafeBuckets = intdiv(PHP_INT_MAX - self::TOTAL_WORK_ALLOWANCE, self::TOTAL_WORK_MULTIPLIER);
+        if ($maxClientBuckets > $maxSafeBuckets) {
+            throw new \InvalidArgumentException('workload counter max_client_buckets is too large (work-cap arithmetic would overflow); failing closed');
+        }
         $this->assertSafeStoragePath();
     }
 

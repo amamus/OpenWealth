@@ -417,7 +417,7 @@ final class FrontControllerPipelineTest extends TestCase
                 'server' => $this->server('GET', '/'),
             ]);
             $this->assertNull($out['threw'], 'the outer boundary must contain the missing-key failure: ' . json_encode($out['threw']));
-            $this->assertSame(500, $out['status'], 'production without a high-entropy hash key must not serve requests');
+            $this->assertSame(500, $out['status'], 'production without a contract-format hash key must not serve requests');
             $this->assertSecurityHeaders($out['headers']);
             $this->assertTrue(str_contains($out['body'], 'Die Anfrage konnte nicht verarbeitet werden'));
             $this->assertFalse(str_contains($out['body'], 'hash'), 'no key material or internals may be disclosed');

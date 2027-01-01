@@ -518,6 +518,36 @@ final class WorkloadLimitTest extends TestCase
             // A contract-format key (64 lowercase hex) is accepted.
             $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
             $this->assertTrue($middleware instanceof WorkloadLimitMiddleware);
+
+            // Fix round 3 (re-review Minor 2): DIRECT construction must refuse
+            // the labeled development key outside an explicit development
+            // environment (the composition resolver already refuses it; direct
+            // consumers must not bypass that guarantee).
+            $devKeyConfig = $this->config($this->http(), $this->workload($dir, [
+                'client_hash_key' => \OpenWealth\Infrastructure\Security\WorkloadHashKey::DEVELOPMENT_KEY,
+            ]));
+            $this->assertThrows(
+                static fn() => new WorkloadLimitMiddleware($devKeyConfig, $store),
+                \InvalidArgumentException::class,
+                'the labeled development key must be refused without an explicit development environment'
+            );
+            // ...but it remains usable with an EXPLICIT development environment.
+            $devEnvConfig = $this->config($this->http(), $this->workload($dir, [
+                'client_hash_key' => \OpenWealth\Infrastructure\Security\WorkloadHashKey::DEVELOPMENT_KEY,
+            ]));
+            $devEnvConfig['app'] = ['environment' => 'development'];
+            $devMiddleware = new WorkloadLimitMiddleware($devEnvConfig, $store);
+            $this->assertTrue($devMiddleware instanceof WorkloadLimitMiddleware, 'explicit development may use the labeled key');
+            // A production environment explicitly refusing it:
+            $prodEnvConfig = $this->config($this->http(), $this->workload($dir, [
+                'client_hash_key' => \OpenWealth\Infrastructure\Security\WorkloadHashKey::DEVELOPMENT_KEY,
+            ]));
+            $prodEnvConfig['app'] = ['environment' => 'production'];
+            $this->assertThrows(
+                static fn() => new WorkloadLimitMiddleware($prodEnvConfig, $store),
+                \InvalidArgumentException::class,
+                'the labeled development key must be refused in an explicit production environment'
+            );
         } finally {
             $this->cleanupTempDirs();
         }
@@ -875,6 +905,38 @@ final class WorkloadLimitTest extends TestCase
             $this->assertFalse(is_file($dir2 . '/global.count'), 'no global budget may be created from a read failure');
         } finally {
             @chmod($dir, 0700);
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 3 (re-review Minor 3): the enumeration work-cap calculation
+     * (maxClientBuckets * 4 + 16) must be checked against integer overflow —
+     * an extreme accepted configuration must be refused at construction
+     * instead of overflowing to float and destroying the integer bound.
+     * Boundary tests: the largest safe value is accepted, one more is refused.
+     */
+    public function testWorkCapArithmeticIsCheckedAgainstOverflow(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            $maxSafe = intdiv(PHP_INT_MAX - 16, 4);
+            $store = new WorkloadCounterStore($dir, 60, 1, 1, $maxSafe);
+            $this->assertTrue($store instanceof WorkloadCounterStore, 'the largest non-overflowing max_client_buckets must be accepted');
+            // The cap computation stays an exact integer at the boundary.
+            $this->assertTrue($store->consume(str_repeat('a', 64), time())->allowed());
+
+            $this->assertThrows(
+                static fn() => new WorkloadCounterStore($dir, 60, 1, 1, $maxSafe + 1),
+                \InvalidArgumentException::class,
+                'a max_client_buckets value that would overflow the work-cap multiplication must be refused'
+            );
+            $this->assertThrows(
+                static fn() => new WorkloadCounterStore($dir, 60, 1, 1, PHP_INT_MAX),
+                \InvalidArgumentException::class,
+                'PHP_INT_MAX max_client_buckets must be refused'
+            );
+        } finally {
             $this->cleanupTempDirs();
         }
     }

@@ -70,6 +70,25 @@ final class WorkloadLimitMiddleware
                 . 'generate with bin/generate-workload-key) or the clearly labeled development key'
             );
         }
+        // Fix round 3 (re-review Minor 2): DIRECT construction must not bypass
+        // the composition resolver's guarantee — the labeled development key
+        // is refused unless the config declares an explicit development
+        // environment (absent app section defaults to production).
+        if (WorkloadHashKey::isLabeledDevelopmentKey($hashKey)) {
+            $app = $config['app'] ?? [];
+            if (!is_array($app)) {
+                throw new \InvalidArgumentException('app config section must be an array');
+            }
+            $environment = $app['environment'] ?? 'production';
+            if (!is_string($environment) || $environment === '') {
+                throw new \InvalidArgumentException('app.environment must be a non-empty string');
+            }
+            if ($environment !== 'development') {
+                throw new \InvalidArgumentException(
+                    'the labeled development key is refused outside an explicit development environment'
+                );
+            }
+        }
         $this->clientHashKey = $hashKey;
 
         $trusted = $workload['trusted_proxies'] ?? [];

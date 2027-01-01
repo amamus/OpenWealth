@@ -298,3 +298,18 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   isUnclassified/unclassified, pipeline 200 on unclassified route. GREEN: RouterTest
   6/49, WorkloadLimitTest 16/447, pipeline 13/308; suite 150/2390 exit 0. Mutations S
   (default reverted) and T (validator branch removed) killed and restored.
+- Slice R3-2 committed (re-review round 3 minors): malformed/wrong-typed/empty/
+  missing-key config/secrets.php now throws RuntimeException instead of becoming
+  null and silently selecting the labeled development key (BootstrapTest
+  testMalformedSecretsFileThrowsInsteadOfSilentlySelectingDevelopmentKey);
+  direct WorkloadLimitMiddleware construction refuses the labeled development
+  key unless app.environment is explicitly 'development' (absent app section
+  defaults to production); WorkloadCounterStore refuses max_client_buckets
+  values whose work-cap multiplication (maxClientBuckets*4+16) would overflow
+  (boundary test: largest safe accepted, +1 and PHP_INT_MAX refused);
+  SessionMiddleware checks session_regenerate_id(true) and throws on false
+  (harness output_before_handle trigger + result_file output path; classified
+  stderr). Wording corrections: RequestLimitMiddleware "rest of the pipeline"
+  claim replaced with the exact order statement; "high-entropy" wording removed
+  from harness/test comments (ADR-0012 format-not-entropy ruling). Mutations U,
+  V, W, X killed and restored. Suite 153/2414 exit 0.

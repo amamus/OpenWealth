@@ -18,8 +18,10 @@ use OpenWealth\Infrastructure\I18n\Translator;
  * happens); JSON is then decoded HERE, inside the ordered pipeline stage, at
  * the configured depth (decoder limit max_json_depth + 1 admits exactly the
  * configured depth) — never earlier in the composition root and never at the
- * decoder's default depth. Every rejection therefore flows through session
- * initialisation, security headers and the rest of the pipeline.
+ * decoder's default depth. Every rejection returns FROM THIS STAGE before
+ * route matching: counter admission and session initialization have already
+ * run (exact order documented in the kernel/bootstrap docblocks and ADR-0013),
+ * and no router or controller code is invoked.
  *
  * Nesting depth is additionally measured iteratively on the parsed body
  * array (the outermost array counts as depth 1) as a guard for already-

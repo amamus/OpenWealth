@@ -37,7 +37,7 @@ ini_set('display_errors', 'stderr');
 error_reporting(E_ALL);
 // Deterministic key resolution: the developer environment must never leak
 // into tests (fix round 1, Important 3 — production fails closed without an
-// explicit high-entropy override).
+// explicit contract-format override; ADR-0012 format validation, not entropy).
 putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
 
 $jobFile = $argv[1] ?? '';

@@ -288,9 +288,20 @@ function resolveWorkloadHashKey(array $config, string $projectRoot): string
     if ($override === null) {
         $secretsFile = rtrim($projectRoot, '/\\') . '/config/secrets.php';
         if (is_file($secretsFile)) {
+            // Fix round 3 (re-review Minor 2): a malformed secrets file must
+            // throw instead of being converted to null — which previously let
+            // an explicit development configuration silently select the
+            // labeled development key. The file exists to provide the key, so
+            // it must return an array with a non-empty string candidate.
             $secrets = require $secretsFile;
-            $candidate = is_array($secrets) ? ($secrets['workload_hash_key'] ?? null) : null;
-            $override = is_string($candidate) && $candidate !== '' ? $candidate : null;
+            if (!is_array($secrets)) {
+                throw new \RuntimeException('config/secrets.php must return an array; failing closed');
+            }
+            $candidate = $secrets['workload_hash_key'] ?? null;
+            if (!is_string($candidate) || $candidate === '') {
+                throw new \RuntimeException('config/secrets.php must provide a non-empty string workload_hash_key; failing closed');
+            }
+            $override = $candidate;
         }
     }
 

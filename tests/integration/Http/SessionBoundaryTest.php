@@ -728,6 +728,45 @@ final class SessionBoundaryTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 3 (re-review Minor 4): session_regenerate_id(true) returns
+     * false when headers were already sent; the middleware must fail closed
+     * (throw, contained by the kernel boundary as a decorated 500) instead of
+     * continuing with a stale session id.
+     */
+    public function testRegenerationFailureFailsContained(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $config = $this->validConfig($storage);
+        try {
+            $a = $this->runHarness($this->job($root, $config, ['marker' => 'REGEN-MARKER']));
+            $this->assertNull($a['threw']);
+            $jarA = $a['session_id'];
+
+            // Return with an EXPIRED state (forces discardAndRegenerate) while
+            // output was already sent after apply(): session_regenerate_id()
+            // fails. The result goes to a file because stdout is polluted.
+            $resultFile = tempnam(sys_get_temp_dir(), 'ow_regen_result_');
+            $this->assertTrue(is_string($resultFile));
+            $stale = time() - self::IDLE_SECONDS - 10;
+            $out = $this->runHarness($this->job($root, $config, [
+                'session_id' => $jarA,
+                'poke' => ['last_activity' => $stale],
+                'output_before_handle' => true,
+                'result_file' => $resultFile,
+            ]), true);
+            $this->assertTrue($out['threw'] !== null, 'a failed session_regenerate_id must throw, not be ignored: ' . json_encode($out));
+            $this->assertSame('handle', $out['threw_at']);
+            $this->assertTrue(
+                str_contains((string)($out['threw']['message'] ?? ''), 'regenerat'),
+                'the failure must name regeneration: ' . json_encode($out['threw'])
+            );
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
     /** @return array{session: array<string, mixed>} */
     private function validConfig(string $storagePath): array
     {
@@ -759,7 +798,11 @@ final class SessionBoundaryTest extends TestCase
     }
 
     /** @param array<string, mixed> $job @return array<string, mixed> */
-    private function runHarness(array $job): array
+    /**
+     * @param array<string, mixed> $job
+     * @return array<string, mixed>
+     */
+    private function runHarness(array $job, bool $expectHeaderWarnings = false): array
     {
         $jobFile = tempnam(sys_get_temp_dir(), 'ow_job_');
         if ($jobFile === false) {
@@ -780,7 +823,15 @@ final class SessionBoundaryTest extends TestCase
         fclose($pipes[2]);
         $exit = proc_close($process);
         @unlink($jobFile);
-        $out = json_decode($stdout, true);
+        // Jobs that deliberately pollute stdout (output_before_handle) write
+        // their result to a file instead (fix round 3, Minor 4).
+        if (isset($job['result_file']) && is_string($job['result_file']) && $job['result_file'] !== '') {
+            $raw = (string)@file_get_contents($job['result_file']);
+            @unlink($job['result_file']);
+        } else {
+            $raw = $stdout;
+        }
+        $out = json_decode($raw, true);
         if (!is_array($out)) {
             $this->fail("harness did not return JSON (exit {$exit})\nstdout: {$stdout}\nstderr: {$stderr}");
         }
@@ -789,9 +840,23 @@ final class SessionBoundaryTest extends TestCase
         }
         // Fix round 2, Minor 7: successful subprocess runs must not emit
         // warnings — stderr is required empty so the zero-warning claim is
-        // continuously evidenced, not assumed. (The ini probe runner above
-        // classifies its expected header-warning lines explicitly.)
-        $this->assertSame('', trim($stderr), 'successful session harness run must not emit warnings/notices on stderr');
+        // continuously evidenced, not assumed. Jobs that deliberately trigger
+        // a known PHP warning pass $expectHeaderWarnings and every line is
+        // classified explicitly.
+        if ($expectHeaderWarnings) {
+            $lines = array_values(array_filter(
+                array_map('trim', explode("\n", $stderr)),
+                static fn (string $line): bool => $line !== ''
+            ));
+            foreach ($lines as $line) {
+                $this->assertTrue(
+                    str_contains($line, 'headers have already been sent'),
+                    'unclassified subprocess stderr line: ' . $line
+                );
+            }
+        } else {
+            $this->assertSame('', trim($stderr), 'successful session harness run must not emit warnings/notices on stderr');
+        }
         return $out;
     }
 

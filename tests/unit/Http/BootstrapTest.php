@@ -301,6 +301,57 @@ final class BootstrapTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 3 (re-review Minor 2): a malformed config/secrets.php must
+     * throw instead of being converted to null — which previously let an
+     * explicit development configuration silently select the labeled
+     * development key.
+     */
+    public function testMalformedSecretsFileThrowsInsteadOfSilentlySelectingDevelopmentKey(): void
+    {
+        $previous = getenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+        putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+        try {
+            $projectRoot = $this->fakeProjectRoot();
+            $secretsFile = $projectRoot . '/config/secrets.php';
+
+            $malformedCases = [
+                'non-array return' => '<?php return "not-an-array";',
+                'wrong-typed candidate' => '<?php return ["workload_hash_key" => 42];',
+                'empty candidate' => '<?php return ["workload_hash_key" => ""];',
+                'missing key' => '<?php return ["unrelated" => "value"];',
+            ];
+            foreach ($malformedCases as $label => $contents) {
+                file_put_contents($secretsFile, $contents);
+                // Development environment: previously this silently fell back
+                // to the labeled development key.
+                $this->assertThrows(
+                    static fn() => \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 'development']], $projectRoot),
+                    \RuntimeException::class,
+                    "malformed secrets.php ({$label}) must throw in development, not silently select the development key"
+                );
+                // Production environment: must also throw (not treat as absent).
+                $this->assertThrows(
+                    static fn() => \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 'production']], $projectRoot),
+                    \RuntimeException::class,
+                    "malformed secrets.php ({$label}) must throw in production"
+                );
+            }
+
+            // Control: a well-formed secrets file still resolves (covered by
+            // testResolveWorkloadHashKeyHonoursDevelopmentAndOverrideSources).
+            file_put_contents($secretsFile, '<?php return ["workload_hash_key" => "' . bin2hex(random_bytes(32)) . '"];');
+            $key = \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 'production']], $projectRoot);
+            $this->assertSame(1, preg_match('/^[0-9a-f]{64}$/', $key), 'a well-formed secrets file must still resolve');
+        } finally {
+            putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+            if ($previous !== false) {
+                putenv('OPENWEALTH_WORKLOAD_HASH_KEY=' . $previous);
+            }
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testBuildWorkloadCounterStoreValidatesStrictly(): void
     {
         try {
