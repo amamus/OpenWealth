@@ -368,8 +368,9 @@ reviewer's clarified contract.
    foreign, locked and active-file preservation remains distinct from I/O failure.
    Iterator/concurrency exceptions retain the documented contained 500/CLI exit-5
    taxonomy. A coordination-release failure discovered after startup returns 503,
-   prevents the controller and destroys/closes the just-started session; ADR-0014
-   explicitly records that transient post-start rollback limitation.
+   prevents the controller and attempts destroy/close rollback; ADR-0014 records the
+   post-start limitation, injected-fault final-state evidence and unverified simultaneous
+   native rollback failure.
 5. **Cleanup → session_start is serialized** with a bounded nonblocking same-store
    technical lock (`SessionCleanupLock`, file `.cleanup.lock` inside the already
    approved private store, forced owner-only 0600 on every acquisition, EMPTY — no
@@ -460,9 +461,10 @@ selecting the controller-specified first option for each finding.
 3. Coordination-lock acquisition and per-file/coordination unlock/close returns are
    checked. Expected lock contention remains `lock`, not an I/O failure. A coordination
    release failure discovered only after `session_start` returns 503, prevents the
-   controller and destroys/closes the just-started session so no active session or
-   session file remains. **Limitation:** this is post-start rollback of observable
-   state; it is not a claim that the release failure occurred before native startup.
+   controller and attempts destroy/close rollback. Injected-fault tests verify that no
+   active session or session file remains. **Limitations:** this is post-start rollback,
+   not a claim that release failed before native startup; simultaneous native
+   destroy/close rollback failure is unverified and no universal guarantee is claimed.
 4. Committed adverse tests use portable operation-boundary fault injection through
    `tests/fixtures/session_operation_faults.php`; the controller's reversible macOS
    `uchg` probe is external evidence, not a cross-platform test requirement. Operator

@@ -27,10 +27,11 @@ use OpenWealth\Infrastructure\Session\SessionOperationException;
  * localized 503 before the controller, with safe decision-point telemetry.
  *
  * The coordination lock is held across cleanup + session_start. A release
- * failure after startup is contained as 503 and the just-started session is
- * destroyed/closed; this rolls back observable state but is not a claim that
- * the release failed before startup. No arbitrary-external-mutation,
- * real-SAPI, Apache, cross-user/ACL, or hosting claim is made.
+ * failure after startup returns 503 and attempts destroy/close rollback.
+ * Injected-fault tests verify no active session/file remains; simultaneous
+ * native rollback failure is unverified, and no claim says the release failed
+ * before startup. No arbitrary-external-mutation, real-SAPI, Apache,
+ * cross-user/ACL, or hosting claim is made.
  */
 final class SessionBoundaryMiddleware
 {

@@ -412,8 +412,9 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   exit 3; expected fresh/foreign/locked/active preservation remains distinct. Portable
   operation-boundary faults replace any cross-platform uchg requirement. Coordination
   and per-file release returns are checked. Post-start coordination-release failure
-  returns 503 and rolls back observable session state; the transient post-start
-  limitation is explicit. RED: SessionBoundary 20/409 (2F), pipeline 19/421 (2F), CLI
+  returns 503 and attempts destroy/close rollback; injected-fault tests verify no active
+  session/file remains, while simultaneous native rollback failure is unverified and
+  no pre-start claim is made. RED: SessionBoundary 20/409 (2F), pipeline 19/421 (2F), CLI
   6/87 (2F). GREEN: 20/437, 19/521, 6/132; full 170/2919 exit 0, stderr/adverse scan 0.
 - **Slice R4-2 committed** (`77abf4e1526510e691f8073d5c129eee0485d7ca` — Risk C): ONE
   `SessionOperationBudget` cost table now covers post-admission validation,
