@@ -3,7 +3,9 @@
 **Status:** Pre-flight entry review only — **entry conditions NOT SATISFIED; implementation blocked**.
 **Review timestamp:** `2027-01-01T10:36:19.337Z` (UTC).
 **Workspace:** `/Users/dw/git/amamus/OpenWealth/.worktrees/m4-advanced-financing`
-**Branch/base:** `feat/milestone-4-advanced-financing` at `5109e60f3161a3ef1ad8be0257e1894a54e048df` (`main`).
+**Branch:** `feat/milestone-4-advanced-financing`
+**Base/main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df`
+**Initial review HEAD:** `f5014befe3b3688dfd1cbdce9c595a6625cb77cc` (superseded by documentation fixes; the current HEAD is the Git branch ref).
 
 This document records actual entry evidence. It is not implementation evidence, a waiver of
 security review, or a claim that Milestone 4 has started producing code.
@@ -44,8 +46,9 @@ review.
 
 The same plan requires M2 Transfer/event ordering and M3 SnapshotReader, M3-backed offer
 persistence, session scoping, prepared statements, and immutable versions. Its planning
-baselines D-M4.1–D-M4.3 also require product-owner confirmation and official-source verification
-before affected rules or methodologies are described as verified.
+baselines D-M4.1–D-M4.3 require product-owner confirmation. Official-source verification applies
+to rule-sourcing and methodology baselines, including D-M4.1 tariff rules and D-M4.2 IRR
+methodology; it is not automatically applied here to the D-M4.3 offer workflow.
 
 ## Actual prerequisite evidence
 
@@ -55,7 +58,7 @@ before affected rules or methodologies are described as verified.
 | M2 Transfer/event ordering | `src/Domain/Finance/Simulation/Transfer.php` **missing** | **missing** | Not integrated |
 | M2 canonical input model | `src/Domain/Model/InputSnapshot.php` **missing** | **missing** | Not integrated |
 | M3 versioned persistence | `src/Infrastructure/Persistence/PdoPlanningSessionRepository.php` **missing** | **missing** | Not integrated |
-| M3 SnapshotReader | `src/Infrastructure/Persistence/SnapshotReader.php` **missing** | **missing** | Not integrated |
+| M3 SnapshotReader | `src/Application/Versioning/SnapshotReader.php` **missing** | **missing** | Not integrated |
 | M4 first focused target | `tests/unit/Domain/Offer/FinancingOfferTest.php` **missing** | **missing** | No M4 implementation baseline |
 
 Additional current-state evidence:
@@ -66,8 +69,9 @@ Additional current-state evidence:
 - M2 Tasks 2/4/8/3/5/6/7/9 have not been completed; in particular, the M2 simulation required by
   M4 does not exist.
 - M3 has not been started; no versioned persistence integration or verification evidence exists.
-- No official-source verification for M4 tariff, IRR, or offer-workflow baselines was performed in
-  this pre-flight review.
+- No product-owner confirmation or official-source verification for M4 planning baselines was
+  performed in this pre-flight review. In particular, D-M4.1 tariff rules and D-M4.2 IRR
+  methodology remain unverified; D-M4.3 still requires owner confirmation of the offer workflow.
 
 ## Clean baseline actually run
 
@@ -106,8 +110,9 @@ Before M4 Task 1 can begin:
    working state, and deterministic monthly simulation with independent fixtures.
 3. Complete and verify M3 versioned persistence, SnapshotReader, session scoping, prepared
    statements, and immutable versions.
-4. Re-run this M4 entry review against the actual integrated HEAD. Obtain the required M4 owner
-   decisions and official-source evidence before presenting tariff/IRR/offer rules as verified.
+4. Re-run this M4 entry review against the actual integrated HEAD. Obtain product-owner
+   confirmation for D-M4.1–D-M4.3 and official-source evidence for applicable rule-sourcing and
+   methodology baselines before presenting affected rules or methodologies as verified.
 5. Only then start M4 Task 1 with strict TDD in this isolated worktree or a fresh isolated
    successor, followed by independent review and separately authorised publication.
 
