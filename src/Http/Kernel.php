@@ -8,17 +8,23 @@ use OpenWealth\Http\Middleware\CsrfMiddleware;
 use OpenWealth\Http\Middleware\RequestLimitMiddleware;
 use OpenWealth\Http\Middleware\SecurityHeadersMiddleware;
 use OpenWealth\Http\Middleware\SessionMiddleware;
+use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
 
 /**
- * The HTTP kernel (M2 Task 1): composes the middleware pipeline in the
- * mandated order — session expiry, security headers, request limits,
- * workload admission, router with the CSRF before-handler hook, controller —
- * and wraps everything in the safe error boundary.
+ * The HTTP kernel (M2 Task 1; pipeline reordered in fix round 2, ADR-0011).
  *
  * Pipeline order (outer to inner):
- *   SessionMiddleware → SecurityHeadersMiddleware → RequestLimitMiddleware
- *   → WorkloadLimitMiddleware → Router::dispatch(…, CSRF hook) → controller
+ *   SessionMiddleware
+ *   → security-header decoration wrapper (every response below is decorated,
+ *     including admission rejections)
+ *   → WorkloadLimitMiddleware — EVERY-REQUEST admission: exactly one counter
+ *     consume before ANY rejection below
+ *   → SecurityHeadersMiddleware (HTTPS redirect + decoration)
+ *   → RequestLimitMiddleware (bounded size/depth/JSON, size before parse)
+ *   → Router::dispatch — matching produces 404/405 BEFORE the hook; the hook
+ *     runs matched-route descriptor validation (WorkloadDescriptorValidator)
+ *     then CSRF, then the controller
  *
  * The session itself is initialised earlier, at composition time
  * (SessionConfig::apply() in the bootstrap), so it is active before CSRF.
@@ -32,6 +38,7 @@ final class Kernel
         private readonly SecurityHeadersMiddleware $securityHeaders,
         private readonly RequestLimitMiddleware $requestLimit,
         private readonly WorkloadLimitMiddleware $workloadLimit,
+        private readonly WorkloadDescriptorValidator $workloadValidator,
         private readonly Router $router,
         private readonly CsrfMiddleware $csrf,
         private readonly ErrorController $errorController,
@@ -41,13 +48,26 @@ final class Kernel
     public function handle(Request $request): Response
     {
         try {
+            // Innermost: router. Matching produces 404/405 before the hook;
+            // the hook runs matched-route descriptor validation, then CSRF,
+            // then the controller.
             $next = fn(Request $r): Response => $this->router->dispatch(
                 $r,
-                fn(Request $inner): ?Response => $this->csrf->validate($inner)
+                fn(Request $inner, RouteWorkload $workload): ?Response =>
+                    $this->workloadValidator->validate($inner, $workload) ?? $this->csrf->validate($inner)
             );
-            $next = fn(Request $r): Response => $this->workloadLimit->handle($r, $next);
+            // Request limits (bounded size/depth/JSON, size before parse).
             $next = fn(Request $r): Response => $this->requestLimit->handle($r, $next);
+            // HTTPS enforcement redirect (after admission).
             $next = fn(Request $r): Response => $this->securityHeaders->handle($r, $next);
+            // Every-request admission: exactly ONE counter consume before any
+            // rejection below; its own 429/503 rejections are decorated here
+            // so no response leaves without the mandatory security headers.
+            $next = fn(Request $r): Response => $this->securityHeaders->decorate(
+                $this->workloadLimit->handle($r, $next),
+                $r
+            );
+            // Session expiry/cleanup outermost.
             $next = fn(Request $r): Response => $this->sessionMiddleware->handle($r, $next);
             return $next($request);
         } catch (\Throwable) {

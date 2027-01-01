@@ -11,10 +11,12 @@ use OpenWealth\Http\Middleware\CsrfMiddleware;
 use OpenWealth\Http\Middleware\RequestLimitMiddleware;
 use OpenWealth\Http\Middleware\SecurityHeadersMiddleware;
 use OpenWealth\Http\Middleware\SessionMiddleware;
+use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
 use OpenWealth\Http\NotFoundHandler;
 use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
+use OpenWealth\Http\RouteWorkload;
 use OpenWealth\Http\Router;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
@@ -41,11 +43,13 @@ const REFUSED_PUBLIC_HASH_KEYS = [
 ];
 
 /**
- * Composition root (M2 Task 1). Order: config/autoload → bounded raw-body
- * read → session initialisation → security headers → request limits (owns
- * JSON decoding at the configured depth) → workload admission → router with
- * CSRF before-handler hook → controller. Composition failures are contained
- * by safeErrorResponse(); pipeline throwables by the kernel boundary, which
+ * Composition root (M2 Task 1; pipeline reordered in fix round 2, ADR-0011).
+ * Order: config/autoload → bounded raw-body read → session initialisation →
+ * every-request counter admission → security headers/HTTPS redirect →
+ * request limits (owns JSON decoding at the configured depth) → router
+ * (matching 404/405 first, then matched-route descriptor validation, then
+ * CSRF) → controller. Composition failures are contained by
+ * safeErrorResponse(); pipeline throwables by the kernel boundary, which
  * decorates every error response with the mandatory security headers.
  */
 
@@ -303,6 +307,9 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     };
 
     $router = new Router(new NotFoundHandler($translator, $errorTemplate), $translator);
+    // Fix round 2 (ADR-0011): routes declare explicit matched-route workload
+    // metadata. Task 1 ships no calculation route; Tasks 4/8 declare
+    // RouteWorkload::calculation($extractor) on every calculation method.
     $router->add('GET', '/', static function (Request $request) use ($translator, $pageTemplate, $renderPage): Response {
         $body = $renderPage($pageTemplate, [
             'title' => $translator->trans('route.home.title'),
@@ -310,7 +317,7 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
             'locale' => $translator->locale(),
         ]);
         return new Response(200, ['Content-Type' => 'text/html; charset=UTF-8'], $body);
-    });
+    }, RouteWorkload::nonCalculation());
     $router->add('POST', '/logout', static function (Request $request) use ($sessionMiddleware, $translator, $pageTemplate, $renderPage): Response {
         $sessionMiddleware->destroyCurrentSession();
         $body = $renderPage($pageTemplate, [
@@ -319,28 +326,27 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
             'locale' => $translator->locale(),
         ]);
         return new Response(200, ['Content-Type' => 'text/html; charset=UTF-8'], $body);
-    });
+    }, RouteWorkload::nonCalculation());
 
     if ($registerRoutes !== null) {
         $registerRoutes($router, $translator);
     }
 
     // Inject the resolved HMAC key into the config copy the middleware sees
-    // (the file config carries null; resolution happened above, fail-closed),
-    // plus the reserved '_translator' key for localized rejection messages
-    // (fix round 1, Important 8 — the workload middleware constructor
-    // signature is controller-pinned).
+    // (the file config carries null; resolution happened above, fail-closed).
+    // Translators are optional constructor dependencies (fix round 2 Minor 4)
+    // — the reserved '_translator' config key is removed.
     $workloadSection = is_array($config['workload'] ?? null) ? $config['workload'] : [];
     $workloadSection['client_hash_key'] = $hashKey;
     $kernelConfig = $config;
     $kernelConfig['workload'] = $workloadSection;
-    $kernelConfig['_translator'] = $translator;
 
     return new Kernel(
         $sessionMiddleware,
         new SecurityHeadersMiddleware($kernelConfig),
         new RequestLimitMiddleware($kernelConfig, $translator),
-        new WorkloadLimitMiddleware($kernelConfig, $store),
+        new WorkloadLimitMiddleware($kernelConfig, $store, $translator),
+        new WorkloadDescriptorValidator($kernelConfig, $translator),
         $router,
         new CsrfMiddleware($translator),
         new ErrorController($translator, 500, $errorTemplate)

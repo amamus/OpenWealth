@@ -5,21 +5,26 @@ namespace OpenWealth\Tests\Integration\Http;
 
 use OpenWealth\Domain\Finance\MonetaryMath;
 use OpenWealth\Http\Middleware\RequestLimitMiddleware;
+use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
 use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
+use OpenWealth\Http\RouteWorkload;
+use OpenWealth\Http\WorkDescriptorExtractor;
 use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
 use OpenWealth\Tests\Framework\TestCase;
 
 /**
- * Workload admission integration tests (M2 Task 1, slice 1B).
+ * Workload admission integration tests (M2 Task 1, slice 1B; reworked in
+ * fix round 2, ADR-0011).
  *
  * Covers request body/JSON-depth limits (413), calculation work bounds with
- * checked arithmetic (422), client and global throttles (429 + Retry-After),
- * bucket capacity (503), atomic parallel counter updates, and forged
- * forwarding headers. Every early rejection proves zero engine calls via a
- * spy callable at the application boundary; no financial engine is
- * implemented or called in this task.
+ * checked arithmetic (422, via WorkloadDescriptorValidator against explicit
+ * matched-route metadata), every-request counter admission (429 + Retry-After
+ * / 503 via WorkloadLimitMiddleware), bucket capacity, atomic parallel
+ * counter updates, and forged forwarding headers. Every early rejection
+ * proves zero engine calls via a spy callable at the application boundary;
+ * no financial engine is implemented or called in this task.
  *
  * Note: the project test runner does not support setUp/tearDown, so each
  * test cleans up its temporary directories in a finally block.
@@ -103,34 +108,32 @@ final class WorkloadLimitTest extends TestCase
             $this->assertFalse(str_starts_with((string)$appConfig['workload']['storage_path'], $projectRoot . '/public'), 'workload storage must be outside public/');
             $this->assertTrue(array_key_exists('client_hash_key', $appConfig['workload'] ?? []), 'the key slot must exist explicitly');
             $this->assertNull($appConfig['workload']['client_hash_key'], 'no silent public key default may be committed');
-            $this->assertSame(['/logout'], $appConfig['workload']['non_calculation_paths'] ?? null);
+            // Fix round 2 (ADR-0011 contract correction): route classification
+            // moved from config path lists to explicit MATCHED-ROUTE metadata,
+            // so the committed config must NOT classify routes by path.
+            $this->assertFalse(array_key_exists('non_calculation_paths', $appConfig['workload'] ?? []), 'path-based route classification was superseded by matched-route metadata (ADR-0011)');
 
             $dir = $this->tempDir();
             $config = $this->config($this->http(), $this->workload($dir));
-            // High counter limits so only calculation bounds are under test.
-            $store = new WorkloadCounterStore($dir, 60, 100000, 100000, 100);
-            $middleware = new WorkloadLimitMiddleware($config, $store);
-            $engineCalls = 0;
-            $next = $this->spy($engineCalls);
+            // Fix round 2 (Important 1/6, ADR-0011): calculation bounds are
+            // validated by the WorkloadDescriptorValidator against explicit
+            // MATCHED-ROUTE metadata — separate from every-request counter
+            // admission (WorkloadLimitMiddleware) and from routing.
+            $validator = new WorkloadDescriptorValidator($config);
+            $calcRoute = RouteWorkload::calculation($this->bodyScenariosExtractor());
 
-            $allowed = 0;
-            $expectAllowed = function (array $body) use ($middleware, $next, &$engineCalls, &$allowed): void {
-                $response = $middleware->handle($this->request('POST', '/calculate', $body, ''), $next);
-                $this->assertSame(200, $response->status(), 'expected allowed for ' . json_encode($body) . ' got ' . $response->status() . ' ' . $response->body());
-                $allowed++;
-                $this->assertSame($allowed, $engineCalls);
+            $expectAllowed = function (array $body) use ($validator, $calcRoute): void {
+                $response = $validator->validate($this->request('POST', '/calculate', $body, ''), $calcRoute);
+                $this->assertNull($response, 'expected allowed for ' . json_encode($body) . ' got ' . ($response?->status() . ' ' . $response?->body()));
             };
-            $expectRejected = function (array $body, string $code) use ($middleware, $next, &$engineCalls): void {
-                $before = $engineCalls;
-                $response = $middleware->handle($this->request('POST', '/calculate', $body, ''), $next);
+            $expectRejected = function (array $body, string $code) use ($validator, $calcRoute): void {
+                $response = $validator->validate($this->request('POST', '/calculate', $body, ''), $calcRoute);
                 $this->assertErrorResponse($response, 422, $code);
-                $this->assertSame($before, $engineCalls, 'invalid calculation must make zero engine calls');
             };
 
-            // Fix round 1 (Important 9, owner ruling: route-specific
-            // fail-closed descriptor contract): a body with unknown top-level
-            // keys on a calculation route is REJECTED, never passed through.
-            // This replaces the old pass-through pin the reviewer flagged.
+            // Fix round 2 (ADR-0011): a body whose extractor finds no work
+            // descriptor on a calculation-declared route is REJECTED, never
+            // passed through. This replaces the old pass-through pin.
             $expectRejected(['unrelated' => 'value'], 'workload.invalid_calculation');
 
             // Scenario count: at the limit allowed, above rejected.
@@ -199,9 +202,9 @@ final class WorkloadLimitTest extends TestCase
                 ['term_months' => 500, 'items' => array_fill(0, 1000, [])],
                 ['term_months' => 501, 'items' => array_fill(0, 1000, [])],
             ]], 'workload.work_exceeded'); // 1 001 000 > 1 000 000
-            // Top-level (unwrapped) descriptor shapes are no longer accepted:
-            // calculation routes require the scenarios wrapper (fail-closed
-            // descriptor contract, fix round 1 Important 9).
+            // Top-level (unwrapped) descriptor shapes are not accepted:
+            // calculation routes require their declared work descriptor
+            // (matched-route metadata contract, fix round 2 ADR-0011).
             $expectRejected(['term_months' => 601], 'workload.invalid_calculation');
             $expectAllowed(['scenarios' => [['term_months' => 12, 'items' => [[], []]]]]);
         } finally {
@@ -316,8 +319,14 @@ final class WorkloadLimitTest extends TestCase
             $spy = $this->spy($calls);
             // 413 via request limits
             $limitMiddleware->handle($this->request('POST', '/', [], str_repeat('x', 11)), $spy);
-            // 422 via workload bounds
-            $middleware3->handle($this->request('POST', '/', ['scenarios' => [['term_months' => 99999]]], ''), $spy);
+            // 422 via matched-route descriptor validation (zero engine calls:
+            // the validator never invokes the engine boundary)
+            $validator = new WorkloadDescriptorValidator($this->config($this->http(), $this->workload($dir3)));
+            $response = $validator->validate(
+                $this->request('POST', '/', ['scenarios' => [['term_months' => 99999]]], ''),
+                RouteWorkload::calculation($this->bodyScenariosExtractor())
+            );
+            $this->assertErrorResponse($response, 422, 'workload.term_out_of_range');
             // 429 via client throttle (first request consumes the single allowance)
             $middleware3->handle($this->request('GET', '/', [], '', '203.0.113.9'), $spy);
             $middleware3->handle($this->request('GET', '/', [], '', '203.0.113.9'), $spy);
@@ -643,101 +652,106 @@ final class WorkloadLimitTest extends TestCase
     }
 
     /**
-     * Fix round 1 (Important 9) — owner ruling: route-specific, fail-closed
-     * descriptor contract. Calculation routes (non-safe methods on paths not
-     * declared in workload.non_calculation_paths) MUST present the descriptor
-     * contract; calculation-shaped input with unknown or nested keys can no
-     * longer bypass validation. Declared non-calculation routes and safe
-     * methods skip body validation (counters still consumed).
+     * Fix round 2 (Important 1/6, ADR-0011) — matched-route metadata drives
+     * fail-closed descriptor validation, separate from every-request counter
+     * admission. Calculation routes MUST present their required work
+     * descriptor (missing → 422); safe methods are NOT automatically exempt;
+     * non-calculation routes skip validation entirely. Unknown routes never
+     * reach validation at all (routing 404/405 first — pipeline tests).
      */
-    public function testCalculationPayloadContractIsFailClosed(): void
+    public function testMatchedRouteMetadataDrivesFailClosedValidation(): void
     {
         try {
             $dir = $this->tempDir();
-            $store = new WorkloadCounterStore($dir, 60, 100000, 100000, 100);
-            $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
-            $engineCalls = 0;
-            $next = $this->spy($engineCalls);
+            $validator = new WorkloadDescriptorValidator($this->config($this->http(), $this->workload($dir)));
+            $calcRoute = RouteWorkload::calculation($this->bodyScenariosExtractor());
+            $nonCalcRoute = RouteWorkload::nonCalculation();
 
-            $expectRejected = function (string $method, string $path, array $body, string $code) use ($middleware, $next, &$engineCalls): void {
-                $before = $engineCalls;
-                $response = $middleware->handle($this->request($method, $path, $body, ''), $next);
+            $expectRejected = function (string $method, string $path, array $body, string $code) use ($validator, $calcRoute): void {
+                $response = $validator->validate($this->request($method, $path, $body, ''), $calcRoute);
                 $this->assertErrorResponse($response, 422, $code);
-                $this->assertSame($before, $engineCalls, 'contract violation must make zero engine calls');
             };
 
-            // Unknown top-level key alongside a valid scenarios wrapper.
-            $expectRejected('POST', '/calculate', ['scenarios' => [['term_months' => 12]], 'extra' => 1], 'workload.invalid_calculation');
-            // Body with no recognized keys at all (the old pass-through hole).
-            $expectRejected('POST', '/calculate', ['unrelated' => 'value'], 'workload.invalid_calculation');
-            // Nested calculation-shaped input: the wrapper is not top-level.
-            $expectRejected('POST', '/calculate', ['data' => ['scenarios' => [['term_months' => 12]]]], 'workload.invalid_calculation');
-            // Missing scenarios on a calculation route (only the CSRF field).
-            $expectRejected('POST', '/calculate', ['_csrf' => 'sometoken'], 'workload.invalid_calculation');
-            // Empty body on a calculation route: fail closed.
+            // Calculation route missing its required descriptor → fail closed.
             $expectRejected('POST', '/calculate', [], 'workload.invalid_calculation');
-            // Unknown key INSIDE a scenario descriptor.
+            // Only the CSRF field: still no work descriptor → fail closed.
+            $expectRejected('POST', '/calculate', ['_csrf' => 'sometoken'], 'workload.invalid_calculation');
+            // Body with no recognized keys (the old pass-through hole).
+            $expectRejected('POST', '/calculate', ['unrelated' => 'value'], 'workload.invalid_calculation');
+            // Nested calculation-shaped input: no top-level descriptor.
+            $expectRejected('POST', '/calculate', ['data' => ['scenarios' => [['term_months' => 12]]]], 'workload.invalid_calculation');
+            // Empty descriptor list on a calculation route → fail closed.
+            $expectRejected('POST', '/calculate', ['scenarios' => []], 'workload.invalid_calculation');
+            // Unknown key INSIDE a work descriptor.
             $expectRejected('POST', '/calculate', ['scenarios' => [['term_months' => 12, 'unexpected' => 1]]], 'workload.invalid_calculation');
-            // Unwrapped top-level descriptor keys are not accepted.
+            // Unwrapped top-level descriptor keys: the extractor finds no
+            // descriptor list → fail closed.
             $expectRejected('POST', '/calculate', ['term_months' => 12], 'workload.invalid_calculation');
 
-            // The _csrf body field is an allowed top-level key (CSRF tokens
-            // travel in form bodies) and does not break the contract.
-            $response = $middleware->handle(
+            // A present, in-bounds descriptor validates (null = allowed).
+            $this->assertNull($validator->validate(
                 $this->request('POST', '/calculate', ['scenarios' => [['term_months' => 12]], '_csrf' => 'sometoken'], ''),
-                $next
-            );
-            $this->assertSame(200, $response->status(), 'the _csrf field must be allowed alongside scenarios');
+                $calcRoute
+            ));
 
-            // Safe methods never carry calculation input: GET on a calculation
-            // path skips body validation entirely (GET/home stays coherent).
-            $response = $middleware->handle(
-                $this->request('GET', '/calculate', ['scenarios' => [['term_months' => 99999]]], ''),
-                $next
-            );
-            $this->assertSame(200, $response->status(), 'safe methods must skip body validation');
+            // Safe methods are NOT automatically exempt: a GET on a
+            // calculation-declared route with no descriptor fails closed too
+            // (Task 8 session-resident GET simulations can be bounded).
+            $expectRejected('GET', '/calculate', [], 'workload.invalid_calculation');
+            $expectRejected('GET', '/calculate', ['scenarios' => [['term_months' => 99999]]], 'workload.term_out_of_range');
 
-            // Declared non-calculation routes skip body validation but still
-            // consume counters: POST /logout with an arbitrary body passes.
-            $before = $engineCalls;
-            $response = $middleware->handle($this->request('POST', '/logout', ['anything' => 'goes', 'nested' => ['x' => 1]], ''), $next);
-            $this->assertSame(200, $response->status(), 'declared non-calculation routes must skip body validation');
-            $this->assertSame($before + 1, $engineCalls);
-            $this->assertTrue(count(glob($dir . '/client_*.count') ?: []) >= 1, 'counters must still be consumed on non-calculation routes');
+            // Non-calculation routes skip validation entirely, any method/body.
+            $this->assertNull($validator->validate($this->request('POST', '/logout', ['anything' => 'goes', 'nested' => ['x' => 1]], ''), $nonCalcRoute));
+            $this->assertNull($validator->validate($this->request('GET', '/', ['scenarios' => [['term_months' => 99999]]], ''), $nonCalcRoute));
         } finally {
             $this->cleanupTempDirs();
         }
     }
 
     /**
-     * Fix round 1 (Important 8): with a translator provided through the
-     * reserved '_translator' config key (the constructor signature is
-     * controller-pinned), rejections carry the localized dictionary message
-     * alongside the stable technical code.
+     * Fix round 2 (Minor 4 + Important 8): the translator is an optional
+     * constructor dependency (the reserved '_translator' config key is
+     * removed), for both every-request admission (WorkloadLimitMiddleware)
+     * and descriptor validation (WorkloadDescriptorValidator).
      */
     public function testRejectionsCarryLocalizedMessagesWhenATranslatorIsWired(): void
     {
         try {
             $dir = $this->tempDir();
-            $store = new WorkloadCounterStore($dir, 60, 100000, 100000, 100);
             $root = dirname(__DIR__, 3);
             $translator = new \OpenWealth\Infrastructure\I18n\Translator('de-DE', $root . '/translations');
             $config = $this->config($this->http(), $this->workload($dir));
-            $config['_translator'] = $translator;
-            $middleware = new WorkloadLimitMiddleware($config, $store);
+
+            // Admission (429) via the optional third constructor argument.
+            $store = new WorkloadCounterStore($dir, 60, 1, 1000, 10);
+            $middleware = new WorkloadLimitMiddleware($config, $store, $translator);
             $engineCalls = 0;
             $next = $this->spy($engineCalls);
-
-            $response = $middleware->handle($this->request('POST', '/calculate', ['unrelated' => 'value'], ''), $next);
-            $this->assertSame(422, $response->status());
+            $this->assertSame(200, $middleware->handle($this->request('GET', '/', [], '', '203.0.113.7'), $next)->status());
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.7'), $next);
+            $this->assertSame(429, $response->status());
             $decoded = json_decode($response->body(), true);
-            $this->assertSame('workload.invalid_calculation', $decoded['error']['code'] ?? null, 'the technical code must stay stable');
-            $this->assertSame($translator->trans('workload.invalid_calculation'), $decoded['error']['message'] ?? null, 'the localized message must come from the external dictionary');
-            $this->assertSame(0, $engineCalls);
+            $this->assertSame('workload.rate_exceeded', $decoded['error']['code'] ?? null, 'the technical code must stay stable');
+            $this->assertSame($translator->trans('workload.rate_exceeded'), $decoded['error']['message'] ?? null, 'the localized message must come from the external dictionary');
+            $this->assertTrue(isset($response->headers()['Retry-After']));
 
-            // Without the reserved key the response stays code-only.
-            $plain = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
-            $response = $plain->handle($this->request('POST', '/calculate', ['unrelated' => 'value'], ''), $next);
+            // Descriptor validation (422) via the validator's constructor.
+            $validator = new WorkloadDescriptorValidator($config, $translator);
+            $calcRoute = RouteWorkload::calculation($this->bodyScenariosExtractor());
+            $response = $validator->validate($this->request('POST', '/calculate', [], ''), $calcRoute);
+            $this->assertErrorResponse($response, 422, 'workload.invalid_calculation');
+            $decoded = json_decode($response->body(), true);
+            $this->assertSame($translator->trans('workload.invalid_calculation'), $decoded['error']['message'] ?? null);
+
+            // Without a translator both stay code-only.
+            $plainMiddleware = new WorkloadLimitMiddleware($config, new WorkloadCounterStore($dir, 60, 1, 1000, 10));
+            $response = $plainMiddleware->handle($this->request('GET', '/', [], '', '203.0.113.8'), $next);
+            $response = $plainMiddleware->handle($this->request('GET', '/', [], '', '203.0.113.8'), $next);
+            $decoded = json_decode($response->body(), true);
+            $this->assertSame(['error' => ['code' => 'workload.rate_exceeded']], $decoded, 'no translator must mean code-only');
+
+            $plainValidator = new WorkloadDescriptorValidator($config);
+            $response = $plainValidator->validate($this->request('POST', '/calculate', [], ''), $calcRoute);
             $decoded = json_decode($response->body(), true);
             $this->assertSame(['error' => ['code' => 'workload.invalid_calculation']], $decoded, 'no translator must mean code-only');
         } finally {
@@ -761,6 +775,23 @@ final class WorkloadLimitTest extends TestCase
         return array_merge(['max_body_bytes' => 65536, 'max_json_depth' => 32], $overrides);
     }
 
+    /**
+     * Test-only work-descriptor extractor: maps the request body's
+     * 'scenarios' key to the descriptor list (null when absent). Task 1
+     * ships NO production calculation route; Tasks 4/8 supply the canonical
+     * extractor for every calculation method (ADR-0011).
+     */
+    private function bodyScenariosExtractor(): WorkDescriptorExtractor
+    {
+        return new class implements WorkDescriptorExtractor {
+            public function extract(Request $request): ?array
+            {
+                $scenarios = $request->body()['scenarios'] ?? null;
+                return is_array($scenarios) ? $scenarios : null;
+            }
+        };
+    }
+
     /** @param array<string, mixed> $overrides @return array<string, mixed> */
     private function workload(string $storagePath, array $overrides = []): array
     {
@@ -776,9 +807,6 @@ final class WorkloadLimitTest extends TestCase
             'max_client_buckets' => 1000,
             'storage_path' => $storagePath,
             'trusted_proxies' => [],
-            // Route declarations for the fail-closed payload contract (fix
-            // round 1, Important 9): /logout is not a calculation route.
-            'non_calculation_paths' => ['/logout'],
             // High-entropy test key (>= 32 chars): the middleware refuses
             // short keys since fix round 1 (Important 3).
             'client_hash_key' => 'test-key-' . bin2hex(random_bytes(16)),

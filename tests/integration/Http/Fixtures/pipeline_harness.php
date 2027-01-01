@@ -63,6 +63,29 @@ if (!is_file($bootstrap)) {
 }
 require $bootstrap;
 
+// Test-only work-descriptor extractors for the calc_route job flag (fix
+// round 2, ADR-0011). Defined only when the metadata contract exists (the
+// autoloader is registered by the bootstrap above) so this harness still
+// runs against pre-metadata productions. Note: interface_exists, not
+// class_exists — WorkDescriptorExtractor is an interface.
+if (interface_exists(\OpenWealth\Http\WorkDescriptorExtractor::class)) {
+    class HarnessBodyScenariosExtractor implements \OpenWealth\Http\WorkDescriptorExtractor
+    {
+        public function extract(\OpenWealth\Http\Request $request): ?array
+        {
+            $scenarios = $request->body()['scenarios'] ?? null;
+            return is_array($scenarios) ? $scenarios : null;
+        }
+    }
+    class HarnessAbsentExtractor implements \OpenWealth\Http\WorkDescriptorExtractor
+    {
+        public function extract(\OpenWealth\Http\Request $request): ?array
+        {
+            return null;
+        }
+    }
+}
+
 foreach ([
     'OpenWealth\\Http\\Kernel',
     'OpenWealth\\Http\\Router',
@@ -100,21 +123,39 @@ try {
     $spyCalls = 0;
 
     $registerRoutes = null;
-    if (!empty($job['spy_route']) || !empty($job['boom_route'])) {
+    if (!empty($job['spy_route']) || !empty($job['boom_route']) || !empty($job['calc_route'])) {
         $registerRoutes = static function (OpenWealth\Http\Router $router, OpenWealth\Infrastructure\I18n\Translator $translator) use (&$spyCalls, $job): void {
+            // Fix round 2 (ADR-0011): routes declare explicit matched-route
+            // workload metadata. Pre-metadata productions ignore the extra
+            // argument (null), so this harness runs against both.
+            $nonCalc = class_exists(\OpenWealth\Http\RouteWorkload::class)
+                ? \OpenWealth\Http\RouteWorkload::nonCalculation()
+                : null;
             if (!empty($job['spy_route'])) {
                 $handler = static function (OpenWealth\Http\Request $request) use (&$spyCalls, $job): OpenWealth\Http\Response {
                     $spyCalls++;
                     $body = !empty($job['spy_echo_body']) ? (string)json_encode($request->body()) : 'spy-ok';
                     return new OpenWealth\Http\Response(200, ['Content-Type' => 'text/plain'], $body);
                 };
-                $router->add('GET', '/spy', $handler);
-                $router->add('POST', '/spy', $handler);
+                $router->add('GET', '/spy', $handler, $nonCalc);
+                $router->add('POST', '/spy', $handler, $nonCalc);
             }
             if (!empty($job['boom_route'])) {
                 $router->add('GET', '/boom', static function (OpenWealth\Http\Request $request): OpenWealth\Http\Response {
                     throw new \RuntimeException('boom at /secret/internal/path with SQL password=hunter2');
-                });
+                }, $nonCalc);
+            }
+            if (!empty($job['calc_route']) && class_exists(\OpenWealth\Http\RouteWorkload::class)) {
+                // Test-only calculation routes with explicit metadata:
+                // POST /calc extracts the body's 'scenarios' descriptor list;
+                // GET /calcget declares calculation with an extractor that
+                // always finds no descriptor (safe methods are NOT exempt).
+                $calcHandler = static function (OpenWealth\Http\Request $request) use (&$spyCalls): OpenWealth\Http\Response {
+                    $spyCalls++;
+                    return new OpenWealth\Http\Response(200, ['Content-Type' => 'text/plain'], 'calc-ok');
+                };
+                $router->add('POST', '/calc', $calcHandler, \OpenWealth\Http\RouteWorkload::calculation(new HarnessBodyScenariosExtractor()));
+                $router->add('GET', '/calcget', $calcHandler, \OpenWealth\Http\RouteWorkload::calculation(new HarnessAbsentExtractor()));
             }
         };
     }

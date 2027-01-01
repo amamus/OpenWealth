@@ -131,40 +131,85 @@ access — remain explicit blockers and must never be manufactured or inferred.
 
 ## ADR-0010 — Route-specific fail-closed calculation payload contract (M2 Task 1 fix round 1)
 
-**Status:** Accepted at `2027-01-01T00:29:55.000Z` (UTC).
+**Status:** SUPERSEDED by ADR-0011 at `2027-01-01T00:49:32.000Z` (UTC). Retained for
+history only — do not implement against this ADR. Independent re-review round 2 found
+its path-only classification regressed required 404/405 responses (workload ran before
+routing) and was not a viable Task 4/8 canonical/session integration contract.
+
 **Source:** independent review round 1, Important finding 9 (additive workload payload
 contract fail-open), resolved under the standing owner instruction "do not ask again, go
 allways with your recommanded option" by choosing the reviewer's first/recommended option.
 
-**Decision:** workload admission validates calculation input under a route-specific,
-fail-closed descriptor contract instead of the previous additive pass-through:
+**Decision (superseded):** workload admission validates calculation input under a
+route-specific, fail-closed descriptor contract instead of the previous additive
+pass-through: safe methods skip body validation; paths declared in
+`workload.non_calculation_paths` skip it on non-safe requests; every other non-safe
+request had to present a universal `scenarios`/`_csrf` payload with six descriptor keys.
 
-- Safe methods (GET/HEAD/OPTIONS) never carry calculation input and skip body validation.
-- Paths declared in `workload.non_calculation_paths` (committed default: `['/logout']`)
-  skip body validation on non-safe requests; counters still apply. Absent configuration
-  means NO exclusions (fail closed).
-- Every other non-safe request is a calculation route whose body MUST satisfy the
-  contract: top-level keys are exactly `scenarios` and `_csrf`; `scenarios` must be an
-  array of at most `max_scenarios` descriptors; each descriptor may contain only
-  `term_months`, `annual_rate`, `amounts`, `dates`, `items`, `events`. Unknown, missing
-  or nested calculation-shaped keys are rejected with 422 `workload.invalid_calculation`.
-  Top-level unwrapped descriptor shapes are no longer accepted.
+**Rationale (historical):** the previous additive contract passed unrecognized keys
+through, so calculation-shaped bodies could bypass work validation. Superseded because
+path-only classification runs before routing (breaking 404/405) and cannot express
+Task 4/8 canonical/session input on every method.
 
-**Rationale:** the previous contract validated only seven recognized top-level keys and
-passed everything else through, so calculation-shaped bodies using different or nested
-keys bypassed amount/rate/date/term/work validation before Tasks 4/8 depended on it.
-The route-declaration list keeps GET/home and logout coherent while making every
-calculation route fail closed by default. Actual exploitability against the future engine
-could not be verified in Task 1 (no engine is wired yet); the contract removes the
-bypass structurally.
+**Evidence (historical):** review `task-1-review-round-1.md` (Important 9); fix-round
+regressions and mutation check J (superseded by ADR-0011 evidence).
 
-**Evidence:** review `task-1-review-round-1.md` (Important 9, incl. the pass-through pin
-at `tests/integration/Http/WorkloadLimitTest.php:112-113`); fix-round regressions
-`WorkloadLimitTest::testCalculationPayloadContractIsFailClosed` and the updated
-`testCalculationWorkBoundsUseCheckedArithmetic` (unknown top-level key, nested
-`data.scenarios`, missing scenarios, unknown scenario key, unwrapped descriptor → 422;
-`_csrf` allowed; POST /logout arbitrary body → pass with counters consumed; GET skips);
-mutation check J (body validation disabled) killed by both tests and restored.
+## ADR-0011 — Every-request admission before any rejection; matched-route metadata for calculation validation (M2 Task 1 fix round 2)
+
+**Status:** Accepted at `2027-01-01T00:49:32.000Z` (UTC). **Supersedes ADR-0010.**
+**Source:** independent re-review round 2, Important findings 1 and 6 (early rejections
+bypass counters; ADR-0010 regresses 404/405 and does not fit Task 4/8), resolved under
+the standing owner instruction "do not ask again, go allways with your recommanded
+option" by adopting the reviewer's root-cause architecture.
+
+**Decision:**
+
+1. **Every-request admission is separated from calculation validation.**
+   `WorkloadLimitMiddleware` is now purely the admission stage: exactly ONE client/global
+   counter consume per request, placed in the kernel pipeline BEFORE any rejection —
+   request limits (oversize/depth/malformed JSON), the HTTPS redirect, routing 404/405,
+   matched-route descriptor validation and CSRF. No other stage consumes counters (no
+   double counting). Repeated early rejections therefore eventually produce 429 with
+   Retry-After; capacity remains 503; every early rejection still makes zero
+   controller/engine calls. The kernel decorates admission rejections explicitly so they
+   carry the mandatory security/no-store headers.
+2. **Route classification comes only from explicit MATCHED-ROUTE metadata.**
+   `Router::add()` accepts an optional `RouteWorkload` (default: non-calculation for
+   backward compatibility). `RouteWorkload::nonCalculation()` declares a non-calculation
+   route; `RouteWorkload::calculation($extractor)` declares a calculation route with a
+   fail-closed `WorkDescriptorExtractor`. The router passes the matched metadata to the
+   before-handler hook; unknown paths (404) and wrong methods (405) return before the
+   hook and are never classified. Path-based classification (`non_calculation_paths`
+   config) is removed.
+3. **Descriptor validation is fail-closed on every method.** The
+   `WorkloadDescriptorValidator` (invoked by the hook before CSRF) skips non-calculation
+   routes; a calculation route whose extractor finds no required descriptor is rejected
+   422 on ANY method — safe methods are not automatically exempt, so Task 8
+   session-resident GET simulations can be bounded. Bounds checking (term/rate/amounts/
+   dates/items/work, checked arithmetic) is unchanged.
+4. **Task 1 defines only the integration boundary.** No production calculation route
+   ships in Task 1 and no canonical schema is invented. Tasks 4/8 MUST supply and test
+   the actual canonical `WorkDescriptorExtractor` on every calculation method; the
+   validator checks work bounds only, while canonical schema validation (unknown input
+   keys etc.) belongs to the Task 4 input model.
+
+**Rationale:** the repeated status-specific patches shared one architectural cause —
+counter consumption, calculation validation, early rejection and route classification
+were coupled in one middleware sequence. Separating admission (before any rejection),
+bounded request limits, explicit route matching, matched-route metadata validation and
+CSRF satisfies the addendum's requests-per-window contract and the plan's 404/405
+requirements simultaneously.
+
+**Evidence:** controller probes `task-1-controller-probes-round-2.md` (oversize 413 with
+no counter entries; POST /missing → 422 instead of 404; PUT / → 422 instead of 405);
+fix-round regressions `FrontControllerPipelineTest::testEveryEarlyRejectionConsumesExactlyOneAdmissionBeforeAnyRejection`
+(repeated 413s → 429 + Retry-After, counter state proves exactly one admission per
+request), `::testUnknownRouteAndWrongMethodAre404And405AfterAdmission`,
+`::testCalculationRouteMetadataFailsClosedInThePipeline` (missing descriptor → 422
+before CSRF; valid descriptor + token → controller; GET calculation route → 422),
+`RouterTest::testMatchedRouteMetadataReachesTheHookAndUnknownRoutesNeverDo`, reworked
+`WorkloadLimitTest` (validator-driven bounds matrix, metadata semantics); mutation
+checks L (admission bypassed) and M (validator removed) killed and restored.
 
 ## Review rulings log
 

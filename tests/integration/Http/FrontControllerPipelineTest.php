@@ -431,6 +431,229 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 2 (Important 1, ADR-0011): EVERY request consumes exactly one
+     * client/global admission BEFORE any rejection. Repeated oversize
+     * rejections must eventually produce 429 with Retry-After (admission
+     * rejects before the request-limit stage), capacity stays 503, counter
+     * state proves exactly one consume per request (no double counting), and
+     * every early rejection still makes zero controller calls with mandatory
+     * security headers on every response.
+     */
+    public function testEveryEarlyRejectionConsumesExactlyOneAdmissionBeforeAnyRejection(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $workloadStorage);
+            $override['workload']['client_limit'] = 3; // small limit so repetition reaches 429
+
+            $oversize = fn(): array => [
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('POST', '/spy', ['CONTENT_TYPE' => 'application/json']),
+                'raw_body' => str_repeat('x', 70000),
+            ];
+
+            // Requests 1-3: admission allows, the request-limit stage rejects
+            // with 413 — but the admission was already consumed.
+            for ($i = 1; $i <= 3; $i++) {
+                $out = $this->runHarness($oversize());
+                $this->assertNull($out['threw']);
+                $this->assertSame(413, $out['status'], "request {$i} must be 413 (admission allowed, size rejects)");
+                $this->assertSame('http.body_too_large', $this->errorCode($out['body']));
+                $this->assertSame(0, $out['spy_calls'], 'early rejection must make zero controller calls');
+                $this->assertSecurityHeaders($out['headers']);
+            }
+
+            // Counter state after the three 413s proves each early rejection
+            // consumed exactly one admission (pre-fix round 2 these requests
+            // bypassed the counters entirely and no counter files existed).
+            $global = json_decode((string)file_get_contents($workloadStorage . '/global.count'), true);
+            $this->assertSame(3, $global['count'] ?? null, 'each 413 rejection must consume exactly one admission');
+
+            // Request 4: the admission itself rejects with 429 + Retry-After
+            // BEFORE the request-limit stage (which would say 413).
+            $out = $this->runHarness($oversize());
+            $this->assertNull($out['threw']);
+            $this->assertSame(429, $out['status'], 'repeated early rejections must eventually produce 429');
+            $this->assertSame('workload.rate_exceeded', $this->errorCode($out['body']));
+            $retryAfter = $out['headers']['Retry-After'] ?? null;
+            $this->assertTrue(is_string($retryAfter) && ctype_digit($retryAfter) && (int)$retryAfter >= 1, '429 must carry Retry-After');
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertSecurityHeaders($out['headers']);
+
+            // Counter state proves no double counting and no bypass: the three
+            // allowed admissions incremented exactly once each; the denied
+            // fourth consume made the 429 decision without incrementing (the
+            // store's pinned semantics: a rejected consume never burns
+            // budget). The 429 status itself proves the fourth request reached
+            // admission instead of bypassing it.
+            $global = json_decode((string)file_get_contents($workloadStorage . '/global.count'), true);
+            $this->assertSame(3, $global['count'] ?? null, 'no double counting: three allowed admissions, one denied decision');
+            $buckets = glob($workloadStorage . '/client_*.count') ?: [];
+            $this->assertCount(1, $buckets, 'one client bucket for the single remote address');
+            $client = json_decode((string)file_get_contents($buckets[0]), true);
+            $this->assertSame(3, $client['count'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 2 (Important 6, ADR-0011): route matching produces the
+     * required 404/405 BEFORE calculation validation or controller
+     * invocation — and only AFTER the every-request admission. Unknown routes
+     * are never classified as calculation routes.
+     */
+    public function testUnknownRouteAndWrongMethodAre404And405AfterAdmission(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $workloadStorage);
+
+            // Unknown path with a non-safe method and a body: 404 (localized
+            // HTML), never a workload 422 — and the admission was consumed.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('POST', '/missing'),
+                'post' => ['scenarios' => [['term_months' => 12]]],
+            ]);
+            $this->assertNull($out['threw']);
+            $this->assertSame(404, $out['status'], 'unknown routes must be 404, never workload-classified');
+            $this->assertTrue(str_contains($out['body'], 'Seite nicht gefunden'), 'localized 404 must render');
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertTrue(is_file($workloadStorage . '/global.count'), 'the admission must be consumed before the 404');
+
+            // Known path, wrong method: 405 with Allow, after admission.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('PUT', '/'),
+                'post' => [],
+            ]);
+            $this->assertNull($out['threw']);
+            $this->assertSame(405, $out['status'], 'wrong method must be 405, never workload-classified');
+            $this->assertSame('http.method_not_allowed', $this->errorCode($out['body']));
+            $this->assertSame('GET', $out['headers']['Allow'] ?? null);
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertSecurityHeaders($out['headers']);
+            $global = json_decode((string)file_get_contents($workloadStorage . '/global.count'), true);
+            $this->assertSame(2, $global['count'] ?? null, 'both rejections consumed exactly one admission each');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 2 (Important 6, ADR-0011): calculation routes declare a
+     * fail-closed work-descriptor extractor via matched-route metadata. A
+     * calculation route missing its required descriptor fails closed (422)
+     * AFTER admission and BEFORE CSRF; safe methods are not exempt; unknown
+     * routes are never classified. Task 1 ships no production calculation
+     * route — the harness registers test-only ones to pin the integration
+     * contract.
+     */
+    public function testCalculationRouteMetadataFailsClosedInThePipeline(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $workloadStorage);
+
+            // Calculation route missing its required descriptor → 422, after
+            // exactly one admission, BEFORE CSRF (a missing token would say
+            // 403), zero controller calls.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'calc_route' => true,
+                'server' => $this->server('POST', '/calc'),
+                'post' => [],
+            ]);
+            $this->assertNull($out['threw']);
+            $this->assertSame(422, $out['status'], 'descriptor validation must run before CSRF');
+            $this->assertSame('workload.invalid_calculation', $this->errorCode($out['body']));
+            $this->assertSame(0, $out['spy_calls'], 'descriptor rejection must make zero controller calls');
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertTrue(is_file($workloadStorage . '/global.count'), 'admission must be consumed before the descriptor rejection');
+
+            // Present, in-bounds descriptor but NO CSRF token → 403: proves
+            // validation passed and CSRF runs after it, before the controller.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'calc_route' => true,
+                'server' => $this->server('POST', '/calc'),
+                'post' => ['scenarios' => [['term_months' => 12]]],
+            ]);
+            $this->assertSame(403, $out['status']);
+            $this->assertSame('csrf.token_missing', $this->errorCode($out['body']));
+            $this->assertSame(0, $out['spy_calls']);
+
+            // Out-of-bounds descriptor → 422 with the stable bounds code,
+            // again before CSRF.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'calc_route' => true,
+                'server' => $this->server('POST', '/calc'),
+                'post' => ['scenarios' => [['term_months' => 99999]]],
+            ]);
+            $this->assertSame(422, $out['status']);
+            $this->assertSame('workload.term_out_of_range', $this->errorCode($out['body']));
+            $this->assertSame(0, $out['spy_calls']);
+
+            // Valid descriptor AND valid CSRF token → the controller runs.
+            // Token flow across two isolated client contexts (same jar).
+            $contextA = $this->runHarness([
+                'mode' => 'kernel',
+                'config_override' => $override,
+                'calc_route' => true,
+                'server' => $this->server('GET', '/'),
+                'get_csrf_token' => true,
+            ]);
+            $this->assertNull($contextA['threw']);
+            $token = $contextA['csrf_token'];
+            $jar = $contextA['session_id'];
+            $this->assertTrue(is_string($token) && $token !== '' && $jar !== '');
+
+            $out = $this->runHarness([
+                'mode' => 'kernel',
+                'config_override' => $override,
+                'calc_route' => true,
+                'session_id' => $jar,
+                'server' => $this->server('POST', '/calc', ['HTTP_X_CSRF_TOKEN' => $token]),
+                'post' => ['scenarios' => [['term_months' => 12]]],
+            ]);
+            $this->assertNull($out['threw']);
+            $this->assertSame(200, $out['status'], 'valid descriptor + valid token must reach the controller');
+            $this->assertSame('calc-ok', $out['body']);
+            $this->assertSame(1, $out['spy_calls']);
+
+            // Safe methods are NOT exempt when matched-route metadata declares
+            // calculation: GET /calcget (extractor always finds no descriptor)
+            // fails closed instead of skipping validation.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'calc_route' => true,
+                'server' => $this->server('GET', '/calcget'),
+            ]);
+            $this->assertSame(422, $out['status'], 'safe methods must not be exempt when metadata declares calculation');
+            $this->assertSame('workload.invalid_calculation', $this->errorCode($out['body']));
+            $this->assertSame(0, $out['spy_calls'], 'each harness run is an isolated process; the controller must not run');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, string> $extra @return array<string, string> */
@@ -454,10 +677,8 @@ final class FrontControllerPipelineTest extends TestCase
                 // High-entropy test key: production composition fails closed
                 // without one since fix round 1 (Important 3).
                 'client_hash_key' => str_repeat('k', 40),
-                // Route declarations for the fail-closed payload contract
-                // (Important 9): /logout and the test spy route are not
-                // calculation routes.
-                'non_calculation_paths' => ['/logout', '/spy'],
+                // Fix round 2 (ADR-0011): path-based route classification is
+                // removed; routes declare matched-route metadata in code.
             ],
         ];
     }

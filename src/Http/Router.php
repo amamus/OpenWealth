@@ -6,21 +6,26 @@ namespace OpenWealth\Http;
 use OpenWealth\Infrastructure\I18n\Translator;
 
 /**
- * Explicit method/path router (M2 Task 1).
+ * Explicit method/path router (M2 Task 1; fix round 2 ADR-0011 adds matched-
+ * route workload metadata).
  *
  * Only explicitly registered method+path pairs dispatch. Unknown paths
  * return 404 and known paths with an unsupported method return 405 (with an
- * Allow header) — in both cases without invoking any handler. Route matching
- * happens first; an optional before-handler hook (used by the front
- * controller for CSRF) runs after matching and before the controller, and a
- * Response returned by the hook short-circuits dispatch.
+ * Allow header) — in both cases WITHOUT invoking the hook or any handler, so
+ * unknown/wrong-method requests are never workload-classified. Route matching
+ * happens first; an optional before-handler hook (used by the front controller
+ * for matched-route descriptor validation and CSRF) runs after matching and
+ * before the controller, and a Response returned by the hook short-circuits
+ * dispatch. The hook receives the request plus the MATCHED route's
+ * RouteWorkload metadata (fix round 2, ADR-0011); hooks declaring only the
+ * request parameter remain compatible.
  *
  * JSON rejections carry the stable technical code plus, when a translator is
  * wired, the localized dictionary message (fix round 1, Important 8).
  */
 final class Router
 {
-    /** @var array<string, array<string, callable>> path => (method => handler) */
+    /** @var array<string, array<string, array{handler: callable, workload: RouteWorkload}>> path => (method => route) */
     private array $routes = [];
 
     public function __construct(
@@ -29,7 +34,7 @@ final class Router
     ) {
     }
 
-    public function add(string $method, string $path, callable $handler): void
+    public function add(string $method, string $path, callable $handler, ?RouteWorkload $workload = null): void
     {
         $method = strtoupper(trim($method));
         if ($method === '') {
@@ -38,7 +43,12 @@ final class Router
         if (!str_starts_with($path, '/')) {
             throw new \InvalidArgumentException('route path must start with /');
         }
-        $this->routes[$path][$method] = $handler;
+        $this->routes[$path][$method] = [
+            'handler' => $handler,
+            // Explicit matched-route metadata; absent means non-calculation
+            // (backward-compatible default, ADR-0011).
+            'workload' => $workload ?? RouteWorkload::nonCalculation(),
+        ];
     }
 
     public function dispatch(Request $request, ?callable $beforeHandler = null): Response
@@ -56,14 +66,18 @@ final class Router
             ]);
         }
 
+        $route = $handlers[$method];
         if ($beforeHandler !== null) {
-            $result = $beforeHandler($request);
+            // Matching first: the hook (descriptor validation, then CSRF)
+            // runs only for MATCHED routes and receives their explicit
+            // metadata — unknown/wrong-method requests never reach it.
+            $result = $beforeHandler($request, $route['workload']);
             if ($result instanceof Response) {
                 return $result;
             }
         }
 
-        $response = $handlers[$method]($request);
+        $response = ($route['handler'])($request);
         if (!$response instanceof Response) {
             throw new \UnexpectedValueException('route handlers must return an OpenWealth\\Http\\Response');
         }

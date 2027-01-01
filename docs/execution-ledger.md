@@ -203,3 +203,32 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   `3d3451877d4c33a4efed763c0747bc4abbdb6c0d`; hash key/storage/corruption fail-closed
   `dbb096026e6871d306893a9374b6e09cf46b73b8`; payload contract + this ruling record
   (this commit). Full report: `task-1-fix-round-1-report.md` in the SDD workspace.
+
+## M2 Task 1 fix round 2 (2027-01-01, FIX_BASE fbecf481cb2eaa1e925f9ef660cb8f2be2196441)
+
+- Independent re-review round 2: **no Critical open, 7 Important open** — verbatim report
+  `task-1-review-round-2.md`, controller probes `task-1-controller-probes-round-2.md`.
+  Root cause ruled architectural: counter consumption, calculation validation, early
+  rejection and route classification were coupled in one middleware sequence.
+- **Admission/routing ruling (Important 1 + 6):** under the standing no-ask instruction,
+  the reviewer's root-cause architecture adopted and recorded as **ADR-0011** (supersedes
+  ADR-0010): every-request counter admission before ANY rejection (exactly one consume,
+  no double counting; repeated early rejections → 429 + Retry-After; capacity 503; zero
+  controller calls); route classification only via explicit MATCHED-ROUTE metadata
+  (`RouteWorkload` + `WorkDescriptorExtractor`); routing 404/405 before validation; safe
+  methods not exempt when metadata declares calculation; Task 1 defines only the
+  integration boundary — Tasks 4/8 must supply and test the canonical extractor on every
+  calculation method. Path-based `non_calculation_paths` classification removed.
+- Slice R2-1 commit (architecture core): new `RouteWorkload`, `WorkDescriptorExtractor`,
+  `WorkloadDescriptorValidator`; `WorkloadLimitMiddleware` reduced to admission;
+  `Router` metadata + hook signature; `Kernel` pipeline reorder; `_translator` config key
+  replaced by optional constructor dependencies (Minor 4). RED evidence: undefined
+  metadata classes, 422-instead-of-404/405, repeated rejections never reaching 429,
+  missing counter consumption. GREEN: RouterTest 5/40, WorkloadLimitTest 12/377,
+  FrontControllerPipelineTest 11/229; full suite 133 tests/2077 assertions exit 0.
+  Mutations L (admission bypassed) and M (validator removed) killed and restored.
+- Remaining round-2 slices: session ini_set read-back + cleanup cap charging (Important
+  2/3 + Minors 2/3), counter store bounded enumeration + fail-closed adverse paths
+  (Important 4), last-resort error headers (Important 5), HMAC CSPRNG encoding contract
+  (Important 7 + ADR-0012), remaining minors (body-read failure, malformed local.php,
+  subprocess stderr evidence, deferred legacy-constructor note).

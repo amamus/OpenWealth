@@ -125,6 +125,61 @@ final class RouterTest extends TestCase
         );
     }
 
+    /**
+     * Fix round 2 (Important 6 / ADR-0011): route classification comes from
+     * explicit MATCHED-ROUTE metadata passed to the before-handler hook —
+     * never from path patterns. Unknown paths and wrong methods never reach
+     * the hook, so they are never classified as calculation routes.
+     */
+    public function testMatchedRouteMetadataReachesTheHookAndUnknownRoutesNeverDo(): void
+    {
+        $router = new Router();
+        $extractor = new class implements \OpenWealth\Http\WorkDescriptorExtractor {
+            public function extract(Request $request): ?array
+            {
+                return [['term_months' => 12]];
+            }
+        };
+        $calculation = \OpenWealth\Http\RouteWorkload::calculation($extractor);
+        $nonCalculation = \OpenWealth\Http\RouteWorkload::nonCalculation();
+
+        $router->add('POST', '/calc', static fn(Request $request): Response => new Response(200, [], 'calc'), $calculation);
+        $router->add('GET', '/', static fn(Request $request): Response => new Response(200, [], 'home'), $nonCalculation);
+        // Default (no metadata) remains non-calculation for backward compatibility.
+        $router->add('GET', '/legacy', static fn(Request $request): Response => new Response(200, [], 'legacy'));
+
+        $seen = [];
+        $hook = static function (Request $request, ?\OpenWealth\Http\RouteWorkload $workload = null) use (&$seen): ?Response {
+            $seen[] = [$request->method() . ' ' . $request->path(), $workload];
+            return null;
+        };
+
+        $response = $router->dispatch($this->request('POST', '/calc'), $hook);
+        $this->assertSame(200, $response->status());
+        $this->assertSame($calculation, $seen[0][1], 'the matched calculation metadata must reach the hook');
+        $this->assertTrue($seen[0][1]->isCalculation());
+        $this->assertSame($extractor, $seen[0][1]->extractor());
+
+        $response = $router->dispatch($this->request('GET', '/'), $hook);
+        $this->assertSame(200, $response->status());
+        $this->assertSame($nonCalculation, $seen[1][1]);
+        $this->assertFalse($seen[1][1]->isCalculation());
+
+        $response = $router->dispatch($this->request('GET', '/legacy'), $hook);
+        $this->assertSame(200, $response->status());
+        $this->assertFalse($seen[2][1]->isCalculation(), 'routes without metadata default to non-calculation');
+
+        // Unknown path: 404 before the hook — never classified.
+        $response = $router->dispatch($this->request('POST', '/missing'), $hook);
+        $this->assertSame(404, $response->status());
+        $this->assertCount(3, $seen, 'unknown routes must never reach the hook (never classified)');
+
+        // Wrong method on a known path: 405 before the hook — never classified.
+        $response = $router->dispatch($this->request('PUT', '/'), $hook);
+        $this->assertSame(405, $response->status());
+        $this->assertCount(3, $seen, 'wrong-method requests must never reach the hook');
+    }
+
     private function request(string $method, string $path): Request
     {
         return Request::fromGlobals(['REQUEST_METHOD' => $method, 'REQUEST_URI' => $path], [], [], '');
