@@ -25,6 +25,9 @@ declare(strict_types=1);
  *   spy_echo_body   spy handler returns json_encode($request->body())
  *   boom_route      register GET /boom whose handler throws with a secret
  *                   message (pipeline-exception regression)
+ *   project_root    override the project root passed to run() (the bootstrap
+ *                   itself is always loaded from the real repo root): a
+ *                   nonexistent root exercises the last-resort safe boundary
  * Output: single JSON object on stdout, emitted after all session operations.
  */
 
@@ -178,7 +181,13 @@ try {
             $out['csrf_token'] = $kernel->csrfToken();
         }
     } else {
-        $response = OpenWealth\run($server, $query, $post, $rawBody, $repoRoot, $configOverride, $registerRoutes);
+        // 'project_root' overrides the project root passed to run() while the
+        // bootstrap is loaded from the real repo root (fix round 2,
+        // Important 5 — nonexistent-root last-resort boundary probe).
+        $projectRoot = isset($job['project_root']) && is_string($job['project_root']) && $job['project_root'] !== ''
+            ? $job['project_root']
+            : $repoRoot;
+        $response = OpenWealth\run($server, $query, $post, $rawBody, $projectRoot, $configOverride, $registerRoutes);
     }
 
     $out['status'] = $response->status();

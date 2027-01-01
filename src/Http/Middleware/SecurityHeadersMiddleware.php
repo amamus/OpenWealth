@@ -22,6 +22,16 @@ use OpenWealth\Http\Response;
  */
 final class SecurityHeadersMiddleware
 {
+    /**
+     * Fixed safe header values (single source of truth). The composition
+     * root's last-resort error boundary reuses these constants so the final
+     * fallback carries the complete mandatory set without any configuration,
+     * dictionary or template (fix round 2, Important 5).
+     */
+    public const DEFAULT_CONTENT_SECURITY_POLICY = "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    public const DEFAULT_REFERRER_POLICY = 'no-referrer';
+    public const STRICT_TRANSPORT_SECURITY = 'max-age=31536000';
+
     private readonly bool $forceHttps;
     private readonly string $contentSecurityPolicy;
     private readonly string $referrerPolicy;
@@ -40,13 +50,13 @@ final class SecurityHeadersMiddleware
         }
         $this->forceHttps = $forceHttps;
 
-        $csp = $security['content_security_policy'] ?? "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+        $csp = $security['content_security_policy'] ?? self::DEFAULT_CONTENT_SECURITY_POLICY;
         if (!is_string($csp) || $csp === '') {
             throw new \InvalidArgumentException('security.content_security_policy must be a non-empty string');
         }
         $this->contentSecurityPolicy = $csp;
 
-        $referrerPolicy = $security['referrer_policy'] ?? 'no-referrer';
+        $referrerPolicy = $security['referrer_policy'] ?? self::DEFAULT_REFERRER_POLICY;
         if (!is_string($referrerPolicy) || $referrerPolicy === '') {
             throw new \InvalidArgumentException('security.referrer_policy must be a non-empty string');
         }
@@ -93,7 +103,7 @@ final class SecurityHeadersMiddleware
             ->withHeader('X-Frame-Options', 'DENY')
             ->withHeader('Cache-Control', 'no-store');
         if ($request->isSecure()) {
-            $response = $response->withHeader('Strict-Transport-Security', 'max-age=31536000');
+            $response = $response->withHeader('Strict-Transport-Security', self::STRICT_TRANSPORT_SECURITY);
         }
         return $response;
     }

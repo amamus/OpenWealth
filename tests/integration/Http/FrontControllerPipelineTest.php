@@ -234,6 +234,56 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 2 (Important 5) — extends the nonexistent-root controller
+     * probe into a regression test: the LAST-RESORT safe boundary (no config,
+     * no dictionary, no template — the project root does not exist) must
+     * still carry the COMPLETE mandatory header set with fixed safe values,
+     * including HSTS on secure requests, and must disclose nothing.
+     */
+    public function testLastResortFallbackCarriesTheCompleteMandatoryHeaderSet(): void
+    {
+        try {
+            $missingRoot = $this->tempDir() . '/does-not-exist';
+
+            // Secure request: the complete set including HSTS.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'project_root' => $missingRoot,
+                'server' => $this->server('GET', '/'),
+            ]);
+            $this->assertNull($out['threw'], 'the last-resort boundary must contain total composition failure: ' . json_encode($out['threw']));
+            $this->assertSame(500, $out['status']);
+            $headers = $out['headers'];
+            $this->assertSame("default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", $headers['Content-Security-Policy'] ?? null, 'fixed safe CSP must be present even with no configuration');
+            $this->assertSame('no-referrer', $headers['Referrer-Policy'] ?? null, 'Referrer-Policy must be present');
+            $this->assertSame('nosniff', $headers['X-Content-Type-Options'] ?? null);
+            $this->assertSame('DENY', $headers['X-Frame-Options'] ?? null, 'frame protection must be present');
+            $this->assertSame('no-store', $headers['Cache-Control'] ?? null);
+            $this->assertSame('max-age=31536000', $headers['Strict-Transport-Security'] ?? null, 'HSTS must be present on secure requests');
+            $this->assertSame('', $out['body'], 'the last-resort body must disclose nothing');
+            $this->assertFalse(str_contains((string)json_encode($headers), $missingRoot), 'no path may be disclosed in headers');
+
+            // Insecure request: the same fixed set, but no HSTS.
+            $out2 = $this->runHarness([
+                'mode' => 'run',
+                'project_root' => $missingRoot,
+                'server' => $this->server('GET', '/', ['HTTPS' => 'off']),
+            ]);
+            $this->assertNull($out2['threw'], 'insecure last-resort run must not throw: ' . json_encode($out2['threw']));
+            $this->assertSame(500, $out2['status']);
+            $headers2 = $out2['headers'];
+            $this->assertSame("default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'", $headers2['Content-Security-Policy'] ?? null);
+            $this->assertSame('no-referrer', $headers2['Referrer-Policy'] ?? null);
+            $this->assertSame('nosniff', $headers2['X-Content-Type-Options'] ?? null);
+            $this->assertSame('DENY', $headers2['X-Frame-Options'] ?? null);
+            $this->assertSame('no-store', $headers2['Cache-Control'] ?? null);
+            $this->assertFalse(isset($headers2['Strict-Transport-Security']), 'HSTS must not be emitted on insecure requests');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testPipelineExceptionsReturnDecoratedSafeErrors(): void
     {
         try {

@@ -430,13 +430,23 @@ function safeErrorResponse(string $projectRoot, ?array $config, array $server, a
             ];
             return (new SecurityHeadersMiddleware($fallbackConfig))->decorate($response, $request);
         } catch (\Throwable) {
-            // Bare minimum: no template, dictionary or configuration — an
-            // empty body that discloses nothing, still no-store and nosniff.
-            return new Response(500, [
+            // Last resort: no template, dictionary or configuration — an
+            // empty body that discloses nothing, carrying the COMPLETE
+            // mandatory security/no-store header set with fixed safe values
+            // (fix round 2, Important 5). HSTS only on secure requests,
+            // mirroring SecurityHeadersMiddleware::decorate().
+            $headers = [
                 'Content-Type' => 'text/plain; charset=UTF-8',
-                'Cache-Control' => 'no-store',
+                'Content-Security-Policy' => SecurityHeadersMiddleware::DEFAULT_CONTENT_SECURITY_POLICY,
+                'Referrer-Policy' => SecurityHeadersMiddleware::DEFAULT_REFERRER_POLICY,
                 'X-Content-Type-Options' => 'nosniff',
-            ], '');
+                'X-Frame-Options' => 'DENY',
+                'Cache-Control' => 'no-store',
+            ];
+            if ($request->isSecure()) {
+                $headers['Strict-Transport-Security'] = SecurityHeadersMiddleware::STRICT_TRANSPORT_SECURITY;
+            }
+            return new Response(500, $headers, '');
         }
     }
 }
