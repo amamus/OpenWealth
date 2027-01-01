@@ -221,6 +221,21 @@ final class MortgageCapacityResultTest extends TestCase
         );
     }
 
+    public function testIdenticalDeterministicStepsMayReuseImmutableEvidence(): void
+    {
+        $result = $this->capacity()->largestPrincipal(1, 6.0, 1);
+        $first = $result->candidates[0];
+
+        $copy = $this->copy($result, [
+            'candidates' => [$first, $first],
+            'nextCentEvaluation' => $first->evaluation,
+        ]);
+
+        $this->assertSame(2, $copy->searchIterations);
+        $this->assertSame(2, count($copy->candidates));
+        $this->assertTrue($copy->nextCentEvaluation === $first->evaluation);
+    }
+
     public function testFullTermSearchPassesOriginalFixationThroughEveryCandidate(): void
     {
         $result = $this->capacity()->largestPrincipal(100, 0.0, 12, null, 24);

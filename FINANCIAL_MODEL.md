@@ -355,31 +355,37 @@ no successor assumption. Policy takes deterministic precedence if both caps bind
 unrepaid upper probe remains `fixation_limited`; no natural-bound `optimal` branch or
 fabricated beyond-fixation next-cent evaluation exists.
 
-Every completed candidate evaluation is retained in an ordered log, including discarded
-binary-search candidates and duplicate evaluations. A `middle === 0` correction consumes
-no candidate; full-term infeasibility evaluates one cent again; and fixation with `U = 1`
-reuses the minimum probe. `MortgageCapacityResult` retains the complete rate, payment,
-term, original fixation, policy-cap, and exact engine-version scenario. It recomputes the
+The service retains every completed candidate evaluation in an ordered log, including
+discarded binary-search candidates and duplicate evaluations. The public evidence
+contract treats these as ordered candidate positions; immutable evidence may be reused
+for identical deterministic steps. A `middle === 0` correction consumes no candidate;
+full-term infeasibility evaluates one cent again; and fixation with `U = 1` reuses the
+minimum probe. `MortgageCapacityResult` retains the complete rate, payment, term,
+original fixation, policy-cap, and exact engine-version scenario. It recomputes the
 guarded upper bound and replays the deterministic search, deriving the state, best/next
-evaluation object identity, iteration count, maximum evaluated month, and assumption
+evaluation object identity, position count, maximum evaluated month, and assumption
 metadata. Missing, extra, reordered, detached, or different-scenario evidence is rejected.
 Original fixation is passed through even when it is at least the term. The next-cent
-addition is checked, and `optimal` cannot be constructed at the monetary envelope. This proves a
-mathematically valid schedule/search path, not physical execution.
+addition is checked, and `optimal` cannot be constructed at the monetary envelope. This
+proves a mathematically valid schedule/search path, not distinct physical executions.
 
-`searchIterations` counts actual completed evaluations. `evaluatedThroughMonth` is the
-maximum entry-derived month across every logged evaluation, including discarded
-candidates; it is not a claim that every candidate reached that month, and null means no
-evaluation retained an entry. Caps require a repaid proven maximum, `optimal` an actual
-failed next-cent evaluation, `infeasible` failed one-cent evidence, and `fixation_limited`
-the retained minimum and any required upper probe without a maximum/next-cent claim.
+`searchIterations` counts logged candidate positions, including discarded and duplicate
+positions; reused immutable evidence still counts once per position and per aggregate
+work allowance. `evaluatedThroughMonth` is the maximum entry-derived month across every
+logged position, including discarded candidates; it is not a claim that every candidate
+reached that month, and null means no evaluation retained an entry. Caps require a repaid
+proven maximum, `optimal` an actual failed next-cent evaluation, `infeasible` failed
+one-cent evidence, and `fixation_limited` the retained minimum and any required upper
+probe without a maximum/next-cent claim.
 
 The default configured horizon is 600 months with at most 64 candidates. The absolute
-evidence horizon is `floor(1_000_000 / (64 × 2)) = 7_812` months, applied to the effective
-horizon `min(requested month, original fixation)`; longer original fixation metadata does
-not increase work. Retained entries plus a failure marker may not exceed that effective
-horizon. Candidate count is checked before iteration, and aggregate retained entries plus
-failure markers are checked before replay. The 1,000,000 limit covers canonical
+month cap is `floor(1_000_000 / (64 × 2)) = 7_812`: requested month, capacity term, and
+configured maximum term are each independently capped at that value. Separately, retained
+entries plus a failure marker may not exceed the effective horizon
+`min(requested month, original fixation)`. Original fixation is preserved as metadata and
+may be longer, but it neither raises the direct requested/term caps nor increases work.
+Candidate count is checked before iteration, and aggregate retained entries plus failure
+markers are checked before replay. The 1,000,000 limit covers canonical
 interest/posting calculations for **both generation and verification** (the factor two),
 including failure interest once in each pass. Identity checks, comparisons, and replay
 arithmetic are additional constant-factor work and are not included in that exact operation

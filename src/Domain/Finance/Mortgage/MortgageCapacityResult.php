@@ -9,8 +9,9 @@ use OpenWealth\Domain\Finance\MonetaryMath;
 /**
  * Bounded capacity-search outcome with replayable scenario and candidate evidence.
  *
- * The ordered candidate log includes discarded and duplicate evaluations. Replay
- * proves a mathematically valid deterministic search path, not physical execution.
+ * The ordered candidate log includes discarded and duplicate positions. Immutable
+ * evidence may be reused for identical deterministic steps; replay proves a valid
+ * mathematical path and logged-position count, not distinct physical executions.
  */
 final class MortgageCapacityResult
 {
