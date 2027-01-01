@@ -433,6 +433,45 @@ final class FrontControllerPipelineTest extends TestCase
      * alongside the stable technical code — German by default, English with an
      * en-GB override.
      */
+    /**
+     * Fix round 3 (Risk B) — routes registered WITHOUT metadata default to
+     * the distinct UNCLASSIFIED state, and the production validation hook
+     * rejects them on EVERY method before the controller with zero controller
+     * calls. Omitted metadata must never silently disable work validation
+     * (the Task 4/7/8 integration boundary is fail-closed).
+     */
+    public function testOmittedRouteMetadataIsRejectedBeforeControllerOnEveryMethod(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $workloadStorage);
+
+            foreach (['GET', 'POST'] as $method) {
+                $out = $this->runHarness([
+                    'mode' => 'run',
+                    'config_override' => $override,
+                    'unclassified_route' => true,
+                    'server' => $this->server($method, '/unclassified'),
+                    'post' => $method === 'POST' ? ['scenarios' => [['term_months' => 12]]] : [],
+                ]);
+                $this->assertNull($out['threw'], "{$method} /unclassified must not throw: " . json_encode($out['threw']));
+                $this->assertSame(422, $out['status'], "{$method} on an unclassified route must be rejected");
+                $this->assertSame('workload.unclassified_route', $this->errorCode($out['body']));
+                $this->assertSame(0, $out['spy_calls'], "{$method} unclassified rejection must make zero controller calls");
+                $this->assertSecurityHeaders($out['headers']);
+                $this->assertTrue(
+                    str_contains($out['body'], 'Die Anfrage') || str_contains($out['body'], 'unclassified'),
+                    'the rejection must carry external dictionary text, not a raw key: ' . $out['body']
+                );
+                // Admission is still consumed exactly once before the rejection.
+                $this->assertTrue(is_file($workloadStorage . '/global.count'), 'admission must be consumed before the unclassified rejection');
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testErrorResponsesCarryLocalizedMessages(): void
     {
         try {

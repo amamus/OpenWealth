@@ -45,9 +45,11 @@ final class Router
         }
         $this->routes[$path][$method] = [
             'handler' => $handler,
-            // Explicit matched-route metadata; absent means non-calculation
-            // (backward-compatible default, ADR-0011).
-            'workload' => $workload ?? RouteWorkload::nonCalculation(),
+            // Explicit matched-route metadata; absent means UNCLASSIFIED — a
+            // distinct state the production validation hook rejects before the
+            // controller (fix round 3, Risk B / ADR-0011 amendment). Legacy
+            // direct dispatch without the hook remains compatible.
+            'workload' => $workload ?? RouteWorkload::unclassified(),
         ];
     }
 

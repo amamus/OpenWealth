@@ -25,6 +25,8 @@ declare(strict_types=1);
  *   spy_echo_body   spy handler returns json_encode($request->body())
  *   boom_route      register GET /boom whose handler throws with a secret
  *                   message (pipeline-exception regression)
+ *   unclassified_route  register GET+POST /unclassified WITHOUT route
+ *                   metadata (fix round 3, Risk B omitted-metadata probe)
  *   project_root    override the project root passed to run() (the bootstrap
  *                   itself is always loaded from the real repo root): a
  *                   nonexistent root exercises the last-resort safe boundary
@@ -126,7 +128,7 @@ try {
     $spyCalls = 0;
 
     $registerRoutes = null;
-    if (!empty($job['spy_route']) || !empty($job['boom_route']) || !empty($job['calc_route'])) {
+    if (!empty($job['spy_route']) || !empty($job['boom_route']) || !empty($job['calc_route']) || !empty($job['unclassified_route'])) {
         $registerRoutes = static function (OpenWealth\Http\Router $router, OpenWealth\Infrastructure\I18n\Translator $translator) use (&$spyCalls, $job): void {
             // Fix round 2 (ADR-0011): routes declare explicit matched-route
             // workload metadata. Pre-metadata productions ignore the extra
@@ -159,6 +161,16 @@ try {
                 };
                 $router->add('POST', '/calc', $calcHandler, \OpenWealth\Http\RouteWorkload::calculation(new HarnessBodyScenariosExtractor()));
                 $router->add('GET', '/calcget', $calcHandler, \OpenWealth\Http\RouteWorkload::calculation(new HarnessAbsentExtractor()));
+            }
+            if (!empty($job['unclassified_route'])) {
+                // Fix round 3 (Risk B): routes registered WITHOUT metadata —
+                // the production hook must reject them before the controller.
+                $unclassifiedHandler = static function (OpenWealth\Http\Request $request) use (&$spyCalls): OpenWealth\Http\Response {
+                    $spyCalls++;
+                    return new OpenWealth\Http\Response(200, ['Content-Type' => 'text/plain'], 'unclassified-ok');
+                };
+                $router->add('GET', '/unclassified', $unclassifiedHandler);
+                $router->add('POST', '/unclassified', $unclassifiedHandler);
             }
         };
     }

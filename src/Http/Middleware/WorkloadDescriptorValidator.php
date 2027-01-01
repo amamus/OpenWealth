@@ -23,12 +23,15 @@ use OpenWealth\Infrastructure\I18n\Translator;
  * Non-calculation routes skip validation. Calculation routes FAIL CLOSED:
  * a missing/empty required work descriptor is rejected 422 on ANY method —
  * safe methods are not automatically exempt, so Task 8 session-resident GET
- * simulations can be bounded. Within a present descriptor list, amounts stay
- * inside the MonetaryMath cent envelope, rates are finite and within the
- * configured absolute ceiling, dates are valid ISO calendar dates, terms and
- * item counts are integers within the configured bounds, and the total
- * descriptor x month x item work is computed with checked integer arithmetic
- * before any allocation.
+ * simulations can be bounded. UNCLASSIFIED routes (metadata omitted at
+ * registration) are rejected 422 on ANY method before CSRF and the
+ * controller — omitted metadata never silently disables validation
+ * (fix round 3, Risk B / ADR-0011 amendment). Within a present descriptor
+ * list, amounts stay inside the MonetaryMath cent envelope, rates are finite
+ * and within the configured absolute ceiling, dates are valid ISO calendar
+ * dates, terms and item counts are integers within the configured bounds,
+ * and the total descriptor x month x item work is computed with checked
+ * integer arithmetic before any allocation.
  *
  * Task 1 ships no production calculation route; Tasks 4/8 supply the
  * canonical WorkDescriptorExtractor on every calculation method (ADR-0011).
@@ -69,6 +72,13 @@ final class WorkloadDescriptorValidator
      */
     public function validate(Request $request, RouteWorkload $workload): ?Response
     {
+        if ($workload->isUnclassified()) {
+            // Fail closed (fix round 3, Risk B / ADR-0011 amendment): omitted
+            // route metadata must never silently disable work-bound
+            // validation. Rejected on EVERY method, before CSRF and the
+            // controller, with zero controller calls.
+            return ErrorResponse::localized(422, 'workload.unclassified_route', $this->translator);
+        }
         if (!$workload->isCalculation()) {
             return null;
         }

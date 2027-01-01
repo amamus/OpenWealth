@@ -38,4 +38,5 @@ return [
     'workload.work_exceeded' => 'The requested calculation exceeds the allowed work bound.',
     'workload.rate_exceeded' => 'Too many requests. Please try again later.',
     'workload.capacity_exceeded' => 'Request capacity has been reached. Please try again later.',
+    'workload.unclassified_route' => 'The requested route is not classified. Please try again later.',
 ];

@@ -157,6 +157,8 @@ regressions and mutation check J (superseded by ADR-0011 evidence).
 ## ADR-0011 — Every-request admission before any rejection; matched-route metadata for calculation validation (M2 Task 1 fix round 2)
 
 **Status:** Accepted at `2027-01-01T00:49:32.000Z` (UTC). **Supersedes ADR-0010.**
+**Amended:** fix round 3 (Risk B — unclassified default, see amendment note at the end
+of this ADR; pipeline order further amended by ADR-0013).
 **Source:** independent re-review round 2, Important findings 1 and 6 (early rejections
 bypass counters; ADR-0010 regresses 404/405 and does not fit Task 4/8), resolved under
 the standing owner instruction "do not ask again, go allways with your recommanded
@@ -210,6 +212,21 @@ before CSRF; valid descriptor + token → controller; GET calculation route → 
 `RouterTest::testMatchedRouteMetadataReachesTheHookAndUnknownRoutesNeverDo`, reworked
 `WorkloadLimitTest` (validator-driven bounds matrix, metadata semantics); mutation
 checks L (admission bypassed) and M (validator removed) killed and restored.
+
+**Amendment (fix round 3, Risk B — re-review round 3 Important 2):** the omitted-metadata
+default is no longer `nonCalculation` (that fail-open default could silently disable
+work-bound validation for a future calculation route). `Router::add()` now defaults to
+`RouteWorkload::unclassified()` — a distinct state that `WorkloadDescriptorValidator`
+rejects with 422 `workload.unclassified_route` on EVERY method, before CSRF and the
+controller, with zero controller calls (external de/en dictionary entries added).
+Explicit `nonCalculation()` and `calculation($extractor)` behavior is unchanged. Legacy
+DIRECT `Router` dispatch without the production validation hook remains compatible (the
+handler runs) — pinned by `RouterTest::testOmittedMetadataIsUnclassifiedAndLegacyDirectDispatchRemainsCompatible`;
+the kernel always wires the production hook, so this compatibility cannot weaken the
+kernel. Evidence: `FrontControllerPipelineTest::testOmittedRouteMetadataIsRejectedBeforeControllerOnEveryMethod`
+(GET+POST, zero controller calls, admission still consumed), validator cases in
+`WorkloadLimitTest::testMatchedRouteMetadataDrivesFailClosedValidation`; mutations S
+(Router default reverted) and T (validator branch removed) killed and restored.
 
 ## ADR-0012 — Workload HMAC key: CSPRNG generation + strict 64-lowercase-hex encoding contract (M2 Task 1 fix round 2)
 

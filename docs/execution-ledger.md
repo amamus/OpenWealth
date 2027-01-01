@@ -289,3 +289,12 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   params); Minor 5 legacy constructor -> DEFERRED with reason (above); Minor 6
   malformed local.php -> FIXED (R2-6); Minor 7 subprocess stderr -> FIXED (R2-6,
   plus the R2-2a ini probe runner).
+- Slice R3-1 committed (Risk B, re-review round 3 Important 2): omitted route metadata
+  now defaults to RouteWorkload::unclassified() (distinct fail-closed state); the
+  production WorkloadDescriptorValidator rejects unclassified with 422
+  workload.unclassified_route on every method before CSRF/controller with zero
+  controller calls (de/en entries added). Legacy direct Router dispatch without the
+  production hook remains compatible (pinned). ADR-0011 amended. RED: undefined
+  isUnclassified/unclassified, pipeline 200 on unclassified route. GREEN: RouterTest
+  6/49, WorkloadLimitTest 16/447, pipeline 13/308; suite 150/2390 exit 0. Mutations S
+  (default reverted) and T (validator branch removed) killed and restored.

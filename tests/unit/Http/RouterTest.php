@@ -145,7 +145,9 @@ final class RouterTest extends TestCase
 
         $router->add('POST', '/calc', static fn(Request $request): Response => new Response(200, [], 'calc'), $calculation);
         $router->add('GET', '/', static fn(Request $request): Response => new Response(200, [], 'home'), $nonCalculation);
-        // Default (no metadata) remains non-calculation for backward compatibility.
+        // Recorded contract correction (fix round 3, Risk B / ADR-0011
+        // amendment): omitted metadata now defaults to UNCLASSIFIED (a
+        // distinct fail-closed state), not non-calculation.
         $router->add('GET', '/legacy', static fn(Request $request): Response => new Response(200, [], 'legacy'));
 
         $seen = [];
@@ -167,7 +169,8 @@ final class RouterTest extends TestCase
 
         $response = $router->dispatch($this->request('GET', '/legacy'), $hook);
         $this->assertSame(200, $response->status());
-        $this->assertFalse($seen[2][1]->isCalculation(), 'routes without metadata default to non-calculation');
+        $this->assertTrue($seen[2][1]->isUnclassified(), 'omitted metadata must default to the distinct unclassified state (fix round 3, Risk B)');
+        $this->assertFalse($seen[2][1]->isCalculation());
 
         // Unknown path: 404 before the hook — never classified.
         $response = $router->dispatch($this->request('POST', '/missing'), $hook);
@@ -178,6 +181,47 @@ final class RouterTest extends TestCase
         $response = $router->dispatch($this->request('PUT', '/'), $hook);
         $this->assertSame(405, $response->status());
         $this->assertCount(3, $seen, 'wrong-method requests must never reach the hook');
+    }
+
+    /**
+     * Fix round 3 (Risk B): legacy DIRECT Router dispatch without the
+     * production validation hook remains compatible (the handler runs), while
+     * the metadata itself is unclassified — the kernel always wires the
+     * production hook, so this compatibility cannot weaken the kernel.
+     * Pinned here so neither behavior regresses silently.
+     */
+    public function testOmittedMetadataIsUnclassifiedAndLegacyDirectDispatchRemainsCompatible(): void
+    {
+        $router = new Router();
+        $calls = 0;
+        $router->add('GET', '/legacy', static function (Request $request) use (&$calls): Response {
+            $calls++;
+            return new Response(200, [], 'legacy-ok');
+        });
+
+        // With the production-style hook: the hook receives the unclassified
+        // metadata (the production validator rejects it — see pipeline test).
+        $seen = null;
+        $response = $router->dispatch(
+            $this->request('GET', '/legacy'),
+            static function (Request $request, ?\OpenWealth\Http\RouteWorkload $workload = null) use (&$seen): ?Response {
+                $seen = $workload;
+                return null;
+            }
+        );
+        $this->assertSame(200, $response->status());
+        $this->assertTrue($seen instanceof \OpenWealth\Http\RouteWorkload);
+        $this->assertTrue($seen->isUnclassified(), 'omitted metadata must be unclassified, not non-calculation');
+        $this->assertFalse($seen->isCalculation());
+        $this->assertSame(1, $calls);
+
+        // Legacy direct dispatch WITHOUT any hook: the handler still runs
+        // (backward compatibility; the kernel never dispatches without its
+        // production validation hook).
+        $response = $router->dispatch($this->request('GET', '/legacy'));
+        $this->assertSame(200, $response->status());
+        $this->assertSame('legacy-ok', $response->body());
+        $this->assertSame(2, $calls, 'legacy direct dispatch without a hook must remain compatible');
     }
 
     private function request(string $method, string $path): Request

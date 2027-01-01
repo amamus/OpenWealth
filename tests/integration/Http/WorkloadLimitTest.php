@@ -947,6 +947,21 @@ final class WorkloadLimitTest extends TestCase
             // Non-calculation routes skip validation entirely, any method/body.
             $this->assertNull($validator->validate($this->request('POST', '/logout', ['anything' => 'goes', 'nested' => ['x' => 1]], ''), $nonCalcRoute));
             $this->assertNull($validator->validate($this->request('GET', '/', ['scenarios' => [['term_months' => 99999]]], ''), $nonCalcRoute));
+
+            // Fix round 3 (Risk B): UNCLASSIFIED metadata (omitted at route
+            // registration) is rejected on EVERY method before the controller
+            // — omitted metadata must never silently disable work validation.
+            $unclassifiedRoute = RouteWorkload::unclassified();
+            $this->assertErrorResponse(
+                $validator->validate($this->request('GET', '/future', [], ''), $unclassifiedRoute),
+                422,
+                'workload.unclassified_route'
+            );
+            $this->assertErrorResponse(
+                $validator->validate($this->request('POST', '/future', ['scenarios' => [['term_months' => 12]]], ''), $unclassifiedRoute),
+                422,
+                'workload.unclassified_route'
+            );
         } finally {
             $this->cleanupTempDirs();
         }
