@@ -17,7 +17,8 @@ use OpenWealth\Http\Response;
  *
  * HTTPS enforcement redirects insecure requests (308) to the CONFIGURED
  * canonical host — never to the client-supplied Host header — before any
- * controller work. Disable only for local development over plain HTTP.
+ * controller work, preserving the original query string (control bytes
+ * stripped). Disable only for local development over plain HTTP.
  */
 final class SecurityHeadersMiddleware
 {
@@ -62,15 +63,28 @@ final class SecurityHeadersMiddleware
     public function handle(Request $request, callable $next): Response
     {
         if ($this->forceHttps && !$request->isSecure()) {
-            return $this->withSecurityHeaders(
-                new Response(308, ['Location' => 'https://' . $this->canonicalHost . $request->path()], ''),
-                $request
-            );
+            // Preserve the original query string (locale, mode and other
+            // canonical input must survive the redirect), stripped of any
+            // residual control bytes so no raw CR/LF can reach the header.
+            $location = 'https://' . $this->canonicalHost . $request->path();
+            $queryString = $this->sanitizeQueryString($request->queryString());
+            if ($queryString !== '') {
+                $location .= '?' . $queryString;
+            }
+            return $this->decorate(new Response(308, ['Location' => $location], ''), $request);
         }
-        return $this->withSecurityHeaders($next($request), $request);
+        return $this->decorate($next($request), $request);
     }
 
-    private function withSecurityHeaders(Response $response, Request $request): Response
+    /**
+     * Apply the mandatory security/no-store headers to ANY response and
+     * return a new instance. Never redirects.
+     *
+     * The kernel error boundary and the composition-root safe boundary call
+     * this directly, because an exception unwinding past handle() would
+     * otherwise skip the headers entirely (review round 1, Important 6).
+     */
+    public function decorate(Response $response, Request $request): Response
     {
         $response = $response
             ->withHeader('Content-Security-Policy', $this->contentSecurityPolicy)
@@ -82,5 +96,15 @@ final class SecurityHeadersMiddleware
             $response = $response->withHeader('Strict-Transport-Security', 'max-age=31536000');
         }
         return $response;
+    }
+
+    /**
+     * Strip residual control bytes from a query string before it is placed in
+     * a Location header (defense in depth: parse_url() already neutralises
+     * raw control characters and Response::withHeader refuses CR/LF).
+     */
+    private function sanitizeQueryString(string $queryString): string
+    {
+        return (string)preg_replace('/[\x00-\x1F\x7F]/', '', $queryString);
     }
 }

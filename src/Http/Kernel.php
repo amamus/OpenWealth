@@ -51,7 +51,11 @@ final class Kernel
             $next = fn(Request $r): Response => $this->sessionMiddleware->handle($r, $next);
             return $next($request);
         } catch (\Throwable) {
-            return ($this->errorController)($request);
+            // The exception unwound past the security-headers middleware, so
+            // decorate the error response explicitly: no error response may
+            // leave without the mandatory security/no-store headers (review
+            // round 1, Important 6). The throwable itself is never disclosed.
+            return $this->securityHeaders->decorate(($this->errorController)($request), $request);
         }
     }
 

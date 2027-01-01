@@ -48,4 +48,36 @@ final class RequestTest extends TestCase
         $emptyHttps = Request::fromGlobals(['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/', 'HTTPS' => ''], [], [], '');
         $this->assertFalse($emptyHttps->isSecure());
     }
+
+    public function testQueryStringExposesTheRawQueryForRedirects(): void
+    {
+        $request = Request::fromGlobals(['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/dashboard?x=1&lang=de'], [], [], '');
+        $this->assertSame('x=1&lang=de', $request->queryString());
+
+        $noQuery = Request::fromGlobals(['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/dashboard'], [], [], '');
+        $this->assertSame('', $noQuery->queryString());
+
+        $root = Request::fromGlobals(['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/'], [], [], '');
+        $this->assertSame('', $root->queryString());
+    }
+
+    public function testWithBodyReturnsANewInstanceWithTheDecodedBody(): void
+    {
+        $original = Request::fromGlobals(
+            ['REQUEST_METHOD' => 'POST', 'REQUEST_URI' => '/calculate?x=1'],
+            ['x' => '1'],
+            ['old' => 'form'],
+            '{"a":1}'
+        );
+        $changed = $original->withBody(['a' => 1]);
+
+        $this->assertTrue($changed !== $original, 'withBody must be immutable');
+        $this->assertSame(['old' => 'form'], $original->body(), 'original body must be unchanged');
+        $this->assertSame(['a' => 1], $changed->body());
+        $this->assertSame('{"a":1}', $changed->rawBody(), 'raw body must be preserved');
+        $this->assertSame('POST', $changed->method());
+        $this->assertSame('/calculate', $changed->path());
+        $this->assertSame('x=1', $changed->queryString());
+        $this->assertSame('1', $changed->query('x'));
+    }
 }

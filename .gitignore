@@ -4,6 +4,7 @@
 
 # Secrets and local configuration (never commit)
 /config/secrets.php
+/config/local.php
 /config/*.local.php
 
 # Runtime storage (private, outside the web root)

@@ -6,7 +6,6 @@ namespace OpenWealth;
 require_once __DIR__ . '/autoload.php';
 
 use OpenWealth\Application\Controller\ErrorController;
-use OpenWealth\Http\ErrorResponse;
 use OpenWealth\Http\Kernel;
 use OpenWealth\Http\Middleware\CsrfMiddleware;
 use OpenWealth\Http\Middleware\RequestLimitMiddleware;
@@ -22,14 +21,88 @@ use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
 use OpenWealth\Infrastructure\Session\SessionConfig;
 
 /**
- * Composition root (M2 Task 1). Order: config/autoload/error handling →
- * session initialisation → security headers → request limits → workload
- * admission → router with CSRF before-handler hook → controller.
+ * Composition root (M2 Task 1). Order: config/autoload → bounded raw-body
+ * read → session initialisation → security headers → request limits (owns
+ * JSON decoding at the configured depth) → workload admission → router with
+ * CSRF before-handler hook → controller. Composition failures are contained
+ * by safeErrorResponse(); pipeline throwables by the kernel boundary, which
+ * decorates every error response with the mandatory security headers.
  */
 
 /**
+ * Merge an override configuration over the base configuration.
+ *
+ * Associative sections merge recursively; LIST-valued keys (numeric arrays
+ * such as workload.trusted_proxies) replace ATOMICALLY — an override list,
+ * including an empty one, never leaves trailing base entries behind, which
+ * array_replace_recursive() would do (review round 1, Important 7: clearing
+ * trusted proxies must actually clear them).
+ *
+ * @param array<string, mixed> $base
+ * @param array<string, mixed> $override
+ * @return array<string, mixed>
+ */
+function mergeConfig(array $base, array $override): array
+{
+    foreach ($override as $key => $value) {
+        if (is_array($value) && isset($base[$key]) && is_array($base[$key])) {
+            if (array_is_list($value) || array_is_list($base[$key])) {
+                $base[$key] = $value;
+            } else {
+                $base[$key] = mergeConfig($base[$key], $value);
+            }
+        } else {
+            $base[$key] = $value;
+        }
+    }
+    return $base;
+}
+
+/**
+ * Read AT MOST $maxBytes + 1 bytes from a stream. The +1 byte lets the
+ * request-limit stage detect oversize (strlen > max_body_bytes) while the
+ * read itself stays bounded — no unbounded allocation ever happens
+ * (review round 1, Critical 1).
+ *
+ * @param resource $stream
+ */
+function readBounded($stream, int $maxBytes): string
+{
+    $data = stream_get_contents($stream, $maxBytes + 1);
+    return $data === false ? '' : $data;
+}
+
+/**
+ * Read the raw request body with a hard bound BEFORE anything is allocated.
+ * Wrong-typed or non-positive http.max_body_bytes fails closed instead of
+ * being silently replaced with a default (review round 1, Important 4).
+ *
+ * @param array<string, mixed> $config full application config (uses 'http')
+ */
+function readRawBody(array $config): string
+{
+    $http = $config['http'] ?? [];
+    if (!is_array($http)) {
+        throw new \InvalidArgumentException('http config section must be an array');
+    }
+    $maxBytes = $http['max_body_bytes'] ?? 65536;
+    if (!is_int($maxBytes) || $maxBytes <= 0) {
+        throw new \InvalidArgumentException('http.max_body_bytes must be a positive integer');
+    }
+    $stream = @fopen('php://input', 'r');
+    if ($stream === false) {
+        return '';
+    }
+    try {
+        return readBounded($stream, $maxBytes);
+    } finally {
+        fclose($stream);
+    }
+}
+
+/**
  * Load the application configuration, merging the gitignored
- * config/local.php override when present.
+ * config/local.php override when present (list-atomic merge).
  *
  * @return array<string, mixed>
  */
@@ -47,7 +120,7 @@ function config(string $projectRoot): array
     if (is_file($local)) {
         $override = require $local;
         if (is_array($override)) {
-            $config = array_replace_recursive($config, $override);
+            $config = mergeConfig($config, $override);
         }
     }
     return $config;
@@ -129,10 +202,18 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
 }
 
 /**
- * Application entry: build the request from globals (decoding JSON bodies),
- * run the pipeline, and return the response. JSON parse failures are
- * rejected early (413 depth / 422 malformed) and still pass through the
- * security-headers middleware so no response leaves without headers.
+ * Application entry: build the request from globals, run the pipeline, and
+ * return the response.
+ *
+ * Fix round 1 (Critical 1, Important 6): the raw body is read with a hard
+ * bound (at most http.max_body_bytes + 1 bytes) BEFORE anything is
+ * allocated, and JSON decoding happens inside the ordered request-limit
+ * stage of the pipeline — so every rejection (size, depth, malformed JSON)
+ * flows through session initialisation, security headers, workload admission
+ * and routing instead of returning early. Any composition failure
+ * (configuration, session initialisation, storage) is contained by the safe
+ * outer boundary: a decorated, localized 500 that discloses no paths, class
+ * names, SQL or stack traces.
  *
  * @param array<string, mixed> $server
  * @param array<string, mixed> $query
@@ -140,34 +221,72 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
  * @param array<string, mixed>|null $configOverride merged over the file config (tests)
  * @param null|callable(Router, Translator): void $registerRoutes
  */
-function run(array $server, array $query, array $post, string $rawBody, string $projectRoot, ?array $configOverride = null, ?callable $registerRoutes = null): Response
+function run(array $server, array $query, array $post, ?string $rawBody, string $projectRoot, ?array $configOverride = null, ?callable $registerRoutes = null): Response
 {
-    $config = config($projectRoot);
-    if ($configOverride !== null) {
-        $config = array_replace_recursive($config, $configOverride);
+    $config = null;
+    try {
+        $config = config($projectRoot);
+        if ($configOverride !== null) {
+            $config = mergeConfig($config, $configOverride);
+        }
+        if ($rawBody === null) {
+            // Bounded read of php://input happens here, before allocation.
+            $rawBody = readRawBody($config);
+        }
+        $request = Request::fromGlobals($server, $query, $post, $rawBody);
+        return createKernel($config, $projectRoot, $registerRoutes)->handle($request);
+    } catch (\Throwable) {
+        return safeErrorResponse($projectRoot, $config, $server, $query, $post, $rawBody ?? '');
     }
+}
 
-    $body = $post;
-    $contentType = $server['CONTENT_TYPE'] ?? null;
-    if ($rawBody !== '' && is_string($contentType) && str_contains(strtolower($contentType), 'application/json')) {
+/**
+ * Safe outer error boundary for failures that happen before or outside the
+ * kernel (configuration loading, session initialisation, storage setup).
+ * Never discloses the underlying throwable: no paths, class names, SQL,
+ * secrets or stack traces. Every branch decorates the response with the
+ * mandatory security/no-store headers; the last-resort branch needs no
+ * configuration, dictionary or template at all.
+ *
+ * @param array<string, mixed>|null $config
+ * @param array<string, mixed> $server
+ * @param array<string, mixed> $query
+ * @param array<string, mixed> $post
+ */
+function safeErrorResponse(string $projectRoot, ?array $config, array $server, array $query, array $post, string $rawBody): Response
+{
+    $request = Request::fromGlobals($server, $query, $post, $rawBody);
+    try {
+        $config ??= config($projectRoot);
+        $app = is_array($config['app'] ?? null) ? $config['app'] : [];
+        $locale = $app['default_locale'] ?? 'de-DE';
+        if (!is_string($locale)) {
+            $locale = 'de-DE';
+        }
+        $translator = new Translator($locale, $projectRoot . '/translations');
+        $response = (new ErrorController($translator, 500, $projectRoot . '/templates/error.php'))($request);
+        return (new SecurityHeadersMiddleware($config))->decorate($response, $request);
+    } catch (\Throwable) {
         try {
-            $decoded = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
-            $body = is_array($decoded) ? $decoded : [];
-        } catch (\JsonException $e) {
-            $isDepth = str_contains(strtolower($e->getMessage()), 'depth');
-            $rejection = ErrorResponse::withCode(
-                $isDepth ? 413 : 422,
-                $isDepth ? 'http.json_depth_exceeded' : 'http.invalid_json'
-            );
-            return (new SecurityHeadersMiddleware($config))->handle(
-                Request::fromGlobals($server, $query, [], $rawBody),
-                static fn(Request $r): Response => $rejection
-            );
+            // Last-resort localized boundary: fixed locale, minimal safe
+            // configuration (no redirect, canonical host localhost).
+            $translator = new Translator('de-DE', $projectRoot . '/translations');
+            $response = (new ErrorController($translator, 500, $projectRoot . '/templates/error.php'))($request);
+            $fallbackConfig = [
+                'app' => ['canonical_host' => 'localhost'],
+                'security' => ['force_https' => false],
+            ];
+            return (new SecurityHeadersMiddleware($fallbackConfig))->decorate($response, $request);
+        } catch (\Throwable) {
+            // Bare minimum: no template, dictionary or configuration — an
+            // empty body that discloses nothing, still no-store and nosniff.
+            return new Response(500, [
+                'Content-Type' => 'text/plain; charset=UTF-8',
+                'Cache-Control' => 'no-store',
+                'X-Content-Type-Options' => 'nosniff',
+            ], '');
         }
     }
-
-    $request = Request::fromGlobals($server, $query, $body, $rawBody);
-    return createKernel($config, $projectRoot, $registerRoutes)->handle($request);
 }
 
 /**

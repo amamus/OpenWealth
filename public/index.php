@@ -9,10 +9,13 @@ declare(strict_types=1);
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
+// The raw body is read inside run() with a hard bound (at most
+// http.max_body_bytes + 1 bytes) BEFORE any allocation; passing null
+// triggers that bounded read. No unbounded file_get_contents('php://input').
 OpenWealth\emit(OpenWealth\run(
     $_SERVER,
     $_GET,
     $_POST,
-    (string)file_get_contents('php://input'),
+    null,
     dirname(__DIR__)
 ));

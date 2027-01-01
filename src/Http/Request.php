@@ -9,7 +9,9 @@ namespace OpenWealth\Http;
  * Slice 1A implemented the minimum contract required by the session
  * middleware (construction plus method/path); slice 1B added body, rawBody,
  * remoteAddr and header for workload admission; slice 1C added query and
- * isSecure for routing and HTTPS enforcement.
+ * isSecure for routing and HTTPS enforcement; fix round 1 added queryString
+ * (safe redirect preservation) and withBody (JSON decoding inside the
+ * ordered request-limit stage).
  */
 final class Request
 {
@@ -25,6 +27,7 @@ final class Request
         private readonly array $queryParams,
         private readonly array $bodyParams,
         private readonly string $rawBody,
+        private readonly string $queryString,
     ) {
     }
 
@@ -47,7 +50,13 @@ final class Request
         if (!str_starts_with($path, '/')) {
             $path = '/' . $path;
         }
-        return new self($method, $path, $server, $query, $body, $rawBody);
+        // Raw query string, preserved for safe HTTPS redirects. parse_url()
+        // already neutralises raw control characters (CR/LF/tab become '_');
+        // the security-headers middleware strips any residual control bytes
+        // before the value reaches a Location header.
+        $rawQuery = parse_url($uri, PHP_URL_QUERY);
+        $queryString = is_string($rawQuery) ? $rawQuery : '';
+        return new self($method, $path, $server, $query, $body, $rawBody, $queryString);
     }
 
     public function method(): string
@@ -69,6 +78,36 @@ final class Request
     public function rawBody(): string
     {
         return $this->rawBody;
+    }
+
+    /**
+     * The raw query string (without the leading '?'), or '' when the request
+     * URI carried no query. Used to preserve the query across HTTPS redirects.
+     */
+    public function queryString(): string
+    {
+        return $this->queryString;
+    }
+
+    /**
+     * Return a NEW instance with the given decoded body (used by the
+     * request-limit stage after JSON decoding). Every other component —
+     * method, path, server, query params, raw body, query string — is
+     * preserved; this instance is unchanged.
+     *
+     * @param array<string, mixed> $body
+     */
+    public function withBody(array $body): self
+    {
+        return new self(
+            $this->method,
+            $this->path,
+            $this->server,
+            $this->queryParams,
+            $body,
+            $this->rawBody,
+            $this->queryString
+        );
     }
 
     /**

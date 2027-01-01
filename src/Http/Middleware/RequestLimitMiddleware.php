@@ -11,11 +11,19 @@ use OpenWealth\Http\Response;
  * Rejects excessive request bodies and JSON nesting before any controller
  * work (M2 Task 1; prompt §58/§61 resource limits).
  *
- * Body size is measured on the raw body; nesting depth is measured
- * iteratively on the parsed body array (the outermost array counts as
- * depth 1), so deeply nested input never reaches controller code.
- * Violations return 413 with a technical error code and never invoke the
- * next callable.
+ * Fix round 1 (Critical 1): this stage now owns JSON decoding. Body size is
+ * rejected FIRST on the raw body (which the composition root reads with a
+ * hard bound of max_body_bytes + 1 bytes, so no unbounded allocation ever
+ * happens); JSON is then decoded HERE, inside the ordered pipeline stage, at
+ * the configured depth (decoder limit max_json_depth + 1 admits exactly the
+ * configured depth) — never earlier in the composition root and never at the
+ * decoder's default depth. Every rejection therefore flows through session
+ * initialisation, security headers and the rest of the pipeline.
+ *
+ * Nesting depth is additionally measured iteratively on the parsed body
+ * array (the outermost array counts as depth 1) as a guard for already-
+ * parsed form bodies. Violations return 413/422 with a technical error code
+ * and never invoke the next callable.
  */
 final class RequestLimitMiddleware
 {
@@ -35,9 +43,34 @@ final class RequestLimitMiddleware
 
     public function handle(Request $request, callable $next): Response
     {
+        // Size FIRST: oversize is rejected before any JSON parsing.
         if (strlen($request->rawBody()) > $this->maxBodyBytes) {
             return ErrorResponse::withCode(413, 'http.body_too_large');
         }
+
+        $contentType = $request->header('Content-Type');
+        if ($request->rawBody() !== '' && is_string($contentType) && str_contains(strtolower($contentType), 'application/json')) {
+            try {
+                // Decoder limit maxJsonDepth + 1: json_decode refuses nesting
+                // at or above its limit, so this admits exactly the configured
+                // depth and refuses one level above it.
+                $decoded = json_decode($request->rawBody(), true, $this->maxJsonDepth + 1, JSON_THROW_ON_ERROR);
+            } catch (\JsonException $e) {
+                $isDepth = str_contains(strtolower($e->getMessage()), 'depth');
+                return ErrorResponse::withCode(
+                    $isDepth ? 413 : 422,
+                    $isDepth ? 'http.json_depth_exceeded' : 'http.invalid_json'
+                );
+            }
+            if (!is_array($decoded)) {
+                // Valid JSON that is not an object/array (scalar, null).
+                return ErrorResponse::withCode(422, 'http.invalid_json');
+            }
+            $request = $request->withBody($decoded);
+        }
+
+        // Depth guard for already-parsed (form) bodies; for JSON bodies the
+        // decoder cap above already guarantees this cannot fire.
         if ($this->depth($request->body()) > $this->maxJsonDepth) {
             return ErrorResponse::withCode(413, 'http.json_depth_exceeded');
         }

@@ -207,6 +207,148 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    public function testCompositionFailuresAreContainedByASafeOuterBoundary(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $missingStorage = $sessionStorage . '/does-not-exist';
+            $override = $this->override($missingStorage, $this->tempDir());
+
+            // Session initialisation fails during composition (before any
+            // kernel exists): the outer boundary must return a safe, decorated
+            // 500 instead of leaking the exception to the SAPI.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'server' => $this->server('GET', '/'),
+            ]);
+            $this->assertNull($out['threw'], 'the outer boundary must contain composition failures: ' . json_encode($out['threw']));
+            $this->assertSame(500, $out['status']);
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertTrue(str_contains($out['body'], 'Die Anfrage konnte nicht verarbeitet werden'), 'localized safe error text must be rendered');
+            $this->assertFalse(str_contains($out['body'], $missingStorage), 'the failing path must not be disclosed');
+            $this->assertFalse(str_contains($out['body'], 'RuntimeException'), 'exception class must not be disclosed');
+            $this->assertFalse(str_contains($out['body'], 'Stack trace'), 'no stack trace may be disclosed');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testPipelineExceptionsReturnDecoratedSafeErrors(): void
+    {
+        try {
+            $override = $this->override($this->tempDir(), $this->tempDir());
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'boom_route' => true,
+                'server' => $this->server('GET', '/boom'),
+            ]);
+            $this->assertNull($out['threw'], 'the kernel boundary must contain pipeline exceptions: ' . json_encode($out['threw']));
+            $this->assertSame(500, $out['status']);
+            // The exception unwound past the headers middleware: the error
+            // response must still carry every mandatory header.
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertTrue(str_contains($out['body'], 'Die Anfrage konnte nicht verarbeitet werden'));
+            foreach (['hunter2', '/secret/internal/path', 'SQL', 'RuntimeException', 'boom'] as $forbidden) {
+                $this->assertFalse(str_contains($out['body'], $forbidden), "error page must not disclose '{$forbidden}'");
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testOversizedMalformedJsonIsRejectedBySizeBeforeParsing(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $this->tempDir());
+            // Controller probe case from review round 1: an oversized malformed
+            // JSON body must be 413 (size first), never 422. Shallow garbage
+            // ('x' repeated) is a pure syntax error at depth 1 — unlike
+            // repeated '{"broken": ' which nests deeply and hits the depth cap.
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('POST', '/spy', ['CONTENT_TYPE' => 'application/json']),
+                'raw_body' => str_repeat('x', 60000), // 60,000 bytes < 65,536
+            ]);
+            // 60,000 bytes is UNDER the 65,536 limit: parsing happens and fails.
+            $this->assertSame(422, $out['status']);
+            $this->assertSame('http.invalid_json', $this->errorCode($out['body']));
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertSecurityHeaders($out['headers']);
+            // Critical 1: the rejection must flow through the whole ordered
+            // pipeline — the session is initialised before the request-limit
+            // stage rejects (previously JSON errors returned before any
+            // session, workload counters or routing existed).
+            $this->assertCount(1, glob($sessionStorage . '/sess_*') ?: [], 'JSON rejection must happen inside the pipeline, after session initialisation');
+
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('POST', '/spy', ['CONTENT_TYPE' => 'application/json']),
+                'raw_body' => str_repeat('x', 72000), // 72,000 bytes > 65,536
+            ]);
+            $this->assertSame(413, $out['status'], 'oversize must be rejected before JSON parsing');
+            $this->assertSame('http.body_too_large', $this->errorCode($out['body']));
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertTrue(count(glob($sessionStorage . '/sess_*') ?: []) >= 1, 'oversize rejection must also flow through the pipeline');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testJsonBodyIsDecodedInTheOrderedRequestLimitStage(): void
+    {
+        // Immediate-pass characterization: the decoded-body contract held
+        // before fix round 1 as well (decoding happened early in run()); this
+        // test pins that the contract still holds now that decoding moved into
+        // the ordered request-limit stage inside the pipeline.
+        try {
+            $override = $this->override($this->tempDir(), $this->tempDir());
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'spy_echo_body' => true,
+                'server' => $this->server('GET', '/spy', ['CONTENT_TYPE' => 'application/json']),
+                'raw_body' => '{"a":{"b":1}}',
+            ]);
+            $this->assertNull($out['threw']);
+            $this->assertSame(200, $out['status']);
+            $this->assertSame('{"a":{"b":1}}', $out['body'], 'the decoded JSON body must reach the controller');
+            $this->assertSame(1, $out['spy_calls']);
+            $this->assertSecurityHeaders($out['headers']);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testHttpsRedirectPreservesTheQueryString(): void
+    {
+        try {
+            $override = $this->override($this->tempDir(), $this->tempDir());
+            $insecureServer = $this->server('GET', '/spy?x=1&lang=de');
+            unset($insecureServer['HTTPS']);
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $insecureServer,
+            ]);
+            $this->assertSame(308, $out['status']);
+            $this->assertSame('https://localhost/spy?x=1&lang=de', $out['headers']['Location'] ?? null, 'redirect must preserve the query string (Minor 2, declared fix)');
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertSecurityHeaders($out['headers']);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, string> $extra @return array<string, string> */

@@ -17,10 +17,14 @@ declare(strict_types=1);
  *   config_override merged over config/app.php (temp storage paths, locale)
  *   server          $_SERVER-style array (REQUEST_METHOD, REQUEST_URI,
  *                   REMOTE_ADDR, HTTPS, CONTENT_TYPE, HTTP_X_CSRF_TOKEN, ...)
- *   query, post, raw_body
+ *   query, post, raw_body  raw_body may be null/absent → run() reads the
+ *                   bounded php://input itself (empty in CLI)
  *   session_id      cookie-jar id adopted before the session starts
  *   get_csrf_token  also call $kernel->csrfToken() (kernel mode)
  *   spy_route       register GET/POST /spy routes with a call counter
+ *   spy_echo_body   spy handler returns json_encode($request->body())
+ *   boom_route      register GET /boom whose handler throws with a secret
+ *                   message (pipeline-exception regression)
  * Output: single JSON object on stdout, emitted after all session operations.
  */
 
@@ -83,18 +87,31 @@ try {
     $server = is_array($job['server'] ?? null) ? $job['server'] : ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => '/'];
     $query = is_array($job['query'] ?? null) ? $job['query'] : [];
     $post = is_array($job['post'] ?? null) ? $job['post'] : [];
-    $rawBody = (string)($job['raw_body'] ?? '');
+    // Absent raw_body keeps the historical '' (form) behaviour; an explicit
+    // null exercises run()'s own bounded php://input read (empty in CLI).
+    $rawBody = array_key_exists('raw_body', $job) ? $job['raw_body'] : '';
+    if ($rawBody !== null && !is_string($rawBody)) {
+        $rawBody = (string)$rawBody;
+    }
     $spyCalls = 0;
 
     $registerRoutes = null;
-    if (!empty($job['spy_route'])) {
-        $registerRoutes = static function (OpenWealth\Http\Router $router, OpenWealth\Infrastructure\I18n\Translator $translator) use (&$spyCalls): void {
-            $handler = static function (OpenWealth\Http\Request $request) use (&$spyCalls): OpenWealth\Http\Response {
-                $spyCalls++;
-                return new OpenWealth\Http\Response(200, ['Content-Type' => 'text/plain'], 'spy-ok');
-            };
-            $router->add('GET', '/spy', $handler);
-            $router->add('POST', '/spy', $handler);
+    if (!empty($job['spy_route']) || !empty($job['boom_route'])) {
+        $registerRoutes = static function (OpenWealth\Http\Router $router, OpenWealth\Infrastructure\I18n\Translator $translator) use (&$spyCalls, $job): void {
+            if (!empty($job['spy_route'])) {
+                $handler = static function (OpenWealth\Http\Request $request) use (&$spyCalls, $job): OpenWealth\Http\Response {
+                    $spyCalls++;
+                    $body = !empty($job['spy_echo_body']) ? (string)json_encode($request->body()) : 'spy-ok';
+                    return new OpenWealth\Http\Response(200, ['Content-Type' => 'text/plain'], $body);
+                };
+                $router->add('GET', '/spy', $handler);
+                $router->add('POST', '/spy', $handler);
+            }
+            if (!empty($job['boom_route'])) {
+                $router->add('GET', '/boom', static function (OpenWealth\Http\Request $request): OpenWealth\Http\Response {
+                    throw new \RuntimeException('boom at /secret/internal/path with SQL password=hunter2');
+                });
+            }
         };
     }
 
@@ -103,9 +120,14 @@ try {
     }
 
     if (($job['mode'] ?? 'run') === 'kernel') {
-        $config = array_replace_recursive(OpenWealth\config($repoRoot), $configOverride);
+        $base = OpenWealth\config($repoRoot);
+        // Same list-atomic merge semantics as run() once available (fix round
+        // 1, Important 7); falls back to the legacy merge before that exists.
+        $config = function_exists('OpenWealth\\mergeConfig')
+            ? OpenWealth\mergeConfig($base, $configOverride)
+            : array_replace_recursive($base, $configOverride);
         $kernel = OpenWealth\createKernel($config, $repoRoot, $registerRoutes);
-        $request = OpenWealth\Http\Request::fromGlobals($server, $query, $post, $rawBody);
+        $request = OpenWealth\Http\Request::fromGlobals($server, $query, $post, $rawBody ?? '');
         $response = $kernel->handle($request);
         if (!empty($job['get_csrf_token'])) {
             $out['csrf_token'] = $kernel->csrfToken();
