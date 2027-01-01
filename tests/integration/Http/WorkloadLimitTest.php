@@ -1,0 +1,629 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Tests\Integration\Http;
+
+use OpenWealth\Domain\Finance\MonetaryMath;
+use OpenWealth\Http\Middleware\RequestLimitMiddleware;
+use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
+use OpenWealth\Http\Request;
+use OpenWealth\Http\Response;
+use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
+use OpenWealth\Tests\Framework\TestCase;
+
+/**
+ * Workload admission integration tests (M2 Task 1, slice 1B).
+ *
+ * Covers request body/JSON-depth limits (413), calculation work bounds with
+ * checked arithmetic (422), client and global throttles (429 + Retry-After),
+ * bucket capacity (503), atomic parallel counter updates, and forged
+ * forwarding headers. Every early rejection proves zero engine calls via a
+ * spy callable at the application boundary; no financial engine is
+ * implemented or called in this task.
+ *
+ * Note: the project test runner does not support setUp/tearDown, so each
+ * test cleans up its temporary directories in a finally block.
+ */
+final class WorkloadLimitTest extends TestCase
+{
+    /** @var list<string> */
+    private array $tempDirs = [];
+
+    public function testBodyAndJsonLimitsRejectBeforeController(): void
+    {
+        try {
+            $middleware = new RequestLimitMiddleware($this->config($this->http(['max_body_bytes' => 100, 'max_json_depth' => 4]), $this->workload($this->tempDir())));
+            $engineCalls = 0;
+            $next = $this->spy($engineCalls);
+
+            // Below the body limit: passes through to the controller boundary.
+            $response = $middleware->handle($this->request('POST', '/calculate', [], str_repeat('a', 99)), $next);
+            $this->assertSame(200, $response->status());
+            $this->assertSame(1, $engineCalls);
+
+            // Exactly at the body limit: still allowed.
+            $response = $middleware->handle($this->request('POST', '/calculate', [], str_repeat('a', 100)), $next);
+            $this->assertSame(200, $response->status());
+            $this->assertSame(2, $engineCalls);
+
+            // One byte above: 413 before any controller work.
+            $response = $middleware->handle($this->request('POST', '/calculate', [], str_repeat('a', 101)), $next);
+            $this->assertErrorResponse($response, 413, 'http.body_too_large');
+            $this->assertSame(2, $engineCalls, 'oversized body must make zero engine calls');
+
+            // JSON nesting below/at the depth limit: allowed.
+            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(3), ''), $next);
+            $this->assertSame(200, $response->status());
+            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(4), ''), $next);
+            $this->assertSame(200, $response->status());
+            $this->assertSame(4, $engineCalls);
+
+            // One level above: 413 before any controller work.
+            $response = $middleware->handle($this->request('POST', '/calculate', $this->nested(5), ''), $next);
+            $this->assertErrorResponse($response, 413, 'http.json_depth_exceeded');
+            $this->assertSame(4, $engineCalls, 'excessive JSON depth must make zero engine calls');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCalculationWorkBoundsUseCheckedArithmetic(): void
+    {
+        try {
+            // The committed config/app.php must carry the documented defaults.
+            $appConfig = $this->appConfig();
+            $this->assertSame(65536, $appConfig['http']['max_body_bytes'] ?? null);
+            $this->assertSame(32, $appConfig['http']['max_json_depth'] ?? null);
+            $this->assertSame(1800, $appConfig['session']['idle_seconds'] ?? null);
+            $this->assertSame(28800, $appConfig['session']['absolute_seconds'] ?? null);
+            $this->assertSame(100, $appConfig['session']['cleanup_batch'] ?? null);
+            $this->assertSame(100.0, $appConfig['workload']['max_abs_rate'] ?? null);
+            $this->assertSame(600, $appConfig['workload']['max_term_months'] ?? null);
+            $this->assertSame(1000, $appConfig['workload']['max_event_items'] ?? null);
+            $this->assertSame(20, $appConfig['workload']['max_scenarios'] ?? null);
+            $this->assertSame(1000000, $appConfig['workload']['max_total_units'] ?? null);
+            $this->assertSame(60, $appConfig['workload']['window_seconds'] ?? null);
+            $this->assertSame(100, $appConfig['workload']['client_limit'] ?? null);
+            $this->assertSame(1000, $appConfig['workload']['global_limit'] ?? null);
+            $this->assertSame(1000, $appConfig['workload']['max_client_buckets'] ?? null);
+
+            $dir = $this->tempDir();
+            $config = $this->config($this->http(), $this->workload($dir));
+            // High counter limits so only calculation bounds are under test.
+            $store = new WorkloadCounterStore($dir, 60, 100000, 100000, 100);
+            $middleware = new WorkloadLimitMiddleware($config, $store);
+            $engineCalls = 0;
+            $next = $this->spy($engineCalls);
+
+            $allowed = 0;
+            $expectAllowed = function (array $body) use ($middleware, $next, &$engineCalls, &$allowed): void {
+                $response = $middleware->handle($this->request('POST', '/calculate', $body, ''), $next);
+                $this->assertSame(200, $response->status(), 'expected allowed for ' . json_encode($body) . ' got ' . $response->status() . ' ' . $response->body());
+                $allowed++;
+                $this->assertSame($allowed, $engineCalls);
+            };
+            $expectRejected = function (array $body, string $code) use ($middleware, $next, &$engineCalls): void {
+                $before = $engineCalls;
+                $response = $middleware->handle($this->request('POST', '/calculate', $body, ''), $next);
+                $this->assertErrorResponse($response, 422, $code);
+                $this->assertSame($before, $engineCalls, 'invalid calculation must make zero engine calls');
+            };
+
+            // Bodies without workload keys are not calculation requests: pass through.
+            $expectAllowed(['unrelated' => 'value']);
+
+            // Scenario count: at the limit allowed, above rejected.
+            $expectAllowed(['scenarios' => array_fill(0, 20, ['term_months' => 1])]);
+            $expectRejected(['scenarios' => array_fill(0, 21, ['term_months' => 1])], 'workload.too_many_scenarios');
+            $expectRejected(['scenarios' => 'not-an-array'], 'workload.invalid_calculation');
+            $expectRejected(['scenarios' => ['not-an-array']], 'workload.invalid_calculation');
+
+            // Term months: integer within 1..600.
+            $expectAllowed(['scenarios' => [['term_months' => 600]]]);
+            $expectAllowed(['scenarios' => [['term_months' => 1]]]);
+            $expectRejected(['scenarios' => [['term_months' => 601]]], 'workload.term_out_of_range');
+            $expectRejected(['scenarios' => [['term_months' => 0]]], 'workload.term_out_of_range');
+            $expectRejected(['scenarios' => [['term_months' => -5]]], 'workload.term_out_of_range');
+            $expectRejected(['scenarios' => [['term_months' => '360']]], 'workload.term_out_of_range');
+            $expectRejected(['scenarios' => [['term_months' => 10.5]]], 'workload.term_out_of_range');
+            $expectRejected(['scenarios' => [['term_months' => null]]], 'workload.term_out_of_range');
+            // Checked arithmetic: an enormous term must be rejected cleanly,
+            // never wrapped or overflowed into an allowed work computation.
+            $expectRejected(['scenarios' => [['term_months' => PHP_INT_MAX, 'items' => [1, 2, 3]]]], 'workload.term_out_of_range');
+
+            // Annual rate: finite, absolute value within the ceiling.
+            $expectAllowed(['scenarios' => [['annual_rate' => 100.0]]]);
+            $expectAllowed(['scenarios' => [['annual_rate' => -100.0]]]);
+            $expectAllowed(['scenarios' => [['annual_rate' => 0]]]);
+            $expectRejected(['scenarios' => [['annual_rate' => 100.1]]], 'workload.rate_out_of_range');
+            $expectRejected(['scenarios' => [['annual_rate' => -100.1]]], 'workload.rate_out_of_range');
+            $expectRejected(['scenarios' => [['annual_rate' => NAN]]], 'workload.rate_out_of_range');
+            $expectRejected(['scenarios' => [['annual_rate' => INF]]], 'workload.rate_out_of_range');
+            $expectRejected(['scenarios' => [['annual_rate' => '4.8']]], 'workload.rate_out_of_range');
+
+            // Amounts: integer cents inside the MonetaryMath envelope.
+            $expectAllowed(['scenarios' => [['amounts' => [MonetaryMath::MAX_CENTS, -MonetaryMath::MAX_CENTS, 0]]]]);
+            $expectRejected(['scenarios' => [['amounts' => [MonetaryMath::MAX_CENTS + 1]]]], 'workload.amount_out_of_range');
+            $expectRejected(['scenarios' => [['amounts' => [-MonetaryMath::MAX_CENTS - 1]]]], 'workload.amount_out_of_range');
+            $expectRejected(['scenarios' => [['amounts' => ['100']]]], 'workload.amount_out_of_range');
+            $expectRejected(['scenarios' => [['amounts' => [1.5]]]], 'workload.amount_out_of_range');
+            $expectRejected(['scenarios' => [['amounts' => 'not-an-array']]], 'workload.invalid_calculation');
+
+            // Dates: valid ISO calendar dates only.
+            $expectAllowed(['scenarios' => [['dates' => ['2027-02-28', '2028-02-29']]]]);
+            $expectRejected(['scenarios' => [['dates' => ['2027-02-30']]]], 'workload.invalid_date');
+            $expectRejected(['scenarios' => [['dates' => ['2027-13-01']]]], 'workload.invalid_date');
+            $expectRejected(['scenarios' => [['dates' => ['not-a-date']]]], 'workload.invalid_date');
+            $expectRejected(['scenarios' => [['dates' => ['2027-2-3']]]], 'workload.invalid_date');
+            $expectRejected(['scenarios' => [['dates' => [20270101]]]], 'workload.invalid_date');
+
+            // Event/item counts: combined per scenario within the bound.
+            $expectAllowed(['scenarios' => [['items' => array_fill(0, 600, []), 'events' => array_fill(0, 400, [])]]]);
+            $expectRejected(['scenarios' => [['items' => array_fill(0, 600, []), 'events' => array_fill(0, 401, [])]]], 'workload.too_many_items');
+            $expectRejected(['scenarios' => [['items' => 'not-an-array']]], 'workload.invalid_calculation');
+
+            // Total scenario x month x item work with checked arithmetic.
+            $expectAllowed(['scenarios' => [['term_months' => 600, 'items' => array_fill(0, 1000, [])]]]); // 600 000
+            $expectRejected(['scenarios' => [
+                ['term_months' => 600, 'items' => array_fill(0, 1000, [])],
+                ['term_months' => 600, 'items' => array_fill(0, 1000, [])],
+            ]], 'workload.work_exceeded'); // 1 200 000 > 1 000 000
+            // Exactly at the total-work ceiling: allowed.
+            $expectAllowed(['scenarios' => [
+                ['term_months' => 500, 'items' => array_fill(0, 1000, [])],
+                ['term_months' => 500, 'items' => array_fill(0, 1000, [])],
+            ]]); // exactly 1 000 000
+            // One month above the ceiling (within per-scenario bounds): rejected before any allocation.
+            $expectRejected(['scenarios' => [
+                ['term_months' => 500, 'items' => array_fill(0, 1000, [])],
+                ['term_months' => 501, 'items' => array_fill(0, 1000, [])],
+            ]], 'workload.work_exceeded'); // 1 001 000 > 1 000 000
+            // Top-level (unwrapped) single-scenario shape is bounded too.
+            $expectRejected(['term_months' => 601], 'workload.term_out_of_range');
+            $expectAllowed(['term_months' => 12, 'items' => [[], []]]);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testClientAndGlobalThrottlesReturn429WithRetryAfter(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            // Client throttle: 3 requests per window per client.
+            $store = new WorkloadCounterStore($dir, 60, 3, 1000, 10);
+            $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
+            $engineCalls = 0;
+            $next = $this->spy($engineCalls);
+
+            for ($i = 1; $i <= 3; $i++) {
+                $response = $middleware->handle($this->request('GET', '/', [], '', '198.51.100.1'), $next);
+                $this->assertSame(200, $response->status(), "request {$i} at/below the client limit must be allowed");
+            }
+            $this->assertSame(3, $engineCalls);
+
+            // The 4th request from the same client inside the window: 429.
+            $response = $middleware->handle($this->request('GET', '/', [], '', '198.51.100.1'), $next);
+            $this->assertErrorResponse($response, 429, 'workload.rate_exceeded');
+            $retryAfter = $response->headers()['Retry-After'] ?? null;
+            $this->assertTrue(is_string($retryAfter) && ctype_digit($retryAfter), 'Retry-After must be present and numeric');
+            $this->assertTrue((int)$retryAfter >= 1 && (int)$retryAfter <= 60, 'Retry-After must be within the window');
+            $this->assertSame(3, $engineCalls, 'throttled request must make zero engine calls');
+
+            // A different client has its own bucket and is allowed.
+            $response = $middleware->handle($this->request('GET', '/', [], '', '198.51.100.2'), $next);
+            $this->assertSame(200, $response->status());
+            $this->assertSame(4, $engineCalls);
+
+            // Global throttle: 3 requests per window across all clients.
+            $dir2 = $this->tempDir();
+            $store2 = new WorkloadCounterStore($dir2, 60, 100, 3, 10);
+            $middleware2 = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir2)), $store2);
+            $engineCalls2 = 0;
+            $next2 = $this->spy($engineCalls2);
+            for ($i = 1; $i <= 3; $i++) {
+                $response = $middleware2->handle($this->request('GET', '/', [], '', "192.0.2.{$i}"), $next2);
+                $this->assertSame(200, $response->status(), "global request {$i} at/below the limit must be allowed");
+            }
+            $response = $middleware2->handle($this->request('GET', '/', [], '', '192.0.2.99'), $next2);
+            $this->assertErrorResponse($response, 429, 'workload.rate_exceeded');
+            $this->assertTrue(isset($response->headers()['Retry-After']));
+            $this->assertSame(3, $engineCalls2, 'globally throttled request must make zero engine calls');
+
+            // Window expiry resets the counters (store-level, deterministic now).
+            $now = time();
+            $store3 = new WorkloadCounterStore($this->tempDir(), 60, 1, 100, 10);
+            $key = hash('sha256', 'client-x');
+            $this->assertTrue($store3->consume($key, $now)->allowed());
+            $this->assertFalse($store3->consume($key, $now)->allowed(), 'second request in the same window must be throttled');
+            $decision = $store3->consume($key, $now + 61);
+            $this->assertTrue($decision->allowed(), 'a new window must reset the client counter');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCapacityReturns503AndEarlyRejectionMakesZeroEngineCalls(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            // Bucket capacity: at most 2 distinct client buckets.
+            $store = new WorkloadCounterStore($dir, 60, 100, 1000, 2);
+            $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
+            $engineCalls = 0;
+            $next = $this->spy($engineCalls);
+
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.1'), $next);
+            $this->assertSame(200, $response->status());
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.2'), $next);
+            $this->assertSame(200, $response->status());
+            $this->assertSame(2, $engineCalls);
+
+            // A third distinct client exceeds the bucket capacity: 503.
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.3'), $next);
+            $this->assertErrorResponse($response, 503, 'workload.capacity_exceeded');
+            $this->assertSame(2, $engineCalls, 'capacity rejection must make zero engine calls');
+
+            // Existing clients are still served (subject to their own limits).
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.1'), $next);
+            $this->assertSame(200, $response->status());
+            $this->assertSame(3, $engineCalls);
+
+            // The store never holds more bucket files than the configured ceiling.
+            $bucketFiles = glob($dir . '/client_*.count') ?: [];
+            $this->assertSame(2, count($bucketFiles), 'bucket files must be bounded by max_client_buckets');
+
+            // Expired windows free capacity again (store-level, deterministic now).
+            $dir2 = $this->tempDir();
+            $store2 = new WorkloadCounterStore($dir2, 60, 100, 1000, 1);
+            $now = time();
+            $this->assertTrue($store2->consume(hash('sha256', 'a'), $now)->allowed());
+            $capacity = $store2->consume(hash('sha256', 'b'), $now);
+            $this->assertTrue($capacity->capacityExceeded(), 'second distinct client must hit the capacity ceiling');
+            $this->assertFalse($capacity->allowed());
+            $this->assertTrue($store2->consume(hash('sha256', 'b'), $now + 61)->allowed(), 'expired buckets must free capacity in a new window');
+
+            // Every early-rejection status makes zero engine calls (re-assert the
+            // full rejection matrix at the application boundary).
+            $dir3 = $this->tempDir();
+            $store3 = new WorkloadCounterStore($dir3, 60, 1, 1000, 1);
+            $middleware3 = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir3)), $store3);
+            $limitMiddleware = new RequestLimitMiddleware($this->config($this->http(['max_body_bytes' => 10]), $this->workload($dir3)));
+            $calls = 0;
+            $spy = $this->spy($calls);
+            // 413 via request limits
+            $limitMiddleware->handle($this->request('POST', '/', [], str_repeat('x', 11)), $spy);
+            // 422 via workload bounds
+            $middleware3->handle($this->request('POST', '/', ['scenarios' => [['term_months' => 99999]]], ''), $spy);
+            // 429 via client throttle (first request consumes the single allowance)
+            $middleware3->handle($this->request('GET', '/', [], '', '203.0.113.9'), $spy);
+            $middleware3->handle($this->request('GET', '/', [], '', '203.0.113.9'), $spy);
+            // 503 via capacity (second distinct client)
+            $middleware3->handle($this->request('GET', '/', [], '', '203.0.113.10'), $spy);
+            $this->assertSame(1, $calls, 'only the single allowed request may reach the engine boundary');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testParallelCounterUpdatesAreAtomicAndBounded(): void
+    {
+        try {
+            // Variant A: four parallel processes hammer ONE client bucket with a
+            // limit of 50. Exactly 50 consumes may be allowed across all
+            // processes; lost updates would allow more.
+            $dirA = $this->tempDir();
+            $now = time();
+            $keyA = hash('sha256', 'shared-client');
+            $jobs = [];
+            for ($i = 0; $i < 4; $i++) {
+                $jobs[] = $this->workloadJob($dirA, 60, 50, 10000, 10, $keyA, $now, 25);
+            }
+            $results = $this->runParallel($jobs);
+            $allowed = 0;
+            $rejected = 0;
+            foreach ($results as $result) {
+                $this->assertNull($result['threw'], 'parallel consume must not throw: ' . json_encode($result['threw']));
+                $allowed += $result['allowed'];
+                $rejected += $result['rejected'];
+            }
+            $this->assertSame(50, $allowed, 'atomic counters must allow exactly the client limit across parallel processes');
+            $this->assertSame(50, $rejected, 'the remaining parallel consumes must be throttled');
+            $global = $this->readCounter($dirA . '/global.count');
+            $this->assertSame(50, $global['count'], 'global counter must equal the exact number of allowed consumes');
+            $buckets = glob($dirA . '/client_*.count') ?: [];
+            $this->assertSame(1, count($buckets));
+            $bucket = $this->readCounter($buckets[0]);
+            $this->assertSame(50, $bucket['count'], 'client bucket must hold the exact allowed count');
+
+            // One more consume in the same window is throttled with Retry-After.
+            $store = new WorkloadCounterStore($dirA, 60, 50, 10000, 10);
+            $decision = $store->consume($keyA, $now);
+            $this->assertFalse($decision->allowed());
+            $this->assertTrue($decision->retryAfterSeconds() >= 1);
+
+            // Variant B: six parallel processes with distinct clients and high
+            // limits: every consume is allowed and counted exactly once.
+            $dirB = $this->tempDir();
+            $jobs = [];
+            for ($i = 0; $i < 6; $i++) {
+                $jobs[] = $this->workloadJob($dirB, 60, 1000, 1000, 10, hash('sha256', "client-{$i}"), $now, 20);
+            }
+            $results = $this->runParallel($jobs);
+            $allowed = 0;
+            foreach ($results as $result) {
+                $this->assertNull($result['threw']);
+                $allowed += $result['allowed'];
+            }
+            $this->assertSame(120, $allowed, 'all parallel consumes within limits must be allowed');
+            $global = $this->readCounter($dirB . '/global.count');
+            $this->assertSame(120, $global['count'], 'no lost updates across parallel processes');
+            $buckets = glob($dirB . '/client_*.count') ?: [];
+            $this->assertSame(6, count($buckets), 'one bounded bucket file per distinct client');
+            foreach ($buckets as $bucketFile) {
+                $this->assertSame(20, $this->readCounter($bucketFile)['count']);
+            }
+
+            // Bounded storage: counter files stay tiny and few.
+            foreach (glob($dirB . '/*.count') ?: [] as $file) {
+                $this->assertTrue(filesize($file) < 200, 'counter files must be bounded in size: ' . basename($file));
+            }
+            $allFiles = glob($dirB . '/*') ?: [];
+            $this->assertTrue(count($allFiles) <= 1 + 1 + 10, 'store files must be bounded by the bucket ceiling');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testForwardedHeadersAreIgnoredWithoutTrustedProxy(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            // Default configuration: no trusted proxies, client limit 2.
+            $store = new WorkloadCounterStore($dir, 60, 2, 1000, 10);
+            $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
+            $engineCalls = 0;
+            $next = $this->spy($engineCalls);
+
+            // Same remote address with three different forged X-Forwarded-For
+            // values must share ONE bucket: the third request is throttled.
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.7', ['X-Forwarded-For' => '1.1.1.1']), $next);
+            $this->assertSame(200, $response->status());
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.7', ['X-Forwarded-For' => '2.2.2.2']), $next);
+            $this->assertSame(200, $response->status());
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.7', ['X-Forwarded-For' => '3.3.3.3']), $next);
+            $this->assertErrorResponse($response, 429, 'workload.rate_exceeded');
+            $this->assertSame(2, $engineCalls, 'forged forwarding headers must not evade the client limit');
+
+            // A different remote address is a different client even with the
+            // same forged header.
+            $response = $middleware->handle($this->request('GET', '/', [], '', '203.0.113.8', ['X-Forwarded-For' => '1.1.1.1']), $next);
+            $this->assertSame(200, $response->status());
+
+            // No raw IP address may appear in any counter file.
+            foreach (glob($dir . '/*') ?: [] as $file) {
+                $contents = (string)file_get_contents($file);
+                foreach (['203.0.113.7', '203.0.113.8', '1.1.1.1', '2.2.2.2', '3.3.3.3'] as $ip) {
+                    $this->assertFalse(str_contains($contents, $ip), "raw IP {$ip} must never be stored in " . basename($file));
+                }
+            }
+
+            // The store structurally refuses non-hash client keys (raw IPs).
+            $this->assertThrows(
+                static fn() => $store->consume('203.0.113.7', time()),
+                \InvalidArgumentException::class,
+                'raw IP client keys must be refused'
+            );
+
+            // With an explicitly configured trusted proxy the forwarded address
+            // is honoured (rightmost untrusted entry wins).
+            $dir2 = $this->tempDir();
+            $store2 = new WorkloadCounterStore($dir2, 60, 1, 1000, 10);
+            $config2 = $this->config($this->http(), $this->workload($dir2, ['trusted_proxies' => ['10.0.0.1', '10.0.0.2']]));
+            $middleware2 = new WorkloadLimitMiddleware($config2, $store2);
+            $calls2 = 0;
+            $next2 = $this->spy($calls2);
+            // Trusted proxy 10.0.0.1 forwards for two different clients.
+            $response = $middleware2->handle($this->request('GET', '/', [], '', '10.0.0.1', ['X-Forwarded-For' => '198.51.100.9, 10.0.0.2']), $next2);
+            $this->assertSame(200, $response->status());
+            $response = $middleware2->handle($this->request('GET', '/', [], '', '10.0.0.1', ['X-Forwarded-For' => '198.51.100.10, 10.0.0.2']), $next2);
+            $this->assertSame(200, $response->status(), 'distinct forwarded clients behind a trusted proxy get distinct buckets');
+            // The first forwarded client is now at its limit of 1.
+            $response = $middleware2->handle($this->request('GET', '/', [], '', '10.0.0.1', ['X-Forwarded-For' => '198.51.100.9, 10.0.0.2']), $next2);
+            $this->assertErrorResponse($response, 429, 'workload.rate_exceeded');
+            $this->assertSame(2, $calls2);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    /** @param array<string, mixed> $http @param array<string, mixed> $workload @return array<string, mixed> */
+    private function config(array $http, array $workload): array
+    {
+        return ['http' => $http, 'workload' => $workload];
+    }
+
+    /** @param array<string, mixed> $overrides @return array<string, mixed> */
+    private function http(array $overrides = []): array
+    {
+        return array_merge(['max_body_bytes' => 65536, 'max_json_depth' => 32], $overrides);
+    }
+
+    /** @param array<string, mixed> $overrides @return array<string, mixed> */
+    private function workload(string $storagePath, array $overrides = []): array
+    {
+        return array_merge([
+            'max_abs_rate' => 100.0,
+            'max_term_months' => 600,
+            'max_event_items' => 1000,
+            'max_scenarios' => 20,
+            'max_total_units' => 1000000,
+            'window_seconds' => 60,
+            'client_limit' => 100,
+            'global_limit' => 1000,
+            'max_client_buckets' => 1000,
+            'storage_path' => $storagePath,
+            'trusted_proxies' => [],
+            'client_hash_key' => 'test-key-' . bin2hex(random_bytes(8)),
+        ], $overrides);
+    }
+
+    /** @return array<string, mixed> */
+    private function appConfig(): array
+    {
+        $path = dirname(__DIR__, 3) . '/config/app.php';
+        if (!is_file($path)) {
+            $this->fail('config/app.php is missing');
+        }
+        $config = require $path;
+        $this->assertTrue(is_array($config), 'config/app.php must return an array');
+        return $config;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @param array<string, string> $headers
+     */
+    private function request(string $method, string $uri, array $body = [], string $rawBody = '', string $remoteAddr = '203.0.113.7', array $headers = []): Request
+    {
+        $server = ['REQUEST_METHOD' => $method, 'REQUEST_URI' => $uri, 'REMOTE_ADDR' => $remoteAddr];
+        foreach ($headers as $name => $value) {
+            $server['HTTP_' . strtoupper(str_replace('-', '_', $name))] = $value;
+        }
+        return Request::fromGlobals($server, [], $body, $rawBody);
+    }
+
+    private function spy(int &$calls): callable
+    {
+        return static function (Request $request) use (&$calls): Response {
+            $calls++;
+            return new Response(200, ['Content-Type' => 'text/plain'], 'engine-ok');
+        };
+    }
+
+    private function assertErrorResponse(Response $response, int $status, string $code): void
+    {
+        $this->assertSame($status, $response->status(), 'unexpected status; body: ' . $response->body());
+        $decoded = json_decode($response->body(), true);
+        $this->assertTrue(is_array($decoded), 'error body must be JSON: ' . $response->body());
+        $this->assertSame($code, $decoded['error']['code'] ?? null, 'unexpected error code; body: ' . $response->body());
+    }
+
+    /** Builds an array nested exactly $levels deep (the outermost array counts as depth 1). */
+    private function nested(int $levels): array
+    {
+        $body = [];
+        $cursor = &$body;
+        for ($i = 1; $i < $levels; $i++) {
+            $cursor['n'] = [];
+            $cursor = &$cursor['n'];
+        }
+        unset($cursor);
+        return $body;
+    }
+
+    private function tempDir(): string
+    {
+        $dir = sys_get_temp_dir() . '/ow_work_' . bin2hex(random_bytes(6));
+        mkdir($dir, 0700, true);
+        $this->tempDirs[] = $dir;
+        return $dir;
+    }
+
+    private function cleanupTempDirs(): void
+    {
+        foreach ($this->tempDirs as $dir) {
+            $this->removeTree($dir);
+        }
+        $this->tempDirs = [];
+    }
+
+    /** @return array<string, int> */
+    private function readCounter(string $file): array
+    {
+        $data = json_decode((string)file_get_contents($file), true);
+        $this->assertTrue(is_array($data) && isset($data['window'], $data['count']), 'counter file must be readable JSON: ' . basename($file));
+        return $data;
+    }
+
+    /** @return array<string, mixed> */
+    private function workloadJob(string $dir, int $window, int $clientLimit, int $globalLimit, int $maxBuckets, string $clientKey, int $now, int $consumes): array
+    {
+        return [
+            'storage_path' => $dir,
+            'window_seconds' => $window,
+            'client_limit' => $clientLimit,
+            'global_limit' => $globalLimit,
+            'max_client_buckets' => $maxBuckets,
+            'client_key' => $clientKey,
+            'now' => $now,
+            'consumes' => $consumes,
+            'sleep_micros' => 2000,
+        ];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $jobs
+     * @return list<array<string, mixed>>
+     */
+    private function runParallel(array $jobs): array
+    {
+        $running = [];
+        foreach ($jobs as $job) {
+            $jobFile = tempnam(sys_get_temp_dir(), 'ow_wjob_');
+            if ($jobFile === false) {
+                $this->fail('could not create workload job file');
+            }
+            file_put_contents($jobFile, (string)json_encode($job));
+            $process = proc_open(
+                [PHP_BINARY, __DIR__ . '/Fixtures/workload_harness.php', $jobFile, dirname(__DIR__, 3)],
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes
+            );
+            if (!is_resource($process)) {
+                @unlink($jobFile);
+                $this->fail('could not start workload harness process');
+            }
+            $running[] = ['process' => $process, 'pipes' => $pipes, 'jobFile' => $jobFile];
+        }
+        $results = [];
+        foreach ($running as $entry) {
+            fclose($entry['pipes'][0]);
+            $stdout = (string)stream_get_contents($entry['pipes'][1]);
+            $stderr = (string)stream_get_contents($entry['pipes'][2]);
+            fclose($entry['pipes'][1]);
+            fclose($entry['pipes'][2]);
+            $exit = proc_close($entry['process']);
+            @unlink($entry['jobFile']);
+            $out = json_decode($stdout, true);
+            if (!is_array($out) || $exit !== 0) {
+                $this->fail("workload harness failed (exit {$exit})\nstdout: {$stdout}\nstderr: {$stderr}");
+            }
+            $results[] = $out;
+        }
+        return $results;
+    }
+
+    private function removeTree(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($iterator as $file) {
+            if ($file->isDir()) {
+                @rmdir($file->getPathname());
+            } else {
+                @unlink($file->getPathname());
+            }
+        }
+        @rmdir($dir);
+    }
+}

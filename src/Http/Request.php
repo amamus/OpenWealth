@@ -6,10 +6,11 @@ namespace OpenWealth\Http;
 /**
  * Immutable HTTP request value object.
  *
- * Slice 1A implements the minimum contract required by the session
- * middleware (construction plus method/path). The remaining accessors of
- * the Task 1 contract (query, header, body, rawBody, remoteAddr, isSecure)
- * are added by the later slices together with their own failing tests.
+ * Slice 1A implemented the minimum contract required by the session
+ * middleware (construction plus method/path); slice 1B added body,
+ * rawBody, remoteAddr and header for workload admission. The remaining
+ * accessors of the Task 1 contract (query, isSecure) are added by the
+ * final slice together with their own failing tests.
  */
 final class Request
 {
@@ -58,5 +59,42 @@ final class Request
     public function path(): string
     {
         return $this->path;
+    }
+
+    /** @return array<string, mixed> */
+    public function body(): array
+    {
+        return $this->bodyParams;
+    }
+
+    public function rawBody(): string
+    {
+        return $this->rawBody;
+    }
+
+    /**
+     * The immediate peer address. Forwarded headers are deliberately not
+     * consulted here; trust decisions belong to the workload middleware.
+     */
+    public function remoteAddr(): ?string
+    {
+        $value = $this->server['REMOTE_ADDR'] ?? null;
+        return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    /**
+     * Case-insensitive header lookup using the standard CGI server mapping
+     * (HTTP_* keys, with CONTENT_TYPE/CONTENT_LENGTH as special cases).
+     */
+    public function header(string $name): ?string
+    {
+        $key = strtoupper(str_replace('-', '_', trim($name)));
+        if ($key === '') {
+            return null;
+        }
+        $value = ($key === 'CONTENT_TYPE' || $key === 'CONTENT_LENGTH')
+            ? ($this->server[$key] ?? null)
+            : ($this->server['HTTP_' . $key] ?? null);
+        return is_string($value) ? $value : null;
     }
 }

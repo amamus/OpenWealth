@@ -6,10 +6,10 @@ namespace OpenWealth\Http;
 /**
  * Immutable HTTP response value object.
  *
- * Slice 1A implements the minimum contract required by the session
- * middleware (status and body pass-through). The headers() accessor and
- * the immutable withHeader() are added by later slices together with
- * their own failing tests.
+ * Slice 1A implemented the minimum contract required by the session
+ * middleware (status and body pass-through); slice 1B added headers() for
+ * throttle responses. The immutable withHeader() is added by the final
+ * slice together with its own failing test.
  */
 final class Response
 {
@@ -24,6 +24,12 @@ final class Response
     public function status(): int
     {
         return $this->status;
+    }
+
+    /** @return array<string, string> */
+    public function headers(): array
+    {
+        return $this->headers;
     }
 
     public function body(): string

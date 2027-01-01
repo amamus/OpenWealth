@@ -6,9 +6,15 @@
 /config/secrets.php
 /config/*.local.php
 
-# Runtime storage
+# Runtime storage (private, outside the web root)
 /storage/*
 !/storage/.gitkeep
+!/storage/sessions/
+!/storage/workload/
+/storage/sessions/*
+/storage/workload/*
+!/storage/sessions/.gitkeep
+!/storage/workload/.gitkeep
 
 # Logs
 *.log
