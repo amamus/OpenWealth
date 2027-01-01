@@ -345,15 +345,21 @@ final class SessionRollback
      * Return true only for proven absence, false for a readable remaining file,
      * and null for every indeterminate outcome. A bounded read distinguishes an
      * explicit no-such-file/not-directory failure from silent or unexpected
-     * errors. Warning text is inspected only inside this scoped handler and is
-     * never logged or emitted; unrecognized/localized reasons fail closed.
+     * errors. Only one native E_WARNING with an exact operation/reason match
+     * and a matching file_get_contents call frame can prove absence. Warning
+     * text/trace args stay inside this scoped handler and are never logged or
+     * emitted; unrecognized/localized reasons fail closed.
      */
     private function absenceStatus(SessionOperationBudget $budget, string $file): ?bool
     {
         $this->accountIdentity($budget, 'file_get_contents');
         $warnings = [];
         set_error_handler(static function (int $errno, string $errstr) use (&$warnings): bool {
-            $warnings[] = $errstr;
+            $warnings[] = [
+                'errno' => $errno,
+                'message' => $errstr,
+                'trace' => debug_backtrace(),
+            ];
             return true;
         });
         try {
@@ -367,13 +373,43 @@ final class SessionRollback
         if (is_string($contents)) {
             return false;
         }
-        if (count($warnings) !== 1) {
-            return null;
-        }
-        if (preg_match('/Failed to open stream: (No such file or directory|Not a directory)$/', $warnings[0]) !== 1) {
+        if (count($warnings) !== 1 || !$this->isAbsenceWarning($warnings[0], $file)) {
             return null;
         }
         return true;
+    }
+
+    /** @param array<string, mixed> $warning */
+    private function isAbsenceWarning(array $warning, string $file): bool
+    {
+        if (($warning['errno'] ?? null) !== E_WARNING) {
+            return false;
+        }
+        $message = $warning['message'] ?? null;
+        if (!is_string($message)) {
+            return false;
+        }
+        $pattern = '/\Afile_get_contents\((?:' . preg_quote($file, '/') . ')?\): Failed to open stream: (?:No such file or directory|Not a directory)\z/';
+        if (preg_match($pattern, $message) !== 1) {
+            return false;
+        }
+
+        // Some PHP versions omit the path from warning text. Verify the actual
+        // call frame and argument as well; unavailable arguments fail closed.
+        $trace = $warning['trace'] ?? null;
+        if (!is_array($trace)) {
+            return false;
+        }
+        foreach ($trace as $frame) {
+            if (!is_array($frame) || ($frame['function'] ?? null) !== 'file_get_contents') {
+                continue;
+            }
+            $arguments = $frame['args'] ?? null;
+            if (is_array($arguments) && ($arguments[0] ?? null) === $file) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @param array<string, mixed> $started */

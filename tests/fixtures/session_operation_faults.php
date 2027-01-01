@@ -114,6 +114,29 @@ namespace OpenWealth\Infrastructure\Session {
     function file_get_contents(string $filename, bool $use_include_path = false, $context = null, int $offset = 0, ?int $length = null): string|false
     {
         ow_session_record_event('absence_read');
+        if (ow_session_fault('post_unlink_absence_prefix')) {
+            \fopen($filename, 'r');
+            return false;
+        }
+        if (ow_session_fault('post_unlink_absence_notice')) {
+            \trigger_error('file_get_contents(): Failed to open stream: No such file or directory', E_USER_NOTICE);
+            return false;
+        }
+        if (ow_session_fault('post_unlink_absence_other_path')) {
+            return \file_get_contents($filename . '.other', $use_include_path, $context, $offset, $length);
+        }
+        if (ow_session_fault('post_unlink_absence_exception')) {
+            throw new \RuntimeException('test-only absence-read exception');
+        }
+        if (ow_session_fault('post_unlink_absence_multiple')) {
+            \trigger_error('first test warning', E_USER_WARNING);
+            \trigger_error('second test warning', E_USER_WARNING);
+            return false;
+        }
+        if (ow_session_fault('post_unlink_absence_localized')) {
+            \trigger_error('localized absence reason', E_USER_WARNING);
+            return false;
+        }
         if (ow_session_fault('post_unlink_absence_read')) {
             return false;
         }
