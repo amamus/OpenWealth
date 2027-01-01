@@ -57,6 +57,7 @@ $sessionFileCount = static function () use ($storagePath): int {
 };
 $issuedTokens = [];
 $jars = [];
+$createdAtBySession = [];
 $csrfEvidence = [];
 $spyCalls = 0;
 $activeTokenRef = 'default';
@@ -267,6 +268,15 @@ try {
             $sessionToken = $_SESSION['csrf_token'] ?? null;
             $csrfPreserved = is_string($sessionToken) && hash_equals($activeIssuedToken, $sessionToken);
         }
+        $createdAtPreserved = null;
+        $sessionKey = session_id();
+        if ($sessionActive && $sessionKey !== '' && isset($createdAtBySession[$sessionKey], $_SESSION['created_at'])) {
+            $createdAtPreserved = $createdAtBySession[$sessionKey] === $_SESSION['created_at'];
+        }
+        if ($sessionActive && $sessionKey !== '' && is_int($_SESSION['created_at'] ?? null)) {
+            // Local comparison only; neither timestamps nor session IDs are emitted.
+            $createdAtBySession[$sessionKey] = $_SESSION['created_at'];
+        }
         if ($sessionActive) {
             session_write_close();
         }
@@ -300,6 +310,7 @@ try {
             'locale' => $locale,
             'locale_type' => $localeType,
             'csrf_preserved' => $csrfPreserved,
+            'created_at_preserved' => $createdAtPreserved,
             'spy_calls' => $spyCalls,
             'session_active' => $sessionActive,
             'files_before' => $filesBefore,
@@ -325,5 +336,9 @@ foreach ($issuedTokens as $token) {
         fwrite(STDERR, "issued token disclosure blocked\n");
         exit(3);
     }
+}
+if (preg_match('~name="_csrf"\s+value="[0-9a-f]{64}"~i', $json) === 1) {
+    fwrite(STDERR, "unredacted form token disclosure blocked\n");
+    exit(3);
 }
 echo $json;

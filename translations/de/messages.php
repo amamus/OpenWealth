@@ -42,4 +42,9 @@ return [
     'session.cleanup_saturated' => 'Die Sitzungsaufräumarbeit ist ausgelastet. Bitte versuchen Sie es später erneut.',
     'session.post_start_failed' => 'Die Sitzung konnte nicht sicher initialisiert werden. Bitte versuchen Sie es später erneut.',
     'session.logout_failed' => 'Die Abmeldung konnte nicht sicher abgeschlossen werden. Bitte versuchen Sie es erneut.',
+    'navigation.language' => 'Sprache',
+    'navigation.language_switch' => 'Sprache wechseln',
+    'locale.de-DE' => 'Deutsch',
+    'locale.en-GB' => 'Englisch',
+    'validation.locale_invalid' => 'Bitte wählen Sie eine unterstützte Sprache.',
 ];

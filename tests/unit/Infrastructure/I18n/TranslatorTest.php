@@ -130,4 +130,25 @@ final class TranslatorTest extends TestCase
         $this->assertSame('Willkommen bei OpenWealth', $translator->trans('route.home.heading'));
         $this->assertSame(PHP_SESSION_NONE, session_status(), 'translation reads must not require or start a session');
     }
+
+    public function testDictionariesHaveExactParityAndEveryTask2ConsumerKey(): void
+    {
+        $dir = dirname(__DIR__, 4) . '/translations';
+        $de = require $dir . '/de/messages.php';
+        $en = require $dir . '/en/messages.php';
+        $deKeys = array_keys($de);
+        $enKeys = array_keys($en);
+        sort($deKeys);
+        sort($enKeys);
+
+        $this->assertSame($deKeys, $enKeys, 'de/en dictionaries must have exactly the same keys');
+        foreach ($deKeys as $key) {
+            $this->assertTrue(isset($de[$key]) && is_string($de[$key]) && $de[$key] !== '', "de value must be non-empty: {$key}");
+            $this->assertTrue(isset($en[$key]) && is_string($en[$key]) && $en[$key] !== '', "en value must be non-empty: {$key}");
+        }
+        foreach (['navigation.language', 'navigation.language_switch', 'locale.de-DE', 'locale.en-GB', 'validation.locale_invalid'] as $key) {
+            $this->assertTrue(isset($de[$key]) && is_string($de[$key]) && $de[$key] !== '', "missing de Task 2 consumer key: {$key}");
+            $this->assertTrue(isset($en[$key]) && is_string($en[$key]) && $en[$key] !== '', "missing en Task 2 consumer key: {$key}");
+        }
+    }
 }

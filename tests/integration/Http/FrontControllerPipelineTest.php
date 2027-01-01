@@ -1344,6 +1344,205 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    public function testHomeLocaleFormIsLocalizedAndCsrfRedacted(): void
+    {
+        try {
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
+                'config_override' => $this->override($this->tempDir(), $this->tempDir()),
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/', 'jar_ref' => 'A'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'en-GB']],
+                ],
+            ]);
+
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(2, $flow['workflow']);
+            [$de, $en] = $flow['workflow'];
+            foreach ([$de, $en] as $step) {
+                $this->assertSame(200, $step['status']);
+                $this->assertSecurityHeaders($step['headers']);
+                $this->assertTrue(str_contains($step['body'], '<form method="post" action="/locale">'));
+                $this->assertTrue(str_contains($step['body'], 'name="_csrf" value="[REDACTED]"'));
+                $this->assertSame(0, preg_match('~name="_csrf"\s+value="[0-9a-f]{64}"~i', $step['body']));
+                $this->assertSame(null, $step['locale'] ?? null, 'rendering a form must not persist locale');
+            }
+
+            $this->assertTrue(str_contains($de['body'], '<html lang="de-DE">'));
+            $this->assertTrue(str_contains($de['body'], '<label for="locale">Sprache</label>'));
+            $this->assertTrue(str_contains($de['body'], '<button type="submit">Sprache wechseln</button>'));
+            $this->assertTrue(str_contains($de['body'], '>Deutsch</option>'));
+            $this->assertTrue(str_contains($de['body'], '>Englisch</option>'));
+
+            $this->assertTrue(str_contains($en['body'], '<html lang="en-GB">'));
+            $this->assertTrue(str_contains($en['body'], '<label for="locale">Language</label>'));
+            $this->assertTrue(str_contains($en['body'], '<button type="submit">Switch language</button>'));
+            $this->assertTrue(str_contains($en['body'], '>German</option>'));
+            $this->assertTrue(str_contains($en['body'], '>English</option>'));
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testLocaleSwitchRejectsMissingAndInvalidCsrfWithoutPersistence(): void
+    {
+        try {
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
+                'config_override' => $this->override($this->tempDir(), $this->tempDir()),
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'token_ref' => 'A', 'session_marker' => 'keep'],
+                    ['method' => 'POST', 'path' => '/locale', 'session_id' => '@A', 'token_ref' => 'A', 'post' => ['locale' => 'en-GB'], 'expected_marker' => 'keep'],
+                    ['method' => 'POST', 'path' => '/locale', 'session_id' => '@A', 'token_ref' => 'A', 'post' => ['locale' => 'en-GB', '_csrf' => 'wrong'], 'expected_marker' => 'keep'],
+                ],
+            ]);
+
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(4, $flow['workflow']);
+            [$form, $home, $missing, $invalid] = $flow['workflow'];
+            $this->assertSame(200, $form['status']);
+            $this->assertSame(200, $home['status']);
+            $this->assertSame(403, $missing['status']);
+            $this->assertSame(403, $invalid['status']);
+            $this->assertSame('csrf.token_missing', $this->errorCode($missing['body']));
+            $this->assertSame('csrf.token_invalid', $this->errorCode($invalid['body']));
+            foreach ([$missing, $invalid] as $step) {
+                $this->assertSame(null, $step['locale'] ?? null, 'CSRF rejection must not select a locale');
+                $this->assertSame(true, $step['marker_preserved'] ?? null);
+                $this->assertSame(true, $step['csrf_preserved'] ?? null);
+                $this->assertSame(true, $step['created_at_preserved'] ?? null);
+                $this->assertSecurityHeaders($step['headers']);
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testValidLocaleSwitchPersistsOnlyLocaleAndPreservesSessionData(): void
+    {
+        try {
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
+                'config_override' => $this->override($this->tempDir(), $this->tempDir()),
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'token_ref' => 'A', 'session_marker' => 'keep'],
+                    ['method' => 'POST', 'path' => '/locale', 'session_id' => '@A', 'token_ref' => 'A', 'use_token' => 'A', 'token_target' => 'body', 'post' => ['locale' => 'en-GB'], 'expected_marker' => 'keep'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'token_ref' => 'A', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE'], 'expected_marker' => 'keep'],
+                    ['method' => 'POST', 'path' => '/locale', 'session_id' => '@A', 'token_ref' => 'A', 'post' => ['locale' => 'de-DE', '_csrf' => 'wrong'], 'expected_marker' => 'keep'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'token_ref' => 'A', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE'], 'expected_marker' => 'keep'],
+                ],
+            ]);
+
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(6, $flow['workflow']);
+            [$form, $home, $switch, $persisted, $invalidCsrf, $stillPersisted] = $flow['workflow'];
+            $this->assertSame(200, $form['status']);
+            $this->assertSame(200, $home['status']);
+            $this->assertSame(303, $switch['status']);
+            $this->assertSame('/', $switch['headers']['Location'] ?? null);
+            $this->assertSame('en-GB', $switch['locale'] ?? null);
+            $this->assertSame(false, $switch['session_id_changed'] ?? null);
+            $this->assertSame(200, $persisted['status']);
+            $this->assertTrue(str_contains($persisted['body'], 'Welcome to OpenWealth'), 'persisted locale must override the new header');
+            $this->assertSame(403, $invalidCsrf['status']);
+            $this->assertSame('csrf.token_invalid', $this->errorCode($invalidCsrf['body']));
+            $this->assertTrue(str_contains($invalidCsrf['body'], 'session token is invalid'), 'error must use the persisted English locale');
+            $this->assertSame(200, $stillPersisted['status']);
+            $this->assertTrue(str_contains($stillPersisted['body'], 'Welcome to OpenWealth'));
+
+            foreach ([$switch, $persisted, $invalidCsrf, $stillPersisted] as $step) {
+                $this->assertSame('en-GB', $step['locale'] ?? null);
+                $this->assertSame(true, $step['marker_preserved'] ?? null);
+                $this->assertSame(true, $step['csrf_preserved'] ?? null);
+                $this->assertSame(true, $step['created_at_preserved'] ?? null);
+                $this->assertSecurityHeaders($step['headers']);
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testLocaleSwitchRejectsInvalidInputWithoutChangingPersistedState(): void
+    {
+        try {
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
+                'config_override' => $this->override($this->tempDir(), $this->tempDir()),
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'token_ref' => 'A', 'session_marker' => 'keep', 'session_locale' => 'en-GB'],
+                    ['method' => 'POST', 'path' => '/locale', 'session_id' => '@A', 'token_ref' => 'A', 'use_token' => 'A', 'token_target' => 'body', 'post' => ['locale' => 'fr-FR'], 'expected_marker' => 'keep'],
+                    ['method' => 'POST', 'path' => '/locale', 'session_id' => '@A', 'token_ref' => 'A', 'use_token' => 'A', 'token_target' => 'body', 'post' => [], 'expected_marker' => 'keep'],
+                    ['method' => 'POST', 'path' => '/locale', 'session_id' => '@A', 'token_ref' => 'A', 'use_token' => 'A', 'token_target' => 'body', 'post' => ['locale' => ['en-GB']], 'expected_marker' => 'keep'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@A', 'token_ref' => 'A', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE'], 'expected_marker' => 'keep'],
+                ],
+            ]);
+
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(6, $flow['workflow']);
+            [$form, $seed, $unsupported, $missing, $array, $persisted] = $flow['workflow'];
+            $this->assertSame(200, $form['status']);
+            $this->assertSame(200, $seed['status']);
+            foreach ([$unsupported, $missing, $array] as $step) {
+                $this->assertSame(422, $step['status']);
+                $this->assertSame('validation.locale_invalid', $this->errorCode($step['body']));
+                $this->assertTrue(str_contains($step['body'], 'supported language'));
+                $this->assertFalse(isset($step['headers']['Location']));
+                $this->assertSame('en-GB', $step['locale'] ?? null);
+                $this->assertSame(true, $step['marker_preserved'] ?? null);
+                $this->assertSame(true, $step['csrf_preserved'] ?? null);
+                $this->assertSame(true, $step['created_at_preserved'] ?? null);
+                $this->assertSecurityHeaders($step['headers']);
+            }
+            $this->assertSame(200, $persisted['status']);
+            $this->assertTrue(str_contains($persisted['body'], 'Welcome to OpenWealth'));
+            $this->assertSame('en-GB', $persisted['locale'] ?? null);
+            $this->assertSame(true, $persisted['marker_preserved'] ?? null);
+            $this->assertSame(true, $persisted['csrf_preserved'] ?? null);
+            $this->assertSame(true, $persisted['created_at_preserved'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testLocaleQueryAndLogoutDoNotCreateOrLeakState(): void
+    {
+        try {
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
+                'config_override' => $this->override($this->tempDir(), $this->tempDir()),
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/?locale=en-GB', 'jar_ref' => 'A', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE']],
+                    ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'B', 'token_ref' => 'B'],
+                    ['method' => 'GET', 'path' => '/', 'session_id' => '@B', 'token_ref' => 'B', 'session_locale' => 'en-GB'],
+                    ['method' => 'POST', 'path' => '/logout', 'session_id' => '@B', 'token_ref' => 'B', 'use_token' => 'B', 'token_target' => 'header'],
+                    ['method' => 'GET', 'path' => '/', 'jar_ref' => 'C', 'server' => ['HTTP_ACCEPT_LANGUAGE' => 'de-DE']],
+                ],
+            ]);
+
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(5, $flow['workflow']);
+            [$query, $form, $seed, $logout, $fresh] = $flow['workflow'];
+            $this->assertSame(200, $query['status']);
+            $this->assertTrue(str_contains($query['body'], 'Willkommen bei OpenWealth'), 'query input must not select locale');
+            $this->assertSame(null, $query['locale'] ?? null);
+            $this->assertSame(200, $form['status']);
+            $this->assertSame(200, $seed['status']);
+            $this->assertSame(200, $logout['status']);
+            $this->assertTrue(str_contains($logout['body'], 'Your session data has been deleted'), 'logout must retain the persisted English locale after destruction');
+            $this->assertFalse(str_contains($logout['body'], '<form'), 'logout must not render a fresh locale form');
+            $this->assertFalse(str_contains($logout['body'], 'name="_csrf"'), 'logout must not issue a fresh CSRF field');
+            $this->assertSame(false, $logout['jar_files']['B'] ?? true, 'logout must destroy the server-side session');
+            $this->assertSame(200, $fresh['status']);
+            $this->assertTrue(str_contains($fresh['body'], 'Willkommen bei OpenWealth'), 'a fresh request must reset retained locale after logout');
+            $this->assertSame(null, $fresh['locale'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, string> $extra @return array<string, string> */

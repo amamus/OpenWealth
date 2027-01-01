@@ -76,6 +76,21 @@ final class LocaleNegotiator
         $this->acceptLanguage = null;
     }
 
+    public function select(string $explicit): string
+    {
+        if (!$this->requestScope || session_status() !== PHP_SESSION_ACTIVE) {
+            throw new \LogicException('Locale selection requires an active admitted request scope');
+        }
+
+        // Validation happens before any write. Production controllers reach this
+        // method only after CSRF validation; scope/session LogicExceptions are
+        // deliberately not converted into client validation responses.
+        $selected = $this->negotiate($explicit, null, $this->acceptLanguage);
+        $_SESSION['locale'] = $selected;
+        $this->currentLocale = $selected;
+        return $selected;
+    }
+
     public function negotiate(?string $explicit, ?string $persisted, ?string $acceptLanguage): string
     {
         if ($explicit !== null) {

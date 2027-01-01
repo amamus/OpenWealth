@@ -276,4 +276,9 @@ if (is_string($expectedMarker) && $expectedMarker !== '') {
 }
 $out['probe_mutation_present'] = array_key_exists('probe_mutation', $_SESSION ?? []);
 $out['session_events'] = \OpenWealth\Infrastructure\Session\ow_session_events();
-echo json_encode($out);
+$json = (string)json_encode($out);
+if (preg_match('~name="_csrf"\s+value="[0-9a-f]{64}"~i', $json) === 1) {
+    fwrite(STDERR, "unredacted form token disclosure blocked\n");
+    exit(3);
+}
+echo $json;

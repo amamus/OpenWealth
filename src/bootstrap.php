@@ -7,6 +7,7 @@ require_once __DIR__ . '/autoload.php';
 
 use OpenWealth\Application\Controller\ErrorController;
 use OpenWealth\Http\CsrfTokenProvider;
+use OpenWealth\Http\ErrorResponse;
 use OpenWealth\Http\Kernel;
 use OpenWealth\Http\Middleware\CsrfMiddleware;
 use OpenWealth\Http\Middleware\RequestLimitMiddleware;
@@ -407,13 +408,30 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     // Fix round 2 (ADR-0011): routes declare explicit matched-route workload
     // metadata. Task 1 ships no calculation route; Tasks 4/8 declare
     // RouteWorkload::calculation($extractor) on every calculation method.
-    $router->add('GET', '/', static function (Request $request) use ($translator, $pageTemplate, $renderPage): Response {
+    $router->add('GET', '/', static function (Request $request) use ($translator, $pageTemplate, $renderPage, $csrfTokens): Response {
         $body = $renderPage($pageTemplate, [
             'title' => $translator->trans('route.home.title'),
             'heading' => $translator->trans('route.home.heading'),
             'locale' => $translator->locale(),
+            'csrfToken' => $csrfTokens->token(),
+            'languageLabel' => $translator->trans('navigation.language'),
+            'languageSwitchLabel' => $translator->trans('navigation.language_switch'),
+            'localeDeLabel' => $translator->trans('locale.de-DE'),
+            'localeEnLabel' => $translator->trans('locale.en-GB'),
         ]);
         return new Response(200, ['Content-Type' => 'text/html; charset=UTF-8'], $body);
+    }, RouteWorkload::nonCalculation());
+    $router->add('POST', '/locale', static function (Request $request) use ($locales, $translator): Response {
+        $selected = $request->body()['locale'] ?? null;
+        if (!is_string($selected) || $selected === '') {
+            return ErrorResponse::localized(422, 'validation.locale_invalid', $translator);
+        }
+        try {
+            $locales->select($selected);
+        } catch (\InvalidArgumentException) {
+            return ErrorResponse::localized(422, 'validation.locale_invalid', $translator);
+        }
+        return new Response(303, ['Location' => '/'], '');
     }, RouteWorkload::nonCalculation());
     $router->add('POST', '/logout', static function (Request $request) use ($sessionMiddleware, $translator, $pageTemplate, $renderPage): Response {
         $sessionMiddleware->destroyCurrentSession();

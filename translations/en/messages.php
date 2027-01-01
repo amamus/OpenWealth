@@ -42,4 +42,9 @@ return [
     'session.cleanup_saturated' => 'Session cleanup capacity is saturated. Please try again later.',
     'session.post_start_failed' => 'Session startup could not be completed safely. Please try again later.',
     'session.logout_failed' => 'Logout could not be completed safely. Please try again.',
+    'navigation.language' => 'Language',
+    'navigation.language_switch' => 'Switch language',
+    'locale.de-DE' => 'German',
+    'locale.en-GB' => 'English',
+    'validation.locale_invalid' => 'Please choose a supported language.',
 ];
