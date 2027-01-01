@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace OpenWealth\Infrastructure\Session;
 
-/** Stable, path-free operation failure mapped to SATURATED by online/CLI. */
+/** Stable, path-free operation failure mapped by the online phase/CLI taxonomy. */
 final class SessionOperationException extends \RuntimeException
 {
     private function __construct(private readonly string $reason)

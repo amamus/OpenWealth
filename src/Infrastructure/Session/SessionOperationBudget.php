@@ -7,12 +7,14 @@ namespace OpenWealth\Infrastructure\Session;
  * ONE shared end-to-end operation budget for post-admission pre-session work
  * (M2 Task 1 fix rounds 4–5 / ADR-0014 and ADR-0015).
  *
- * Work units are a conservative accounting model, not a claim of universal
- * hardware-level measurement. Every storage/iterator/coordination/ini
- * operation listed here is charged before it begins. Pure arithmetic and
- * string comparisons are not separately metered. PHP's native session_start
- * internals cannot be itemized portably, so SESSION_START_RESERVE is a
- * documented conservative reserve rather than an exact measurement.
+ * Work units are a documented accounting model, not a claim of universal
+ * conservativeness or hardware-level measurement. Every storage/iterator/
+ * coordination/ini operation listed here is charged before it begins. Pure
+ * arithmetic and string comparisons are not separately metered. PHP's native
+ * session_start internals cannot be itemized portably, so SESSION_START_RESERVE
+ * is a documented reserve rather than an exact measurement. Native abort/expiry
+ * and hash_file I/O are likewise not universally measured; SESSION_ABORT_RESERVE
+ * and the identity charges are accounting conventions, not hardware proof.
  *
  * Successful-path fixed costs (each listed operation costs one unless noted):
  *   validation = 11 (clearstatcache, 2 realpath, 2 is_link, is_dir,

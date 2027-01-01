@@ -246,6 +246,13 @@ pre-handle and post-handle access fails closed without side effects. The same
 ADR also places all post-admission pre-session work under ONE end-to-end
 budget C and strengthens COMPLETE to require failure-free required I/O.
 
+**Amendment (fix round 5, ADR-0015):** the impossible literal universal pre-start
+rule is expressly replaced by the phase-aware temporal contract. Serialization is
+retained; post-start identity/release/expiry failures use contained 503 and
+classification-aware rollback. The online fixed reserve becomes 166 and the
+outer-finally release path is removed. ADR-0015 is the controlling contract for
+those topics; the CSRF request-scope ruling above is unchanged.
+
 ## ADR-0012 — Workload HMAC key: CSPRNG generation + strict 64-lowercase-hex encoding contract (M2 Task 1 fix round 2)
 
 **Status:** Accepted at `2027-01-01T01:03:13.000Z` (UTC).
@@ -315,7 +322,9 @@ is needed. Format validation remains distinct from deployed-key entropy proof.
 
 **Status:** Accepted at `2027-01-01T02:30:00.000Z` (UTC). **Amended by ADR-0014**
 in fix round 4 (failure-aware COMPLETE, request-scoped CSRF issuance, and ONE
-end-to-end post-admission budget). **Amends ADR-0011** (pipeline
+end-to-end post-admission budget) and **ADR-0015** in fix round 5 (express
+phase-aware temporal contract, preservation-aware rollback and enlarged online
+reserves). **Amends ADR-0011** (pipeline
 order) and implements the reviewer's clarified re-scope of the round-3 cleanup finding
 (`task-1-review-round-3-clarification.md` — the earlier rotation/sharding/cursor
 prescription was explicitly withdrawn as not portable under a fixed cap).
@@ -332,9 +341,10 @@ reviewer's clarified contract.
    BOUNDED raw-body read (at most `http.max_body_bytes + 1` bytes; this read precedes
    admission — admission does not precede literally all work) → exactly ONE counter
    admission (`WorkloadLimitMiddleware`, outermost kernel stage) → ONE shared
-   end-to-end pre-session budget C covering storage revalidation, coordination,
-   cleanup, apply/ini read-back, the session_start reserve and all releases →
-   `session_start` + session expiry (idle/absolute) → admitted CSRF request scope →
+   budget C covering storage revalidation, coordination, cleanup, apply/ini
+   read-back, the session_start reserve, identity/maximum-rollback and all releases →
+   coordinated `session_start` while holding the lock → checked release →
+   session expiry (idle/absolute) → admitted CSRF request scope →
    HTTPS enforcement → request limits (size before parse, configured-depth JSON decode;
    these rejections return at that stage and do NOT reach routing) → route matching
    (404/405) → matched-route descriptor validation → CSRF validation → controller.
@@ -345,32 +355,31 @@ reviewer's clarified contract.
    cleanup; repeated early rejections still reach 429 with Retry-After; capacity remains
    503; every rejection makes zero controller/engine calls.
 3. **ONE shared end-to-end operation budget C after admission**
-   (`SessionOperationBudget`, amended by ADR-0014): request-time validation,
-   realpath/stat/owner/mode/writability calls, coordination open/chmod/flock/
-   close/sleep/attempts/release, every iterator/cache/stat/open/lock/unlink
-   operation, apply revalidation/ini read-back, the conservative session_start
-   reserve and every release are charged BEFORE they begin. Apply/start and
-   release reserves are earmarked before side effects; no seek exists. Online C
-   defaults to `121 + session.cleanup_batch × 16` with checked arithmetic; the
-   optional `session.operation_budget` selects that SAME C, never a separate
-   validation/lock/cleanup budget. CLI uses the same object/cost table with
-   operator-selected B and no apply/start package. ADR-0014 records the exact
-   cost table, reserves and host-measurement limitation.
+   (`SessionOperationBudget`, amended by ADR-0014 and ADR-0015): request-time
+   validation, coordination, every cleanup operation, apply revalidation/ini
+   read-back, the native start reserve, presented/post-start identity checks,
+   maximum classification-aware rollback and every release are charged or
+   reserved BEFORE they begin. Apply/start, identity and maximum rollback
+   packages are earmarked before validation/lock/cleanup side effects; no seek
+   exists. Online C defaults to `166 + session.cleanup_batch × 16` with checked
+   arithmetic; the optional `session.operation_budget` selects that SAME C.
+   CLI uses the same object/cost table with operator-selected B and no
+   apply/start, identity or rollback package (fixed 17). ADR-0015 records the
+   exact cost table, boundaries, refunds and host-measurement limitation.
 4. **COMPLETE requires proven END AND failure-free required work** (amended by
-   ADR-0014): the charged final unsuccessful read must prove end-of-directory, the
-   deletion cap must never bind, every required stat/filemtime/open/unlink/unlock/
-   close operation must succeed, and coordination release must succeed. Budget,
-   deletion-cap, lock or required I/O failure returns explicit SATURATED with truthful
-   reason/telemetry — never successful-looking capped/zero statistics. Pre-start
-   failures produce a contained, localized 503 (`session.cleanup_saturated`, external
-   de/en dictionaries) with mandatory security/no-store and operation-telemetry headers
-   BEFORE `SessionConfig::apply()`/`session_start`, and CLI exit 3. Expected fresh,
-   foreign, locked and active-file preservation remains distinct from I/O failure.
-   Iterator/concurrency exceptions retain the documented contained 500/CLI exit-5
-   taxonomy. A coordination-release failure discovered after startup returns 503,
-   prevents the controller and attempts destroy/close rollback; ADR-0014 records the
-   post-start limitation, injected-fault final-state evidence and unverified simultaneous
-   native rollback failure.
+   ADR-0014 and ADR-0015): the charged final unsuccessful read must prove END,
+   the deletion cap must never bind, every required I/O operation and release
+   must succeed, and expiry must complete before CSRF/controller. PRE_START
+   budget/deletion-cap/lock/validation/cleanup failures return SATURATED with
+   truthful telemetry and localized 503 `session.cleanup_saturated` before
+   apply/start; CLI retains its documented exit 3/4/5 mapping. POST_START
+   identity/coordination-release/expiry failures return contained localized 503
+   `session.post_start_failed`, prevent CSRF/controller and attempt
+   classification-aware rollback. Pre-start iterator/concurrency exceptions map
+   to SATURATED/`io_error` online; CLI exit 5 remains its contained exception
+   taxonomy. Simultaneous rollback failure reports FAILED/UNKNOWN and makes no
+   claim about final session/file state. Expected fresh, foreign, locked and
+   active-file preservation remains distinct from I/O failure.
 5. **Cleanup → session_start is serialized** with a bounded nonblocking same-store
    technical lock (`SessionCleanupLock`, file `.cleanup.lock` inside the already
    approved private store, forced owner-only 0600 on every acquisition, EMPTY — no
@@ -379,9 +388,12 @@ reviewer's clarified contract.
    after; the native per-session file lock protects in-flight sessions from later
    passes (locked files are skipped and counted truthfully). Expected contention →
    SATURATED/`lock`; acquisition/release I/O failures have distinct `io_*` reasons,
-   and both unlock/close returns are checked online and in CLI. NO safety is claimed
-   under arbitrary EXTERNAL mutation of the store; cooperating requests serialize via
-   the lock, foreign processes are outside the threat model.
+   and both unlock/close returns are checked online and in CLI. Under ADR-0015,
+   proven-new rollback reacquires ONE pre-reserved attempt before any cookie/file
+   mutation; lock or identity verification failure forbids unlink and reports
+   UNKNOWN. NO safety is claimed under arbitrary EXTERNAL mutation of the store;
+   cooperating requests serialize via the lock, foreign processes are outside the
+   threat model.
 6. **Recovery is operator-invoked, never automatic:**
    `php bin/cleanup-sessions --max-work=B [--project-root=PATH]` runs ONE bounded pass
    with the SAME shared budget object/cost table, validation and coordination lock as
@@ -411,7 +423,7 @@ session startup were coupled to the request path without an explicit completion
 contract or an admission-first order.
 
 **Evidence (historical round 3; current cost/COMPLETE/token contracts are amended by
-ADR-0014):** reviews `task-1-review-round-3.md`, clarification
+ADR-0014 and ADR-0015):** reviews `task-1-review-round-3.md`, clarification
 `task-1-review-round-3-clarification.md`, controller probes
 `task-1-controller-probes-round-3.md`; regressions
 `SessionBoundaryTest::testCleanupOperationBudgetBoundariesAreExact` (C−1/C/C+1 incl. the
@@ -437,7 +449,9 @@ and hosting properties remain unverified.
 ## ADR-0014 — Failure-aware session completion, admitted request-scoped CSRF issuance, and ONE end-to-end operation budget (M2 Task 1 fix round 4)
 
 **Status:** Accepted at `2027-01-01T02:07:17.150Z` (UTC). **Amends ADR-0011,
-ADR-0013 and the M2 Task 1 addendum.**
+ADR-0013 and the M2 Task 1 addendum. Amended by ADR-0015** in fix round 5;
+ADR-0015 controls the temporal, rollback and online-budget topics where they
+differ. The request-scoped CSRF ruling is unchanged.
 **Source:** independent re-review round 4 (`task-1-review-round-4.md`): no Critical,
 three Important findings (A/B/C) and three Minor findings, resolved under the standing
 owner instruction "do not ask again, go allways with your recommanded option" by
@@ -456,15 +470,18 @@ selecting the controller-specified first option for each finding.
    mandatory security/no-store headers and safe status/reason/examined/END/remaining/
    max telemetry headers. CLI maps the same result to exit 3. Expected fresh, foreign,
    locked and active-file preservation is not an I/O failure and remains distinct.
-   Iterator/concurrency exceptions may retain the documented contained 500 / CLI exit-5
-   `ERROR/io_error` taxonomy.
+   Under ADR-0015, pre-start iterator/concurrency exceptions map to SATURATED/`io_error`
+   online; CLI exit-5 `ERROR/io_error` remains the separate contained exception taxonomy.
 3. Coordination-lock acquisition and per-file/coordination unlock/close returns are
-   checked. Expected lock contention remains `lock`, not an I/O failure. A coordination
-   release failure discovered only after `session_start` returns 503, prevents the
-   controller and attempts destroy/close rollback. Injected-fault tests verify that no
-   active session or session file remains. **Limitations:** this is post-start rollback,
-   not a claim that release failed before native startup; simultaneous native
-   destroy/close rollback failure is unverified and no universal guarantee is claimed.
+   checked. Expected lock contention remains `lock`, not an I/O failure. **ADR-0015
+   supersedes the former destroy/close rollback wording:** a post-start identity or
+   coordination-release failure returns contained 503 `session.post_start_failed`,
+   prevents CSRF/controller and attempts classification-aware rollback. RESUMED and
+   UNCERTAIN sessions are preserved with checked `session_abort()`; only PROVEN NEW
+   files may be unlinked after identity verification under a valid rollback lock.
+   Simultaneous native rollback failure reports FAILED/UNKNOWN and makes no universal
+   final-state claim. Real PHP 8.3/real-SAPI simultaneous native failure remains
+   unverified; injected operation-boundary double faults are the committed evidence.
 4. Committed adverse tests use portable operation-boundary fault injection through
    `tests/fixtures/session_operation_faults.php`; the controller's reversible macOS
    `uchg` probe is external evidence, not a cross-platform test requirement. Operator
@@ -501,21 +518,25 @@ selecting the controller-specified first option for each finding.
 
 1. Composition validation and the bounded raw read remain the explicit pre-admission
    prefix. C begins immediately AFTER counter admission. There are not separate
-   validation, coordination-lock, cleanup or apply budgets.
+   validation, coordination-lock, cleanup, apply, identity or rollback budgets.
 2. `SessionOperationBudget` is the shared object/cost table for online middleware and
-   CLI. Online C defaults to `121 + session.cleanup_batch × 16` with checked arithmetic;
-   optional `session.operation_budget` selects the SAME C for exact boundaries/tuning.
-   CLI uses operator-selected B with the same validation/coordination/cleanup accounting
-   and no apply/start package because CLI never starts a session.
-3. Successful-path fixed cost table (work units, not hardware measurements):
+   CLI. **Under ADR-0015**, online C defaults to `166 + session.cleanup_batch × 16`
+   with checked arithmetic (1766 at batch 100); optional `session.operation_budget`
+   selects the SAME C for exact boundaries/tuning. CLI uses operator-selected B with
+   the same validation/coordination/cleanup accounting and no apply/start, identity
+   or rollback package because CLI never starts a session (fixed 17).
+3. Successful-path fixed reserve table (work units, not hardware measurements):
 
    | Package | Cost | Included operations |
    |---|---:|---|
    | Storage validation | 11 | clearstatcache 1, realpath 2, is_link 2, is_dir 1, fileperms 1, runtime uid 1, fileowner 1, is_writable 1, ini_get 1 |
-   | Coordination acquire + release reserve | 6 | attempt 1, open 1, close reserve 1, unlock reserve 1, chmod 1, flock 1; retries/sleeps charged separately |
-   | Apply/start reserve | 104 | revalidation 11 + session_status 1 + ini_set/ini_get/read-back 28 + conservative native session_start reserve 64 |
-   | **Online fixed total** | **121** | validation 11 + coordination 6 + apply/start 104 |
-   | **CLI fixed total** | **17** | validation 11 + coordination 6; no apply/start |
+   | Initial coordination acquire + release reserve | 6 | attempt 1, open 1, close reserve 1, unlock reserve 1, chmod 1, flock 1; retries/sleeps charged separately |
+   | Apply/start reserve | 104 | revalidation 11 + session_status 1 + ini_set/ini_get/read-back 28 + native session_start reserve 64 |
+   | Presented/post-start/rollback identity maximum | 20 | presented 6 + actual post-start 7 + rollback verification/post-unlink 7 |
+   | Native rollback maximum | 19 | session_abort reserve 16 + headers_sent 1 + setcookie 1 + unlink 1 |
+   | Single-attempt rollback coordination lock | 6 | attempt/open/chmod/flock plus checked unlock/close reserves |
+   | **Online fixed total** | **166** | validation 11 + initial coordination 6 + apply/start 104 + identity 20 + native rollback 19 + rollback lock 6 |
+   | **CLI fixed total** | **17** | validation 11 + coordination 6; no apply/start, identity or rollback |
 
    Direct cleanup reference totals are empty store 9 and lock-only store 12. Per-entry
    costs are foreign 3, fresh session 6, expired unlocked 13 and expired locked 9
@@ -523,22 +544,34 @@ selecting the controller-specified first option for each finding.
    two; the locked path fails before recheck and has one. Direct one-file totals are
    therefore fresh 15, expired 22 and locked 18. `WORK_UNITS_PER_BATCH = 16` remains
    headroom over the maximum 13-unit entry.
-4. The entire apply/start package is reserved before lock/cleanup side effects;
-   coordination release is reserved before fopen; per-file close/unlock is pre-charged
-   before open/lock. No operation begins without sufficient budget. Unused reserves are
-   refunded only when never attempted. SATURATED telemetry is captured at the decision
-   point before any outer unused-reserve refund and includes truthful remaining_work.
-   Online budget/I/O saturation before startup cannot partially apply ini settings or
-   start a session.
-5. **Measurement limitation:** PHP native `session_start` internals cannot be instrumented
-   exactly and portably. The 64-unit start value is a conservative documented accounting
-   reserve, not universal hardware-level measurement. Pure arithmetic/string operations
-   are not separately metered. No universal native-I/O or hosting-bound claim is made.
+4. **Under ADR-0015**, apply/start 104, identity 20, native rollback 19 and rollback
+   lock 6 are reserved before validation/lock/cleanup side effects (149 total).
+   Initial validation brings 160 and initial coordination 166; lock-only cleanup 12
+   gives exact COMPLETE C=178, with C−1/C/C+1 = 177/178/179. Coordination release is
+   reserved before fopen; per-file close/unlock is pre-charged before open/lock. No
+   operation begins without sufficient budget. `consumeReserved()` prevents double
+   charging; unused reserves are refunded only after decision-point telemetry.
+   SATURATED/COMPLETE/POST_START telemetry therefore reports truthful remaining_work
+   at its documented decision point. Online budget exhaustion before startup cannot
+   partially apply ini settings or start a session.
+5. **Measurement limitation:** PHP native `session_start`, `session_abort`, expiry and
+   file-hash internals cannot be instrumented exactly and portably. The 64-unit start
+   value, 16-unit abort value and identity/hash charges are documented accounting
+   conventions, not universal hardware-level measurement or proof of conservativeness.
+   Pure arithmetic/string operations are not separately metered. No universal native-
+   I/O or hosting-bound claim is made.
 
 ### 4. Minor dispositions and explicit deferral
 
-- **Round-4 Minor 1 (release returns): FIXED.** Coordination and per-file unlock/close
-  returns are checked and included in truthful online/CLI status.
+- **Round-4 Minor 1 (release returns): normal paths FIXED; the round-5 outer-finally
+  combined-path residual is FIXED by ADR-0015.** Coordination and per-file unlock/close
+  returns are checked, one explicit initial-release path replaces the ignored outer-
+  finally fallback, and primary/release/rollback reasons have independent headers.
+- **Round-5 Minor 2 (legacy direct APIs): DOCUMENTED AND PROHIBITED FOR ADMITTED
+  FLOWS.** Tasks 4/8 must not use `SessionCleanup::run()` or `SessionConfig::apply(null)`.
+  Those wrappers remain only for isolated compatibility tests; actual online composition
+  uses `runWithBudget($budget)` and `apply($budget)`, and CLI uses the shared object.
+  This is a direct-consumer exposure, not a wired composition-root exploit.
 - **Round-4 Minor 2 (stale evidence): FIXED.** `task-1-fix-round-3-report.md` now names
   R3-7/final HEAD `7d49b45362b46954d0493b946521ddf77646532e` rather than R3-6
   `ed7a49e804a884bf5dfa802d04632540f0f7069b`; `docs/execution-ledger.md` records R3-7
@@ -550,7 +583,13 @@ selecting the controller-specified first option for each finding.
   (`src/bootstrap.php`, `buildWorkloadCounterStore`), so this is not a composition-root
   exploit. Changing that legacy signature is outside the reviewed Task 1 rulings.
 
-### 5. Live RED/GREEN and boundary evidence
+### 5. Historical round-4 RED/GREEN and boundary evidence (superseded by ADR-0015)
+
+The counts and 120/121/132/133/134 online boundaries below are historical round-4
+evidence, not the current contract. ADR-0015 supersedes them with
+148/149/160/166/177/178/179 and classification-aware rollback. Old single-fault "no remaining session
+file" statements are not evidence of resumed-session preservation or simultaneous
+rollback failure; current evidence is listed in ADR-0015 and the round-5 report.
 
 All execution used Homebrew PHP 8.6.1 CLI on macOS/APFS with zero dependencies. Every
 listed GREEN target exited 0 with nonzero tests/assertions, empty captured stderr and a
@@ -583,15 +622,217 @@ only direct cleanup:
 
 ### 6. Unverified and excluded claims
 
-PHP 8.3 execution; real-web-SAPI input/multipart/header emission/display_errors; Apache
-rewrites/access controls; deployed php.ini locks/session.auto_start; ownership/modes/ACLs
-and cross-user refusal; trusted-proxy topology; deployed HMAC entropy; Task 4/8 canonical
-extractors; arbitrary concurrent external mutation; universal hardware-level native-I/O
-measurement; and remote/disk-exhaustion exploitability remain **unverified**. The
-coordination-release rollback limitation in section 1 is explicit. Nothing here claims
-automatic recovery, a scheduler, hosting readiness or production readiness. Task 2
-remains blocked pending controller verification and fresh independent re-review; nothing
-has been pushed or merged.
+PHP 8.3 execution; real-web-SAPI input/multipart/header emission/display_errors and
+`session_abort`/cookie behavior; Apache rewrites/access controls; deployed php.ini
+locks/session.auto_start; ownership/modes/ACLs and cross-user refusal; trusted-proxy
+topology; deployed HMAC entropy; Task 4/8 canonical extractors; arbitrary concurrent
+external mutation; universal hardware-level native-I/O measurement/conservativeness;
+simultaneous REAL-native rollback failure (as distinct from injected operation-boundary
+faults); and remote/disk-exhaustion exploitability remain **unverified**. Nothing here
+claims automatic recovery, a scheduler, hosting readiness or production readiness.
+Task 2 remains blocked pending controller verification and fresh independent re-review;
+nothing has been pushed or merged.
+
+## ADR-0015 — Express phase-aware temporal contract and preservation-aware session rollback (M2 Task 1 fix round 5)
+
+**Status:** Accepted at `2027-01-01T02:44:16.263Z` (UTC). **Amends ADR-0011,
+ADR-0013, ADR-0014 and the M2 Task 1 addendum.** It supersedes the literal
+universal pre-start rule, unconditional destroy/close rollback, the old 121-unit
+online fixed reserve, and the ignored outer-finally release path. ADR-0014's
+request-scoped CSRF ruling is unchanged.
+**Source:** independent re-review round 5 (`task-1-review-round-5.md`) and the
+reviewer's bounded design clarification (`task-1-review-round-5-clarification.md`).
+No Critical issue was confirmed; R5-1 and the Minor residuals are addressed here.
+Under the standing owner instruction "do not ask again, go allways with your
+recommanded option", the reviewer's FINAL RECOMMENDATION is selected.
+
+### 1. Authority and selected design
+
+The temporal contract is **expressly amended**, not silently re-scoped:
+
+> Failures detected before the first native session_start—including validation, budget reservation, initial cleanup, lock acquisition, and any required pre-start lock release—return SATURATED before apply/start. Failures inherent to post-start recheck, coordination release, expiry, or rollback return a contained 503, prevent controller execution, and attempt classification-aware rollback. COMPLETE requires every required pass, I/O operation, and release to succeed. Simultaneous native rollback failure produces explicit FAILED/UNKNOWN rollback telemetry and no claim about final session/file state.
+
+The reviewer proved that continuous serialization and a literal universal
+pre-start release-result rule are mutually exclusive: an actual unlock/close
+result exists only after those operations occur, and a post-start recheck cannot
+make its own future failure known before start. The selected design is therefore:
+
+```text
+counter admission
+  -> ONE shared budget with apply/start + identity + maximum rollback reserves
+  -> validate storage
+  -> acquire coordination lock
+  -> classify presented session ID/file identity BEFORE mutation
+  -> bounded initial cleanup
+  -> native session_start while STILL holding the coordination lock
+  -> capture actual post-start ID/file/cookie identity and original $_SESSION
+  -> checked coordination unlock AND close
+  -> expiry -> CSRF request scope -> downstream/controller
+```
+
+The larger P1/P2 full-recheck design is **not** implemented. Release is **not**
+merely moved before `session_start()`. Post-start recheck is mentioned in the
+amendment only to define the taxonomy if a future design introduces it; this
+design needs no P2 for the cooperating-request cleanup→start race.
+
+### 2. Response and COMPLETE taxonomy
+
+| Phase | Response and stable telemetry | Controller/session effect |
+|---|---|---|
+| PRE_START failure | Localized 503 `session.cleanup_saturated`; `X-Session-Cleanup-Status: SATURATED`; `X-Session-Failure-Phase: PRE_START`; `X-Session-Rollback-Status: NOT_REQUIRED`; truthful reason/examined/END/remaining/max headers | Validation, budget, initial-cleanup and lock-acquisition failures occur before the native start spy: no apply/start, new session or controller. A required pre-start release fault retains its primary and release reasons. |
+| POST_START failure | Localized 503 `session.post_start_failed`; cleanup status `FAILED`; phase `POST_START`; explicit rollback status/classification/reason(s) | Identity, coordination-release and expiry failures prevent CSRF scope and controller execution and attempt classification-aware rollback. Zero controller calls are mandatory on these boundary paths. |
+| COMPLETE | Initial cleanup status `COMPLETE`; proven END; no binding cap or required I/O/release failure; expiry succeeded; `X-Session-Rollback-Status: NOT_REQUIRED` | Downstream may continue. COMPLETE is the session-boundary status, not a promise of controller HTTP 200; an admitted 403/404/413 can still carry it. |
+
+`X-Session-Release-Reason` and `X-Session-Release-Reasons` retain initial-release
+faults independently of the primary cleanup reason. `X-Session-Rollback-Reason`
+and `X-Session-Rollback-Reasons` independently retain rollback faults. A combined
+primary+release+rollback failure therefore cannot collapse into COMPLETE or lose
+the secondary reason. External de/en dictionaries carry both localized codes.
+
+### 3. Identity classification and rollback rulings
+
+Presented identity is captured after coordination acquisition and BEFORE cleanup,
+apply/start, expiry, regeneration or other mutation. Actual post-start ID, file
+dev/inode/SHA-256, cookie name/parameters and original `$_SESSION` are captured
+before release, expiry or controller work. Only validated native-shaped IDs are
+mapped to `sess_` paths. Hashes remain in memory and are never logged or emitted.
+
+| Classification | Required behavior | Truthful success telemetry |
+|---|---|---|
+| **RESUMED pre-existing** | Never call `session_destroy()`, unlink, expire the cookie, regenerate the ID or write request-local changes. Use checked `session_abort()` to discard request-local changes and close. Re-verify original ID/dev/inode/hash. | `PRESERVED` only when that identity and content hash actually match; otherwise `UNKNOWN`. |
+| **UNCERTAIN** | Treat as resumed/preserve. Never destroy unless newness is proven. Missing post-start identity follows the same abort-only path. | Always `UNKNOWN`; never claim PRESERVED or final file state. |
+| **PROVEN NEW** | Checked `session_abort()`; acquire ONE pre-reserved rollback coordination attempt and verify identity/dev/inode/hash under that valid lock BEFORE any cookie/file mutation; expire only the newly issued cookie; checked unlink and post-unlink absence; checked rollback unlock/close. | `ROLLED_BACK` only when abort, cookie, lock, identity, unlink, absence and every release all succeed. |
+
+PROVEN NEW relies on the configured strict native files handler and cooperating
+coordination lock: no presented ID, or an absent presented file followed by a
+different native ID. Arbitrary external mutation and ID replacement are outside
+the proven threat model. If a valid coordination lock or identity cannot be
+verified, the implementation does not unlink and reports UNKNOWN. Cookie expiry
+and unlink both wait for lock and identity verification.
+
+`FAILED` means a native abort/close/cookie/unlink/unlock operation returned false
+or threw. `UNKNOWN` means identity, lock or final state could not be proven.
+Simultaneous native rollback failure retains the contained 503, zero controller,
+no COMPLETE and explicit FAILED/UNKNOWN telemetry; it never claims “preserved,”
+“no active session” or “no session file” without proof. After abort failure the
+captured original data is restored in memory so test teardown/last-resort
+shutdown cannot write the request-local probe back. Automatic shutdown is only a
+last-resort safety net after the response is already FAILED/UNKNOWN, never a
+checked release or success mechanism. PHP 8.3/real-SAPI `session_abort` and
+cookie/header behavior remain explicit verification gates.
+
+### 4. ONE shared budget, reserves/refunds and exact boundaries
+
+`SessionOperationBudget` remains the only post-admission online/CLI budget.
+Tasks 4/8 must use the wired composition rather than creating direct legacy
+budgets. The current fixed reserve table is:
+
+| Package | Units | Contents |
+|---|---:|---|
+| Storage validation | 11 | clearstatcache 1, realpath 2, is_link 2, is_dir 1, fileperms 1, runtime uid 1, fileowner 1, is_writable 1, ini_get 1 |
+| Initial coordination acquire/release | 6 | attempt/open/chmod/flock plus close/unlock reserves; retries/sleeps charged separately |
+| Apply/start | 104 | revalidation 11 + session_status 1 + ini/read-back 28 + native start reserve 64 |
+| Identity maximum | 20 | presented 6 + actual post-start 7 + rollback verification/post-unlink absence 7 |
+| Native rollback maximum | 19 | session_abort reserve 16 + headers_sent 1 + setcookie 1 + unlink 1 |
+| Rollback coordination lock | 6 | ONE attempt/open/chmod/flock plus checked unlock/close |
+| **Online fixed** | **166** | 11 + 6 + 104 + 20 + 19 + 6 |
+| **CLI fixed** | **17** | validation 11 + initial coordination 6; no apply/start, identity or rollback because CLI never starts a session |
+
+Online default C is `166 + cleanup_batch × 16`, hence **1766** at batch 100;
+`session.operation_budget` selects the same C. Reserve order is apply/start 104,
+identity 20, native rollback 19 and rollback lock 6 = **149 before validation**.
+Validation brings 160 and initial coordination 166. Lock-only cleanup costs 12,
+so exact COMPLETE C = **178**. Actual paths spend earmarked operations with
+`consumeReserved()` (no double charge); unused reserves are refunded only after
+decision-point telemetry, so `remaining_work` describes that decision point.
+
+| Online C | Result at the real native pipeline boundary | Remaining | Lock file | Native starts |
+|---:|---|---:|---|---:|
+| 148 | SATURATED/budget before validation; rollback lock cannot be reserved | 5 | no | 0 |
+| 149 | SATURATED/budget before validation | 0 | no | 0 |
+| 160 | SATURATED/budget before initial coordination | 0 | no | 0 |
+| 166 | lock created; cleanup iterator cannot be constructed | 0 | yes | 0 |
+| **177 (C−1)** | lock entry examined; final END read unaffordable | 0 | yes | 0 |
+| **178 (C)** | COMPLETE, exact fit | 0 | yes | 1 |
+| **179 (C+1)** | COMPLETE on a fresh lock-only store | 1 | yes | 1 |
+
+Additional exact adverse evidence at C=1000 includes request validation
+realpath/is_dir/fileperms/fileowner/is_writable/ini_get remaining
+849/845/844/842/841/840; lock-open remaining 838 after four unused refunds;
+exceptional flock remaining 835 after checked close and one unused refund; and
+lock+expired-entry failed-unlink remaining 809 with examined=2 and END=true.
+CLI boundaries remain **10/16/28/29/30**: fixed 17, lock-only cleanup 12, exact
+COMPLETE B=29 and B=30 remaining 1. No online identity/rollback reserve is
+charged to CLI.
+
+The 64-unit native start reserve, 16-unit abort reserve and identity/hash charges
+are accounting conventions, not universal hardware measurement or proof of
+conservativeness. Native start/abort/expiry/hash internals are not portably
+itemized; pure arithmetic/string work is not separately metered. Actual
+post-start I/O faults use the amended taxonomy rather than being misreported as
+pre-start budget exhaustion.
+
+### 5. Single checked path and finding dispositions
+
+- **R5-1:** addressed by the express temporal amendment plus retained
+  serialization and preservation-aware rollback. The implementation does not
+  claim the impossible literal universal pre-start release-result guarantee.
+- **Round-5 Minor 1 (outer-finally release reason):** fixed. One explicit initial
+  release follows the guarded pre/start phase; only unused-budget refunds remain
+  in `finally`. Combined primary/release/rollback tests retain all reasons,
+  contained failure, zero controller and no COMPLETE.
+- **Round-5 Minor 2 (legacy direct APIs):** documented and prohibited for
+  admitted flows. **Tasks 4/8 MUST NOT use `SessionCleanup::run()` or
+  `SessionConfig::apply(null)`**. Actual online composition uses
+  `runWithBudget($budget)` and `apply($budget)`; CLI uses the same shared object
+  and cost table. Legacy wrappers remain only for isolated compatibility tests;
+  this is direct-consumer exposure, not a wired composition-root exploit.
+- **Original Minor 5 (optional `publicRoot`): EXPLICITLY DEFERRED.** The legacy
+  five-argument `WorkloadCounterStore` compatibility constructor is unchanged;
+  the wired composition always supplies the public root. No silent fix or removal
+  of the deferral is claimed.
+- **Native-start reserve:** accepted only as the documented accounting convention
+  above, not as measured universal proof.
+
+### 6. Live evidence
+
+All execution used Homebrew PHP 8.6.1 CLI on macOS/APFS with zero dependencies,
+actual native session files and portable operation-boundary fault injection.
+Every GREEN target had nonzero tests/assertions, exit 0, empty captured stderr
+and a zero-match PHP warning/deprecated/notice/fatal/parse-error scan.
+
+| Code commit | Intended live RED | Live GREEN |
+|---|---|---|
+| `14e530f9ec6c0464bb31d3a4929018e4fc454ac1` — reserves/start spy | SessionBoundary 20/440 (1F); pipeline 20/548 (1F at C=148) | SessionBoundary 20/448; pipeline 20/678; full 173/3185 |
+| `9e3e9d84a054d0bd2066cc3ee75a51bc2ec5fb64` — classification-aware rollback | SessionRollback 8/102 (8F); pipeline 20/658 (1F) | SessionRollback 8/303; pipeline 20/690; full 181/3500 |
+| `042f8c1aa40e6a245829205afa383729dca9fde1` — pre-start/expiry/combined paths | SessionRollback 20/435 (12F), then 21/477 (12F including exceptional flock); pipeline 20/567 (1F); CLI 7/191 (1F compatibility regression) | SessionRollback 21/614; pipeline 20/704; SessionBoundary 20/448; CLI 7/193; full **194/3825** |
+
+`SessionRollbackTest` proves separate resumed unlock/close preservation with
+unchanged ID/dev/inode/hash/marker and no probe write; clear-fault reuse;
+UNCERTAIN→UNKNOWN; PROVEN NEW cookie/file rollback with a control file untouched;
+simultaneous abort/unlink/lock-close FAILED/UNKNOWN matching observable reality;
+validation/budget/cleanup/lock faults before the start spy; expiry rollback; and
+combined primary/release/abort reasons. One test-fixture bitmask error
+(`LOCK_EX | LOCK_NB`) was corrected and rerun to a genuine 500→503 RED before the
+production fix; it is not counted as product evidence. Full commands, logs,
+commit trailers and final HEAD are recorded in `task-1-fix-round-5-report.md` in
+the SDD directory.
+
+### 7. Unverified and excluded claims
+
+PHP 8.3 execution; real-web-SAPI input, multipart, cookies, header emission,
+`display_errors` and `session_abort` behavior; Apache rewrites/access controls;
+deployed ini locks/`session.auto_start`; ownership/modes/ACLs and cross-user
+refusal; trusted-proxy topology; deployed HMAC-key entropy; Task 4/8 canonical
+extractors; arbitrary concurrent external mutation; native `flock()`-false cause
+discrimination; host-locked ini branches; CLI exit-5 deterministic triggering;
+universal hardware-level conservativeness of start/abort/expiry/hash accounting;
+simultaneous REAL-native rollback failure (distinct from injected double faults);
+remote exploitability and hosting/production readiness all remain **unverified**.
+No automatic recovery, scheduler, unconditional session destruction or automatic
+shutdown release is accepted as a success mechanism. Task 2 remains blocked.
+Nothing is ready to push unless controller verification and fresh independent
+re-review pass; no push, merge or subagent was performed.
 
 ## Review rulings log
 

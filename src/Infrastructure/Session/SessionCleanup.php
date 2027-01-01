@@ -5,16 +5,16 @@ namespace OpenWealth\Infrastructure\Session;
 
 /**
  * Bounded, operation-accounted cleanup of expired native session files
- * (M2 Task 1, fix rounds 3–4 / ADR-0013 and ADR-0014).
+ * (M2 Task 1, fix rounds 3–5 / ADR-0013–0015).
  *
  * Every pass starts at the beginning: no cursor and no seek. EVERY iterator,
  * stat/cache, open, lock, unlink and release operation is charged through
  * SessionOperationBudget BEFORE it begins. Close/unlock reserves are
  * pre-charged at open/lock and refunded only when the open/lock itself fails.
  * Online and CLI callers use runWithBudget() so validation, coordination,
- * cleanup, apply/start and releases share ONE end-to-end C. run() remains a
- * direct-service wrapper for isolated legacy tests; it is not end-to-end
- * online evidence.
+ * cleanup, apply/start (online only), identity/maximum-rollback (online only)
+ * and releases share ONE C. run() remains a direct-service wrapper for isolated
+ * legacy tests only; Tasks 4/8 MUST NOT use it for admitted flows.
  *
  * COMPLETE requires ALL of: charged final unsuccessful valid() read proving
  * END, deletion cap never bound, and zero unresolved required
@@ -43,8 +43,9 @@ final class SessionCleanup
     }
 
     /**
-     * Direct-service compatibility wrapper. Online/CLI must instead pass
-     * their existing shared budget to runWithBudget().
+     * Direct-service compatibility wrapper for isolated legacy tests only.
+     * Tasks 4/8 MUST NOT use this wrapper for admitted flows: online/CLI
+     * composition passes the existing shared budget to runWithBudget().
      *
      * @return array{status: string, reason: ?string, examined: int, removed: int, delete_failures: int, io_failures: int, locked: int, end_proven: bool, remaining_work: int, max_work: int}
      */

@@ -24,9 +24,11 @@ namespace OpenWealth\Infrastructure\Session;
  * cleanup is application-owned and deterministic. There is no silent fallback
  * to any other location.
  *
- * Admitted online/CLI callers pass ONE shared SessionOperationBudget. apply()
- * spends the pre-reserved apply_start package (revalidation, ini read-back and
- * conservative native start reserve); operationBudget() defaults to 166 fixed
+ * Admitted online/CLI callers pass ONE shared SessionOperationBudget. Tasks 4/8
+ * MUST NOT call apply(null) for admitted flows; the null compatibility path is
+ * only for isolated legacy tests. apply($budget) spends the pre-reserved
+ * apply_start package (revalidation, ini read-back and conservative native start
+ * reserve); operationBudget() defaults to 166 fixed
  * online units + cleanup_batch × 16, or the optional same-C override
  * (ADR-0014/0015). The increase reserves identity and maximum rollback work.
  * Composition-only validation without a budget remains the pre-admission prefix.
@@ -128,6 +130,8 @@ final class SessionConfig
     /**
      * Validate first, then initialise strict cookie-only native sessions.
      * Any unsafe configuration throws before session_start() (fail closed).
+     * Admitted flows must pass the shared budget; apply(null) is legacy-test
+     * compatibility only and is forbidden for Tasks 4/8 admitted flows.
      */
     public function apply(?SessionOperationBudget $budget = null): void
     {

@@ -4,14 +4,16 @@ declare(strict_types=1);
 
 /**
  * Operator-invoked same-store recovery for expired native session files
- * (M2 Task 1 fix rounds 3–4 / ADR-0013 and ADR-0014).
+ * (M2 Task 1 fix rounds 3–5 / ADR-0013–0015).
  *
  * Usage: php bin/cleanup-sessions --max-work=B [--project-root=PATH]
  *
  * ONE SessionOperationBudget B covers the same validation, coordination
  * attempts/sleeps/releases and cleanup cost table as the admitted online
  * stage. CLI does NOT apply ini settings or start a session, so it has no
- * online apply/start reserve. No cursor, seek, second store, planning-data
+ * online apply/start, identity-classification or rollback reserve; its fixed
+ * reserve remains 17 and its exact boundaries are unchanged. No cursor, seek,
+ * second store, planning-data
  * copies, scheduler, automatic recovery, hosting or production-readiness
  * claim is made.
  *
@@ -22,7 +24,7 @@ declare(strict_types=1);
  *                            Increasing B repairs budget exhaustion ONLY; it
  *                            does not repair a permanent I/O fault.
  *   2  invalid_invocation
- *   4  configuration_error
+ *   4  configuration_error (including missing/invalid/unwritable storage)
  *   5  io_error (contained exception taxonomy)
  *
  * Output never contains paths, session IDs or financial data; exception

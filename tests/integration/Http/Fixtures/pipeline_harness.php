@@ -21,6 +21,8 @@ declare(strict_types=1);
  *                   bounded php://input itself (empty in CLI)
  *   session_id      cookie-jar id adopted before the session starts
  *   spy_route       register GET/POST /spy routes with a call counter
+ *   spy_marker      test-only marker written by the spy after expiry
+ *   spy_last_activity_older  ages last_activity in the setup controller only
  *   spy_echo_body   spy handler returns json_encode($request->body())
  *   boom_route      register GET /boom whose handler throws with a secret
  *                   message (pipeline-exception regression)
@@ -29,9 +31,13 @@ declare(strict_types=1);
  *   project_root    override the project root passed to run() (the bootstrap
  *                   itself is always loaded from the real repo root): a
  *                   nonexistent root exercises the last-resort safe boundary
- *   fault           optional portable native-session operation fault; loaded
+ *   fault           optional comma-separated portable operation faults; loaded
  *                   before the production autoloader, never a production flag
+ *   probe_mutation  test-only $_SESSION mutation injected at the fault boundary
+ *   expected_marker selects a boolean marker_preserved result, not marker output
  * Output: single JSON object on stdout, emitted after all session operations.
+ *   session_start_calls and session_events are operation spies; no token or
+ *   financial data is intentionally emitted.
  */
 
 ini_set('display_errors', 'stderr');

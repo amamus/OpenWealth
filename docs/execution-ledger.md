@@ -7,9 +7,10 @@
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
-worktree. Entries are chronological history: for M2 Task 1, **ADR-0014 and the round-4
-entries below are the current contract** and supersede earlier cleanup-only-budget,
-END-only-COMPLETE and pre-handle-token wording rather than silently re-scoping it.
+worktree. Entries are chronological history: for M2 Task 1, **ADR-0015 and the round-5
+entries below are the current contract**. ADR-0014 remains valid for request-scoped CSRF
+but its temporal/rollback/online-budget wording is amended by ADR-0015; both supersede
+earlier cleanup-only-budget, END-only-COMPLETE and pre-handle-token wording explicitly.
 
 ## Milestone 1 tasks
 
@@ -405,7 +406,7 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   restored. **Round-3 final suite: 165 tests/2735 assertions, exit 0**, warning scan 0;
   the controller independently reproduced 165/2735 and all seven trailers. These are
   historical R3-7 costs; round-4 cache-clear accounting below amends current boundaries.
-- **Slice R4-1 committed** (`dd4f5d4fe29ddeb2b6871e6f874e65a20be39936` — Risk A and
+- **Slice R4-1 committed (historical; post-start rollback wording superseded by ADR-0015)** (`dd4f5d4fe29ddeb2b6871e6f874e65a20be39936` — Risk A and
   release Minor): failed required stat/filemtime/open/unlink/unlock/close can no longer
   produce COMPLETE, online 200/successful session admission or CLI exit 0. Pre-start
   failures map to SATURATED/io_* → contained localized 503 before apply/start and CLI
@@ -416,7 +417,7 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   session/file remains, while simultaneous native rollback failure is unverified and
   no pre-start claim is made. RED: SessionBoundary 20/409 (2F), pipeline 19/421 (2F), CLI
   6/87 (2F). GREEN: 20/437, 19/521, 6/132; full 170/2919 exit 0, stderr/adverse scan 0.
-- **Slice R4-2 committed** (`77abf4e1526510e691f8073d5c129eee0485d7ca` — Risk C): ONE
+- **Slice R4-2 committed (historical; fixed 121 superseded by ADR-0015 fixed 166)** (`77abf4e1526510e691f8073d5c129eee0485d7ca` — Risk C): ONE
   `SessionOperationBudget` cost table now covers post-admission validation,
   coordination/attempts/sleeps/releases, cleanup/cache/stat operations, apply/ini
   read-back, conservative start reserve and releases online and in CLI. Online fixed
@@ -460,3 +461,62 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   remote/disk-exhaustion exploitability. No automatic recovery, scheduler, hosting or
   production-readiness claim. Task 2 remains blocked pending controller verification
   and fresh independent re-review; no push, merge or subagents.
+
+## Task 1 fix round 5 (FINAL allowed fix round; FIX_BASE b5e94738957308a86eda2ec8a7d6d0c74678adff)
+
+- **Authority/design:** round-5 review found no Critical, one Important (R5-1) and Minor
+  residuals. Under the standing owner instruction "do not ask again, go allways with your
+  recommanded option", ADR-0015 expressly adopts the reviewer's FINAL RECOMMENDATION:
+  amend the temporal contract and RETAIN serialization with preservation-aware rollback.
+  No P1/P2 recheck and no release-before-start shortcut. The verbatim amendment, phase
+  taxonomy, classification rules, cost table, Minor dispositions and unverified gates are
+  in `docs/architecture-decisions.md` ADR-0015; the SDD `task-1-addendum.md` carries the
+  same binding amendment and labels round-4 temporal/budget wording historical.
+- **R5-1 code:** presented identity is captured before mutation and actual post-start
+  ID/dev/inode/hash/cookie/original data before release/expiry. RESUMED/UNCERTAIN use
+  checked `session_abort()` without destroy/unlink/cookie/regeneration; PRESERVED requires
+  re-verified identity/hash and UNCERTAIN remains UNKNOWN. PROVEN NEW waits for a valid
+  single-attempt rollback lock and identity proof BEFORE cookie/file mutation, then checks
+  newly issued cookie expiry, unlink, absence and release. Missing lock/identity forbids
+  unlink. Simultaneous faults report FAILED/UNKNOWN without final-state claims; automatic
+  shutdown and unconditional destruction are not success mechanisms.
+- **Commit `14e530f9ec6c0464bb31d3a4929018e4fc454ac1`:** pre-side-effect identity/native-
+  rollback/rollback-lock reserves and native start spy. Online fixed 166, default C 1766;
+  CLI fixed 17 unchanged. RED SessionBoundary 20/440 (1F), pipeline 20/548 (1F at C=148)
+  → GREEN 20/448, 20/678; full 173/3185 exit 0. Exact online 148/149/160/166/177/178/179
+  boundaries pass, including C−1/C/C+1 = 177/178/179 and zero pre-start native starts.
+- **Commit `9e3e9d84a054d0bd2066cc3ee75a51bc2ec5fb64`:** classification-aware rollback and
+  post-start taxonomy. RED SessionRollback 8/102 (8F), pipeline 20/658 (1F) → GREEN 8/303,
+  20/690; full 181/3500 exit 0. Actual native files prove resumed ID/dev/inode/hash/marker
+  preservation and clear-fault reuse, UNCERTAIN→UNKNOWN, PROVEN NEW control-file safety,
+  and simultaneous abort/unlink/lock-close FAILED/UNKNOWN matching observable reality.
+- **Commit `042f8c1aa40e6a245829205afa383729dca9fde1`:** exact pre-start validation/
+  cleanup/lock telemetry, expiry rollback, exceptional flock containment and ONE checked
+  initial-release path (only budget refunds remain in `finally`). RED SessionRollback
+  20/435 (12F), then 21/477 (12F including exceptional flock), pipeline 20/567 (1F) →
+  GREEN 21/614, 20/704; SessionBoundary 20/448; full 194/3825 exit 0. A CLI compatibility
+  regression (missing storage exit 3 instead of 4) was independently RED 7/191 (1F) and
+  fixed at the CLI composition mapping → GREEN 7/193. A test-fixture LOCK_EX|LOCK_NB
+  bitmask error was corrected and rerun to genuine 500→503 RED before the production fix.
+- **Minor dispositions:** outer-finally release-reason residual FIXED with independent
+  primary/release/rollback headers and combined-fault tests. Legacy direct APIs are
+  documented and **Tasks 4/8 MUST NOT use `SessionCleanup::run()` or
+  `SessionConfig::apply(null)` for admitted flows**; actual online uses
+  `runWithBudget($budget)`/`apply($budget)` and CLI shares the object. Original Minor 5
+  optional `publicRoot` remains an explicit deferral; wired composition supplies the root.
+- **Documentation verification:** ADR-0015, ADR-0011/0013/0014 amendments, execution
+  ledger, kernel/bootstrap/config/session docblocks, external de/en post-start text and
+  the SDD addendum were updated without Domain/dependency/migration changes. `php bin/test`
+  after the documentation slice → **194 tests/3825 assertions, exit 0**, stderr 0 and PHP
+  adverse scan 0 (`/tmp/openwealth-t1-fix5-docs-full1/`). Final documentation/fix HEAD,
+  every commit trailer and complete focused/full commands are recorded in the SDD
+  `task-1-fix-round-5-report.md` and `progress.md` after the documentation commit.
+- **Round-5 unverified/excluded:** PHP 8.3; real-SAPI input/cookies/headers/display_errors
+  and `session_abort`; Apache; deployed ini locks/auto_start; host locks and cross-user/
+  ACL; trusted proxies; deployed HMAC entropy; Task 4/8 canonical extractors; arbitrary
+  external mutation; native flock-false cause discrimination; host-locked ini branches;
+  deterministic CLI exit 5; universal hardware conservativeness of start/abort/expiry/
+  hash accounting; simultaneous REAL-native rollback failure (distinct from injected
+  double faults); remote exploitability and hosting/production readiness. Task 2 remains
+  blocked. Nothing is ready to push without controller verification and fresh independent
+  re-review; no push, merge or subagents.

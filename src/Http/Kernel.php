@@ -12,17 +12,17 @@ use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
 
 /**
- * The HTTP kernel (M2 Task 1; ADR-0011, ADR-0013 and ADR-0014).
+ * The HTTP kernel (M2 Task 1; ADR-0011 and ADR-0013–0015).
  *
  * Pipeline order (outer to inner):
  *   WorkloadLimitMiddleware — EVERY-REQUEST admission, OUTERMOST: exactly
  *     one counter consume before ANY session side effect or rejection below
  *     (its own 429/503 rejections are decorated here)
- *   → SessionBoundaryMiddleware — ONE shared end-to-end PRE-SESSION budget for
- *     validation/coordination/cleanup/apply-start/releases, then session_start,
- *     session expiry and the admitted CSRF request scope (its SATURATED 503
- *     rejections are decorated here; pre-start saturation or admission rejection
- *     prevents session_start entirely)
+ *   → SessionBoundaryMiddleware — ONE shared budget for validation/coordination/
+ *     cleanup/apply-start/identity/maximum-rollback/releases; coordinated lock,
+ *     cleanup, native start, checked release, then expiry and admitted CSRF scope.
+ *     PRE_START failures are SATURATED; POST_START identity/release/expiry failures
+ *     are contained 503 with classification-aware rollback and zero controller calls
  *   → SecurityHeadersMiddleware (HTTPS redirect + decoration)
  *   → RequestLimitMiddleware (bounded size/depth/JSON, size before parse)
  *   → Router::dispatch — matching produces 404/405 BEFORE the hook; the hook
@@ -67,9 +67,9 @@ final class Kernel
             // HTTPS enforcement redirect (after session start, before routing).
             $next = fn(Request $r): Response => $this->securityHeaders->handle($r, $next);
             // Pre-session boundary: bounded cleanup under the coordination
-            // lock, then session_start, then session expiry. Its own
-            // SATURATED 503 rejections are decorated here so no response
-            // leaves without the mandatory security headers.
+            // lock, native start while holding it, checked release, then expiry.
+            // PRE_START SATURATED and POST_START contained-503 rejections are
+            // decorated here so no response leaves without mandatory headers.
             $next = fn(Request $r): Response => $this->securityHeaders->decorate(
                 $this->sessionBoundary->handle($r, $next),
                 $r
