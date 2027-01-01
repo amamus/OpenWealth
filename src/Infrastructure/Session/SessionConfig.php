@@ -17,8 +17,12 @@ namespace OpenWealth\Infrastructure\Session;
  * configuration is unsafe: missing, not a directory, symlinked (final component
  * or parent), not owned by the runtime user, not exactly mode 0700, not
  * writable, inside the public web root, or when the native save handler is not
- * the files handler. Native GC is disabled because cleanup is application-owned
- * and deterministic. There is no silent fallback to any other location.
+ * the files handler. Every required ini setting is applied through
+ * applyIniSetting(), which checks the ini_set() result and reads the effective
+ * value back; any failure or mismatch throws before session_start() (fail
+ * closed on host-locked or refused settings). Native GC is disabled because
+ * cleanup is application-owned and deterministic. There is no silent fallback
+ * to any other location.
  *
  * Missing keys fall back to the documented technical defaults below; these
  * are abuse-prevention defaults, not financial-policy advice.
@@ -115,27 +119,74 @@ final class SessionConfig
             throw new \RuntimeException('the native files session save handler is required; failing closed');
         }
 
-        ini_set('session.save_path', $this->storagePath);
-        ini_set('session.use_cookies', '1');
-        ini_set('session.use_only_cookies', '1');
-        ini_set('session.use_strict_mode', '1');
-        ini_set('session.use_trans_sid', '0');
-        ini_set('session.cookie_lifetime', '0');
-        ini_set('session.cookie_path', '/');
+        // Every required setting is applied through applyIniSetting(), which
+        // checks the ini_set() result AND reads the effective value back.
+        // A host that locks any of these settings (php.ini PHP_INI_SYSTEM) or
+        // refuses the change (e.g. headers already sent) fails closed here,
+        // before session_start(), instead of silently inheriting unsafe values.
+        self::applyIniSetting('session.save_path', $this->storagePath);
+        self::applyIniSetting('session.use_cookies', '1');
+        self::applyIniSetting('session.use_only_cookies', '1');
+        self::applyIniSetting('session.use_strict_mode', '1');
+        self::applyIniSetting('session.use_trans_sid', '0');
+        self::applyIniSetting('session.cookie_lifetime', '0');
+        self::applyIniSetting('session.cookie_path', '/');
         // Validated unconditionally to true/true/Strict in fromArray().
-        ini_set('session.cookie_secure', $this->cookieSecure ? '1' : '0');
-        ini_set('session.cookie_httponly', $this->cookieHttponly ? '1' : '0');
-        ini_set('session.cookie_samesite', $this->cookieSamesite);
+        self::applyIniSetting('session.cookie_secure', $this->cookieSecure ? '1' : '0');
+        self::applyIniSetting('session.cookie_httponly', $this->cookieHttponly ? '1' : '0');
+        self::applyIniSetting('session.cookie_samesite', $this->cookieSamesite);
         // Cleanup is application-owned and deterministic (SessionMiddleware),
         // so the native garbage collector must never delete files during
         // session_start() outside the configured batch bound.
-        ini_set('session.gc_probability', '0');
-        ini_set('session.gc_divisor', '1');
+        self::applyIniSetting('session.gc_probability', '0');
+        self::applyIniSetting('session.gc_divisor', '1');
         // Align the native lifetime setting with the absolute lifetime.
-        ini_set('session.gc_maxlifetime', (string)$this->absoluteSeconds);
+        self::applyIniSetting('session.gc_maxlifetime', (string)$this->absoluteSeconds);
 
         if (!session_start()) {
             throw new \RuntimeException('session_start() failed for the configured private storage');
+        }
+    }
+
+    /**
+     * Apply one required PHP ini setting and verify it fail-closed.
+     *
+     * ini_set() returns the previous value on success and false on failure
+     * (host-locked setting, headers already sent, unknown key). The effective
+     * value is then read back with ini_get(); any failure or mismatch throws
+     * BEFORE session_start() so an inherited unsafe value can never silently
+     * take effect. The PHP warning itself is suppressed (@): its text can
+     * contain filesystem paths, which must never reach production output;
+     * the thrown exception names only the ini key.
+     *
+     * Host limitation (recorded in the fix round 2 report): on PHP 8.6.1 CLI
+     * the read-back is exact for every required setting, so the mismatch
+     * branch is not triggerable from userland on this host; it is implemented
+     * fail-closed and covered by code inspection plus the failure-branch
+     * integration tests.
+     */
+    public static function applyIniSetting(string $key, string $value): void
+    {
+        $previous = @ini_set($key, $value);
+        if ($previous === false) {
+            throw new \RuntimeException("required PHP configuration {$key} could not be applied; failing closed before session start");
+        }
+        $effective = ini_get($key);
+        if ($effective === false) {
+            throw new \RuntimeException("required PHP configuration {$key} could not be read back; failing closed before session start");
+        }
+        if ($key === 'session.save_path') {
+            // Paths are compared canonically: the effective value must resolve
+            // to the very directory that was validated as private storage.
+            $expectedReal = realpath($value);
+            $effectiveReal = realpath($effective);
+            if ($expectedReal === false || $effectiveReal === false || $expectedReal !== $effectiveReal) {
+                throw new \RuntimeException("required PHP configuration {$key} read back an unexpected value; failing closed before session start");
+            }
+            return;
+        }
+        if ($effective !== $value) {
+            throw new \RuntimeException("required PHP configuration {$key} read back an unexpected value; failing closed before session start");
         }
     }
 

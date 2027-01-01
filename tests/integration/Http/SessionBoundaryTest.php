@@ -375,6 +375,64 @@ final class SessionBoundaryTest extends TestCase
         }
     }
 
+    public function testRequiredIniSettingsAreVerifiedBeforeSessionStart(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        try {
+            // (a) Isolated setting application: an ini_set() that FAILS must
+            // throw, naming the setting. An unknown key takes the same
+            // return-false branch as a host-locked php.ini setting (which
+            // cannot be simulated from userland on this host — recorded
+            // honestly here and in the fix report). Before the fix the
+            // helper did not exist and apply() ignored every ini_set() result.
+            $out = $this->runIniProbe($this->iniJob($root, $this->validConfig($storage), [
+                'helper' => ['key' => 'session.ow_nonexistent_probe', 'value' => '1'],
+            ]));
+            $this->assertSame('RuntimeException', $out['threw']['class'] ?? null, 'a failed ini_set() must throw RuntimeException: ' . json_encode($out));
+            $this->assertTrue(
+                str_contains((string)($out['threw']['message'] ?? ''), 'session.ow_nonexistent_probe'),
+                'the failure must name the setting: ' . json_encode($out)
+            );
+
+            // (b) Isolated setting application: a cleanly applied setting must
+            // read back the exact effective value (a non-default value proves
+            // the set actually happened).
+            $out = $this->runIniProbe($this->iniJob($root, $this->validConfig($storage), [
+                'helper' => ['key' => 'session.gc_maxlifetime', 'value' => '1234'],
+            ]));
+            $this->assertNull($out['threw'], 'a cleanly applied setting must not throw: ' . json_encode($out));
+            $this->assertSame('1234', $out['helper_effective'], 'the effective value must be read back after applying');
+
+            // (c) End-to-end adverse: output before apply() makes every session
+            // ini_set() fail ("headers already sent" — the same ini_set()
+            // failure branch as a host-locked setting). apply() must fail
+            // closed at the FIRST unverifiable setting, before session_start().
+            $out = $this->runIniProbe(
+                $this->iniJob($root, $this->validConfig($storage), ['early_output' => true]),
+                true
+            );
+            $this->assertSame('RuntimeException', $out['threw']['class'] ?? null, 'unapplicable ini settings must fail closed: ' . json_encode($out));
+            $this->assertSame('apply', $out['threw_at']);
+            $this->assertTrue(
+                str_contains((string)($out['threw']['message'] ?? ''), 'session.save_path'),
+                'the first unverifiable setting must be named: ' . json_encode($out)
+            );
+            $this->assertSame(PHP_SESSION_NONE, $out['session_status'], 'no session may start when required ini settings cannot be verified');
+            $this->assertSame([], $this->sessionFiles($root), 'no session files may be created on the adverse path');
+
+            // (d) Control: without the adverse trigger the same probe applies
+            // cleanly, proving the probe itself is valid. Immediate-pass
+            // characterization (guards the probe, not the fixed behavior).
+            $out = $this->runIniProbe($this->iniJob($root, $this->validConfig($storage)));
+            $this->assertNull($out['threw'], 'control apply() must not throw: ' . json_encode($out));
+            $this->assertSame(PHP_SESSION_ACTIVE, $out['session_status']);
+            $this->assertSame(realpath($storage), realpath((string)$out['save_path']));
+        } finally {
+            $this->removeTree($root);
+        }
+    }
+
     public function testNativeGcIsDisabledAndCleanupIsDeterministic(): void
     {
         $root = $this->makeProjectRoot();
@@ -591,6 +649,73 @@ final class SessionBoundaryTest extends TestCase
         }
         if ($exit !== 0) {
             $this->fail("harness exited with code {$exit}\nstdout: {$stdout}\nstderr: {$stderr}");
+        }
+        return $out;
+    }
+
+    /** @param array<string, mixed> $config @param array<string, mixed> $overrides @return array<string, mixed> */
+    private function iniJob(string $root, array $config, array $overrides = []): array
+    {
+        $resultFile = tempnam(sys_get_temp_dir(), 'ow_ini_result_');
+        if ($resultFile === false) {
+            $this->fail('could not create ini probe result file');
+        }
+        return array_merge([
+            'project_root' => $root,
+            'config' => $config,
+            'result_file' => $resultFile,
+            'early_output' => false,
+            'helper' => null,
+        ], $overrides);
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     * @return array<string, mixed>
+     */
+    private function runIniProbe(array $job, bool $expectHeaderWarnings = false): array
+    {
+        $jobFile = tempnam(sys_get_temp_dir(), 'ow_inijob_');
+        if ($jobFile === false) {
+            $this->fail('could not create ini probe job file');
+        }
+        file_put_contents($jobFile, (string)json_encode($job));
+        $command = [PHP_BINARY, __DIR__ . '/Fixtures/session_ini_probe.php', $jobFile, $this->repoRoot()];
+        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $process = proc_open($command, $descriptors, $pipes);
+        if (!is_resource($process)) {
+            @unlink($jobFile);
+            $this->fail('could not start ini probe process');
+        }
+        fclose($pipes[0]);
+        $stdout = (string)stream_get_contents($pipes[1]);
+        $stderr = (string)stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $exit = proc_close($process);
+        @unlink($jobFile);
+        $resultFile = (string)$job['result_file'];
+        $raw = (string)@file_get_contents($resultFile);
+        @unlink($resultFile);
+        $out = json_decode($raw, true);
+        if ($exit !== 0 || !is_array($out)) {
+            $this->fail("ini probe failed (exit {$exit})\nstdout: {$stdout}\nstderr: {$stderr}\nresult: {$raw}");
+        }
+        // Subprocess warning evidence (fix round 2, Minor 7 direction):
+        // successful runs require empty or explicitly classified stderr.
+        $lines = array_values(array_filter(
+            array_map('trim', explode("\n", $stderr)),
+            static fn (string $line): bool => $line !== ''
+        ));
+        if ($expectHeaderWarnings) {
+            foreach ($lines as $line) {
+                $this->assertTrue(
+                    str_contains($line, 'headers have already been sent'),
+                    'unclassified subprocess stderr line: ' . $line
+                );
+            }
+        } else {
+            $this->assertSame([], $lines, 'successful ini probe must not emit warnings: ' . $stderr);
         }
         return $out;
     }
