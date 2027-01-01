@@ -50,6 +50,25 @@ final class CanonicalCodec
         return $value;
     }
 
+    /** @return array<array-key, mixed> */
+    public static function object(mixed $value): array
+    {
+        if (!is_array($value)) {
+            throw new \InvalidArgumentException('Canonical nested object must be an array');
+        }
+        return $value;
+    }
+
+    /** @param class-string $class @return list<object> */
+    public static function objects(mixed $value, string $class): array
+    {
+        $result = [];
+        foreach (self::list($value) as $item) {
+            $result[] = $class::fromArray(self::object($item));
+        }
+        return $result;
+    }
+
     public static function knownString(ScalarInput $input): ?string
     {
         if ($input->value === null) {

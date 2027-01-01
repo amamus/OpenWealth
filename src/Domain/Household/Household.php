@@ -130,8 +130,8 @@ final class Household
         return new self(
             memberCount: CanonicalCodec::scalar($data['memberCount']),
             dependentCount: CanonicalCodec::scalar($data['dependentCount']),
-            borrowerProfiles: self::fromList($data['borrowerProfiles'], BorrowerProfile::class),
-            incomeSources: self::fromList($data['incomeSources'], IncomeSource::class),
+            borrowerProfiles: CanonicalCodec::objects($data['borrowerProfiles'], BorrowerProfile::class),
+            incomeSources: CanonicalCodec::objects($data['incomeSources'], IncomeSource::class),
             regularLivingExpensesCents: CanonicalCodec::money($data['regularLivingExpensesCents']),
             expenditureBasis: CanonicalCodec::scalar($data['expenditureBasis']),
             otherRecurringExpensesCents: CanonicalCodec::money($data['otherRecurringExpensesCents']),
@@ -145,10 +145,10 @@ final class Household
             childcareExpensesCents: CanonicalCodec::money($data['childcareExpensesCents']),
             maintenanceObligationsCents: CanonicalCodec::money($data['maintenanceObligationsCents']),
             expectedRetirementIncomeCents: CanonicalCodec::money($data['expectedRetirementIncomeCents']),
-            assets: self::fromList($data['assets'], Asset::class),
-            liabilities: self::fromList($data['liabilities'], Liability::class),
-            scheduledEvents: self::fromList($data['scheduledEvents'], ScheduledEvent::class),
-            housing: HousingSituation::fromArray(self::object($data['housing'])),
+            assets: CanonicalCodec::objects($data['assets'], Asset::class),
+            liabilities: CanonicalCodec::objects($data['liabilities'], Liability::class),
+            scheduledEvents: CanonicalCodec::objects($data['scheduledEvents'], ScheduledEvent::class),
+            housing: HousingSituation::fromArray(CanonicalCodec::object($data['housing'])),
         );
     }
 
@@ -223,24 +223,5 @@ final class Household
                 throw new \InvalidArgumentException('Scheduled event reference is unknown');
             }
         }
-    }
-
-    /** @param class-string $class @return list<object> */
-    private static function fromList(mixed $value, string $class): array
-    {
-        $result = [];
-        foreach (CanonicalCodec::list($value) as $item) {
-            $result[] = $class::fromArray(self::object($item));
-        }
-        return $result;
-    }
-
-    /** @return array<array-key, mixed> */
-    private static function object(mixed $value): array
-    {
-        if (!is_array($value)) {
-            throw new \InvalidArgumentException('Canonical nested object must be an array');
-        }
-        return $value;
     }
 }
