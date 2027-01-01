@@ -23,12 +23,25 @@ use OpenWealth\Infrastructure\I18n\Translator;
  * reflect the requested path. Variables are extracted with EXTR_SKIP so they
  * can never overwrite renderer locals. Output buffers opened during render
  * are cleaned on EVERY Throwable path and no partial output ever leaks.
- * InvalidArgumentException is the fixed-safe contract-rejection channel
- * (renderer and partials only ever throw it with fixed literal messages) and
- * propagates unchanged after cleanup; every other Throwable is contained
- * behind the fixed message "template rendering failed" — the original
- * throwable is deliberately NOT chained, so no diagnostic text (paths,
- * markers, raw warnings) can reach the caller.
+ *
+ * Containment contract while a template renders (slice 3B hardening):
+ * - Path-resolution rejections happen before any buffer or error handler is
+ *   installed and keep their fixed InvalidArgumentException messages.
+ * - During require, ONLY the allowlisted fixed partial-contract messages in
+ *   CONTRACT_REJECTION_MESSAGES propagate unchanged; every other Throwable —
+ *   including arbitrary InvalidArgumentException instances whose messages
+ *   could carry paths or canaries — is contained behind the fixed message
+ *   "template rendering failed". The original throwable is deliberately NOT
+ *   chained, so no diagnostic text can reach the caller.
+ * - Unsuppressed warnings/notices/deprecations (user or native) during
+ *   require are converted to the same fixed containment by a temporary error
+ *   handler, so no raw warning text, errstr or path is emitted and no
+ *   partial output survives. Diagnostics suppressed with @ (or masked out of
+ *   error_reporting) are returned to PHP's normal handler untouched, so
+ *   @-suppression keeps working.
+ * - The error handler active before render() is restored in finally on
+ *   success and on every Throwable path. Templates must not install or
+ *   remove error handlers of their own while rendering.
  *
  * Templates run in this method's scope ($this = the renderer) and must call
  * escape() for every dynamic text/attribute value at the correct HTML
@@ -37,6 +50,19 @@ use OpenWealth\Infrastructure\I18n\Translator;
 final class ViewRenderer
 {
     private readonly string $root;
+
+    /**
+     * Fixed partial-contract rejection messages allowed to propagate out of
+     * render() unchanged. Every other throwable raised while a template
+     * renders is contained behind "template rendering failed". Keep this
+     * list in sync with the partials' validation messages — the slider
+     * rejection tests pin the agreement end to end.
+     */
+    private const CONTRACT_REJECTION_MESSAGES = [
+        'slider id, label key and submitted names must be strings',
+        'range and number submitted names must differ',
+        'slider bounds must be integers or floats',
+    ];
 
     public function __construct(string $templateRoot, private readonly Translator $translator)
     {
@@ -57,6 +83,7 @@ final class ViewRenderer
         $path = $this->resolveTemplate($template);
         $level = ob_get_level();
         ob_start();
+        set_error_handler(self::containDiagnostic(...));
         try {
             extract($variables, EXTR_SKIP);
             require $path;
@@ -64,17 +91,39 @@ final class ViewRenderer
             while (ob_get_level() > $level) {
                 ob_end_clean();
             }
-            if ($e instanceof \InvalidArgumentException) {
-                // Fixed-safe contract rejection (fixed literal messages only).
+            if ($e instanceof \InvalidArgumentException
+                && in_array($e->getMessage(), self::CONTRACT_REJECTION_MESSAGES, true)
+            ) {
+                // Allowlisted fixed partial-contract rejection only.
                 throw $e;
             }
             throw new \RuntimeException('template rendering failed');
+        } finally {
+            restore_error_handler();
         }
         $output = '';
         while (ob_get_level() > $level) {
             $output = (string) ob_get_clean() . $output;
         }
         return $output;
+    }
+
+    /**
+     * Temporary error handler installed while a template renders: any
+     * UNSUPPRESSED diagnostic that reaches it (warning/notice/deprecation,
+     * user or native) becomes the same fixed containment failure, so no raw
+     * warning text, errstr or path can reach the caller and no partial
+     * output survives. Diagnostics suppressed with @ (or masked out of
+     * error_reporting) are returned to PHP's normal handler untouched, so
+     * @-suppression keeps working. $message is deliberately never used: the
+     * diagnostic text must not leak into the containment failure.
+     */
+    private static function containDiagnostic(int $errorLevel, string $message): bool
+    {
+        if (!(error_reporting() & $errorLevel)) {
+            return false;
+        }
+        throw new \RuntimeException('template rendering failed');
     }
 
     /** UTF-8 htmlspecialchars with ENT_QUOTES and ENT_SUBSTITUTE. */

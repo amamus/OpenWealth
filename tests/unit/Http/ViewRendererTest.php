@@ -406,9 +406,195 @@ final class ViewRendererTest extends TestCase
         $this->assertSame(2, substr_count($en, 'value="40"'));
     }
 
+    public function testRenderContainsArbitraryInvalidArgumentExceptionWithPrivateCanary(): void
+    {
+        // Hardening gap 1: only the allowlisted fixed partial-contract
+        // messages may propagate out of render(). An arbitrary
+        // InvalidArgumentException carrying a private canary and a path-like
+        // suffix must be contained as exactly "template rendering failed".
+        $renderer = $this->renderer($this->fixtureRoot());
+        $level = ob_get_level();
+        ob_start();
+        $exception = null;
+        try {
+            $renderer->render('throws-invalid-argument.php');
+        } catch (\Throwable $e) {
+            $exception = $e;
+        }
+        $leaked = (string) ob_get_clean();
+        $this->assertSame($level, ob_get_level(), 'every buffer opened during render must be cleaned');
+        $this->assertTrue($exception instanceof \RuntimeException, 'arbitrary InvalidArgumentException must be contained as RuntimeException');
+        $this->assertFalse($exception instanceof \InvalidArgumentException, 'the original exception type must not propagate');
+        if ($exception instanceof \RuntimeException) {
+            $this->assertSame('template rendering failed', $exception->getMessage(), 'only the fixed safe message may escape');
+            $this->assertFalse(str_contains($exception->getMessage(), 'private-canary-marker'), 'canary must not leak');
+            $this->assertFalse(str_contains($exception->getMessage(), 'secret'), 'path-like message parts must not leak');
+        }
+        $this->assertSame('', $leaked, 'no partial output may leak into the outer buffer');
+    }
+
+    public function testRenderContainsUnsuppressedUserDiagnosticsAfterPartialOutput(): void
+    {
+        // Hardening gap 2: an unsuppressed E_USER_WARNING / E_USER_NOTICE /
+        // E_USER_DEPRECATED raised after echoed partial output must follow
+        // the same fixed containment, reach no other error handler, emit no
+        // raw warning and leave no partial output behind.
+        $renderer = $this->renderer($this->fixtureRoot());
+        foreach ([E_USER_WARNING, E_USER_NOTICE, E_USER_DEPRECATED] as $errorLevel) {
+            $spyErrors = [];
+            $this->installSpy($spyErrors);
+            $level = ob_get_level();
+            ob_start();
+            $exception = null;
+            try {
+                $renderer->render('warns.php', ['diagnosticLevel' => $errorLevel]);
+            } catch (\Throwable $e) {
+                $exception = $e;
+            } finally {
+                restore_error_handler();
+            }
+            $leaked = (string) ob_get_clean();
+            $label = 'diagnostic level ' . $errorLevel;
+            $this->assertSame($level, ob_get_level(), 'buffers must be cleaned for ' . $label);
+            $this->assertTrue($exception instanceof \RuntimeException, $label . ' must be contained as RuntimeException');
+            if ($exception instanceof \RuntimeException) {
+                $this->assertSame('template rendering failed', $exception->getMessage(), 'fixed message for ' . $label);
+                $this->assertFalse(str_contains($exception->getMessage(), 'warning-canary-marker'), 'errstr must not leak for ' . $label);
+            }
+            $this->assertSame([], $spyErrors, 'the previous handler must not observe the contained diagnostic for ' . $label);
+            $this->assertSame('', $leaked, 'no partial output may leak for ' . $label);
+        }
+    }
+
+    public function testRenderContainsNativeWarningWithoutLeakingErrstrOrPath(): void
+    {
+        // Hardening gap 2 (native E_WARNING): including a missing target
+        // raises a warning whose text names a path; it must be contained with
+        // no errstr/path/partial-output leak and no raw warning emitted.
+        $renderer = $this->renderer($this->fixtureRoot());
+        $spyErrors = [];
+        $this->installSpy($spyErrors);
+        $level = ob_get_level();
+        ob_start();
+        $exception = null;
+        try {
+            $renderer->render('warns-native.php');
+        } catch (\Throwable $e) {
+            $exception = $e;
+        } finally {
+            restore_error_handler();
+        }
+        $leaked = (string) ob_get_clean();
+        $this->assertSame($level, ob_get_level(), 'every buffer opened during render must be cleaned');
+        $this->assertTrue($exception instanceof \RuntimeException, 'native E_WARNING must be contained as RuntimeException');
+        if ($exception instanceof \RuntimeException) {
+            $this->assertSame('template rendering failed', $exception->getMessage());
+            $this->assertFalse(str_contains($exception->getMessage(), 'definitely-missing'), 'errstr must not leak');
+        }
+        $this->assertSame([], $spyErrors, 'the previous handler must not observe the native warning');
+        $this->assertSame('', $leaked, 'no partial output may leak into the outer buffer');
+    }
+
+    public function testRenderRespectsErrorSuppression(): void
+    {
+        // Suppression control: an @-suppressed diagnostic must not trigger
+        // containment — the render succeeds with complete output and the
+        // suppressed diagnostic reaches no error handler at all.
+        $renderer = $this->renderer($this->fixtureRoot());
+        $spyErrors = [];
+        $this->installSpy($spyErrors);
+        try {
+            $output = $renderer->render('suppressed.php');
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertTrue(str_contains($output, 'before-suppressed'));
+        $this->assertTrue(str_contains($output, 'after-suppressed-marker'), 'a suppressed diagnostic must not abort the render');
+        $this->assertSame([], $spyErrors, 'a suppressed diagnostic must reach no error handler');
+    }
+
+    public function testPreviousErrorHandlerIsRestoredAfterSuccessAndEveryExceptionalPath(): void
+    {
+        // Restoration control: the handler active before render() must be
+        // active again after success, after a Throwable and after diagnostic
+        // containment. The post-render trigger_error() probes prove it: if
+        // render()'s own containment handler were still installed, it would
+        // throw on the probe instead of letting the spy observe it.
+        $renderer = $this->renderer($this->fixtureRoot());
+        $spyErrors = [];
+        $this->installSpy($spyErrors);
+        try {
+            // Success path.
+            $renderer->render('plain.php', ['name' => 'World']);
+            $this->assertSame([], $spyErrors, 'a clean render must raise no diagnostics');
+            trigger_error('post-render-probe', E_USER_NOTICE);
+            $this->assertSame([E_USER_NOTICE], $spyErrors, 'previous handler must be restored after success');
+
+            // Throwable path.
+            $spyErrors = [];
+            $thrown = null;
+            try {
+                $renderer->render('throwing.php');
+            } catch (\Throwable $e) {
+                $thrown = $e;
+            }
+            $this->assertTrue($thrown instanceof \RuntimeException, 'throwing fixture must throw');
+            trigger_error('post-render-probe', E_USER_NOTICE);
+            $this->assertSame([E_USER_NOTICE], $spyErrors, 'previous handler must be restored after a Throwable');
+
+            // Diagnostic-containment path.
+            $spyErrors = [];
+            $thrown = null;
+            try {
+                $renderer->render('warns.php', ['diagnosticLevel' => E_USER_WARNING]);
+            } catch (\Throwable $e) {
+                $thrown = $e;
+            }
+            $this->assertTrue($thrown instanceof \RuntimeException, 'warning fixture must be contained');
+            trigger_error('post-render-probe', E_USER_NOTICE);
+            $this->assertSame([E_USER_NOTICE], $spyErrors, 'previous handler must be restored after diagnostic containment');
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    public function testSliderFieldRejectsNonStringIdentityParts(): void
+    {
+        // Allowlist control: the third fixed partial-contract message must
+        // keep propagating unchanged through render() (green before and
+        // after the hardening fix), alongside the two messages pinned by the
+        // existing slider rejection tests.
+        $renderer = $this->renderer($this->templatesRoot());
+        foreach (['id', 'labelKey', 'rangeName', 'numberName'] as $key) {
+            $variables = $this->sliderVariables();
+            $variables[$key] = 42;
+            try {
+                $renderer->render('partials/slider-field.php', $variables);
+                $this->fail("non-string {$key} must be rejected");
+            } catch (\InvalidArgumentException $e) {
+                $this->assertSame('slider id, label key and submitted names must be strings', $e->getMessage());
+            }
+        }
+    }
+
     private function renderer(string $root): ViewRenderer
     {
         return new ViewRenderer($root, new Translator(new LocaleNegotiator('de-DE'), $this->translationsDir()));
+    }
+
+    /**
+     * Install a swallowing spy error handler that records error levels only
+     * (never message text), so test output stays free of raw diagnostics.
+     * Callers must balance it with restore_error_handler() in a finally.
+     *
+     * @param list<int> $errors filled with the observed error levels
+     */
+    private function installSpy(array &$errors): void
+    {
+        set_error_handler(static function (int $errno, string $errstr) use (&$errors): bool {
+            $errors[] = $errno;
+            return true;
+        });
     }
 
     private function projectRoot(): string
