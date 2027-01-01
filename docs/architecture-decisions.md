@@ -1051,11 +1051,11 @@ clean-archive verification, and publication remain outstanding.
 
 **Status:** Local architecture and verification record for branch
 `fix/m2-task8-test-first-redo`, exact base `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`.
-Storage code/test commits end at `eb699012c5757f9a3a806bdec4877445d029f5be`; this ADR is
-part of the separate local documentation increment. At `2027-01-01T19:08:10.691Z` (UTC),
-the remediated full suite passed **518 tests/6288 assertions, exit 0/stderr 0** on local
-PHP 8.6.1 CLI. This is not independent Task 8 acceptance, whole-M2 acceptance,
-production/hosting verification, or push authorization.
+Storage code/test commits end at `d0e90188aa47cf9fa52353f7442bd2e1487df024`; this ADR is
+part of the separate local slice-18 documentation increment. Slice-17 focused integration
+passed **44 tests/643 assertions** and the full suite passed **519 tests/6304 assertions**,
+both exit 0/stderr 0 on local PHP 8.6.1 CLI. This is not independent Task 8 acceptance,
+whole-M2 acceptance, production/hosting verification, or push authorization.
 
 1. **Scope is deliberately storage-only.** The increment adds anonymous working-state
    storage, canonical restoration, revision/CAS guards, a pure response-freshness
@@ -1073,12 +1073,14 @@ production/hosting verification, or push authorization.
    `CsrfTokenProvider` owns CSRF and `LocaleNegotiator` owns locale. The production store
    never starts/reopens a session, changes handlers, or directly accesses session files.
    Unknown top-level/nested keys fail before working-state mutation. A read-only
-   guard opts in `/working-state/` and requests resuming `working_state`; it runs
-   AFTER fresh/corrupt/future/expired cleanup but BEFORE activity touch, CSRF, or
-   controller execution. Exact `POST /logout` skips only this guard so valid-CSRF
-   destruction can clean surviving UNEXPIRED corrupt state; expiry, CSRF, and destruction
-   checks remain. Expiry regeneration precedes CSRF and may clear expired credentials.
-   Legacy Task 1 routes without that state retain their previous path.
+   guard opts in `/working-state/` and requests resuming `working_state`. For array-valued
+   state it runs AFTER fresh/corrupt/future/expired cleanup but BEFORE activity touch,
+   CSRF, or controller execution. Non-array `$_SESSION` is rejected with fixed
+   `invalid_state` BEFORE the exact-logout bypass on every path. Exact `POST /logout`
+   then skips only array-valued working-state validation so valid-CSRF destruction can
+   clean surviving UNEXPIRED corrupt array state; expiry, CSRF, and destruction checks
+   remain. Expiry regeneration precedes CSRF and may clear expired credentials. Legacy
+   Task 1 routes without that state retain their previous path.
 3. **Canonical bytes and missing information are distinct.** One shared
    `InputSnapshotValidator` / `InputLimits` / `AcquisitionDerivation` /
    `JsonSnapshotCodec` / `WorkingStateCodec` / `WorkingStateStore` graph is composed in
@@ -1172,17 +1174,29 @@ production/hosting verification, or push authorization.
     `invalid_state` in the real store and composed bootstrap guards; these direct guard
     probes are not claimed as a native-file/full-kernel non-array route. Slice 14
     (`eb69901`) removes raw `snapshot_json` from public results and uses private
-    native/test-boundary canonical evidence plus boolean exclusion proofs. Remediated
-    focused integration is **43 tests/627 assertions** and full suite **518/6288**, all
-    exit 0/stderr 0. Slice 15 corrects `run()` registrar PHPDoc and records these limits;
-    slice 16 is a documentation-only expiry/CSRF precedence clarification.
+    native/test-boundary canonical evidence plus boolean exclusion proofs. Slice 15
+    corrects `run()` registrar PHPDoc and records these limits; slice 16 is a
+    documentation-only expiry/CSRF precedence clarification. A fresh execution review of
+    `aa5883d` then returned 0 Critical/0 Important/1 Minor; its sole finding was that exact
+    POST `/logout` returned before the non-array guard. Slice 17 (`d0e9018`) preserved the
+    intended actual-composed-closure RED at **44 tests/631 assertions/1 failure, exit 1**:
+    `exact logout must reject non-array state before its array-only bypass: non-array state
+    was not rejected`. Moving only the existing `is_array($_SESSION)` guard before that
+    early return produced focused GREEN **44/643**, a separate Task 1 SessionBoundaryTest
+    control **20/448**, and full suite **519/6304**, all exit 0/stderr 0. Scalar, integer,
+    and object values now receive fixed `invalid_state`/`REJECTED` on exact logout AND
+    ordinary GET. Array-valued
+    corrupt-logout, invalid/missing-CSRF, retired-cookie, expiry, and lookalike controls are
+    unchanged. This remains direct real composed-guard evidence only; no native-file/
+    full-kernel non-array route is claimed. Slice 18 records this closure without changing
+    production code.
     **M3 remains explicitly deferred:** production controller-phase
     `WorkingStateException` → Response mapping for CAS/admission/close UNKNOWN is NOT
     implemented or verified in this storage-only increment and is a mandatory entry item
     for Tasks 3/5 before real controllers are exposed. Harness catches and pre-expiry
-    headers are not proof of that mapping. Fresh exact-SHA independent review remains
-    required; no remediation acceptance, whole-Task-8/M2 claim, or push authorization is
-    made.
+    headers are not proof of that mapping. Fresh exact-SHA independent execution review
+    and push authorization remain required; no remediation acceptance, whole-Task-8/M2
+    claim, browser/wire/end-to-end calculation claim, or target-host evidence is made.
 
 ## Review rulings log
 

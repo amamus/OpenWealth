@@ -1,11 +1,11 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01T19:13:24.714Z (UTC), including M2 Task 8 **storage-only** review remediation at code/test HEAD `eb699012c5757f9a3a806bdec4877445d029f5be`, verified at **518 tests/6288 assertions**, and slice-16 expiry/CSRF precedence clarification. Independent review accepted chronology but rejected `ab80dfc` storage with 2 Important/4 Minor and PUSH NO; remediation is local and awaits fresh exact-SHA review. Task 4 remains local/unaccepted at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` with engine `0.3.1` unpublished
-- **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main, M2 feature, and M4 feature refs were re-verified over SSH at the update timestamp; main did not change.
+- **Updated:** 2027-01-01T19:42:19.259Z (UTC), including M2 Task 8 **storage-only** review remediation at code/test HEAD `d0e90188aa47cf9fa52353f7442bd2e1487df024`, verified at **519 tests/6304 assertions**, slice-17 exact-logout non-array guard ordering, and slice-18 documentation. Independent review accepted `ab80dfc` chronology but rejected storage with 2 Important/4 Minor and PUSH NO; a later execution review of `aa5883d` found 0 Critical/0 Important/1 Minor, whose exact-logout guard-ordering gap is remediated locally in slice 17. Fresh exact-SHA independent review remains required. Task 4 remains local/unaccepted at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` with engine `0.3.1` unpublished
+- **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main, M2 feature, and M4 feature refs were last re-verified over SSH at 2027-01-01T19:13:24.714Z (UTC), when main did not change; they were not re-queried for this documentation-only update.
 - **M2 branch:** Tasks 1 and 2 are published **feature-branch-only**. Task 2 content candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was independently accepted; documentation/publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801` then passed clean-archive **251 tests/4496 assertions**, received explicit push authorization, and is the current live `feat/milestone-2-initial-usable-application` HEAD. No Task 4 commit has been pushed.
 - **Task state:** Task 4 implementation and final-review remediation are local and unaccepted. Fresh reviewer `/root/m2-task4-final-reviewer` rejected exact HEAD `4977260b35ff8ecb73670489b541ac206f219e2a` with **0 Critical / 4 Important / 1 Minor** and **PUSH AUTHORIZATION: NO**; that SHA must never be pushed. Important 1–3 and the Minor have focused remediations. Independent review of Important 4 capacity commit `0db21403a77cb428eebaf33ea4ce3cdddb07a428` returned **CLOSURE: YES** with no Critical/Important findings; its two Minor contract observations were remediated at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df`. This is not final Task 4 acceptance. Binding order continues only after Task 4 acceptance with Task 8 → 3 → 5 → 6 → 7 → 9. M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain open. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
 - **Task 4 local progress:** slices 4A–4E, interim C1/I1–I3/Minor remediations, and final-review fixes exist through `810be7f`, `6c00d2c`, `18503d1`, `0db2140`, `3440bac`, `06b0a1a`, and `fa43f5a`, plus this documentation candidate. The full suite passed **461 tests/5529 assertions, exit 0, stderr 0**. Engine `0.3.1` is not published. Exact documentation-HEAD clean-archive verification, fresh final Task 4 acceptance, and publication remain outstanding.
-- **M2 Task 8 storage-only redo:** local commits on `fix/m2-task8-test-first-redo` implement and verify only anonymous native-session working-state storage, canonical snapshot restoration, revision/CAS/freshness guards, generation-scoped simulation close containment, expiry/logout precedence, and a separate-process stale-response proof. Slices 07/08 are immediate-pass controls, not RED evidence. Independent review rejected `ab80dfc`; slices 10–14 remediate its findings locally without a new acceptance claim. Production controller-phase exception mapping (M3) is explicitly deferred to Tasks 3/5. No whole-Task-8/M2 acceptance, push, or merge is claimed.
+- **M2 Task 8 storage-only redo:** local commits on `fix/m2-task8-test-first-redo` implement and verify only anonymous native-session working-state storage, canonical snapshot restoration, revision/CAS/freshness guards, generation-scoped simulation close containment, expiry/logout precedence, and a separate-process stale-response proof. Slices 07/08 are immediate-pass controls, not RED evidence. Independent review rejected `ab80dfc`; slices 10–17 remediate its findings and the later `aa5883d` sole Minor locally without a new acceptance claim. Slice 17 proves fixed non-array rejection before exact `POST /logout` through the actual composed guard; array-valued corrupt-logout/CSRF/lookalike behavior is unchanged. Focused integration is **44/643**, Task 1 boundary **20/448**, and full suite **519/6304**. The non-array evidence is direct composed-guard evidence only, not a native-file/full-kernel route. Production controller-phase exception mapping (M3) is explicitly deferred to Tasks 3/5. No whole-Task-8/M2 acceptance, independent remediation acceptance, push, or merge is claimed.
 
 Task 4 focused evidence includes AcquisitionDerivation **18/87**, AcquisitionCostCalculator
 **6/18**, InputSnapshotValidator **21/84**, MoneyInput **10/30**, MortgageCapacity **17/195**,
@@ -108,7 +108,7 @@ The assigned clean worktree started at exact base
 `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`; the controller baseline was **461
 tests/5529 assertions**. Original storage code/test HEAD was
 `d75494770878abf27ed35d00f872d738fe42e931`; remediated code/test HEAD is
-`eb699012c5757f9a3a806bdec4877445d029f5be`. ADR-0019 and the execution ledger record the
+`d0e90188aa47cf9fa52353f7442bd2e1487df024`. ADR-0019 and the execution ledger record the
 actual behavior and chronological evidence. The implementation reuses Task 1 private
 native files sessions and strict cookie configuration, restricts session keys, composes
 one canonical validator/codec/store graph, and leaves Domain and engine code unchanged.
@@ -140,12 +140,16 @@ Pre-documentation verification on local **PHP 8.6.1 CLI** at
   month-6 deltas **0/0**. Reference derivation verified its printed reverse-only/
   neither-direction, forward-overflow/reverse-match, and extreme-rate boundaries.
 
-### Independent-review remediation — slices 10–14, local and not yet re-accepted
+### Independent-review remediation — slices 10–18, local and not yet re-accepted
 
 The independent verdict on `ab80dfc72c67b2122aa8112bfa6a3279aba4f20e` was chronological
 TDD **YES**, storage **NO**, whole Task 8 **NO**, push **NO**, with two Important and four
 Minor findings. Each finding was verified against current source; none was disputed.
-`ab80dfc` must not be pushed.
+`ab80dfc` must not be pushed. A subsequent independent execution review of
+`aa5883dfe39cee5cbd4c09cbb7b76b3d4d62a3f1` returned chronological TDD **YES** with
+**0 Critical/0 Important/1 Minor**; storage and push remained NO for its sole exact-logout
+non-array guard-ordering finding. That finding was confirmed against current source and is
+remediated locally by slice 17, without a new acceptance claim.
 
 - **I1 / slice 10 (`cd40f32`):** closure markers now use a `WeakMap` keyed by the shared
   CSRF provider generation rotated only at genuine `Kernel::handle()` start. A manual
@@ -155,9 +159,9 @@ Minor findings. Each finding was verified against current source; none was dispu
 - **I2 / slices 11–12 (`451b1ef`, `52d2a04`):** no-touch expiry cleanup now precedes
   working-state validation; a rechecked activity touch follows it. Idle/absolute
   expired-corrupt state regenerates before validation, while surviving unexpired corrupt
-  state is rejected with timestamps preserved. Exact `POST /logout` alone skips the
-  working-state guard: surviving UNEXPIRED corrupt state with valid CSRF can be destroyed,
-  invalid/missing CSRF remains a 403 without destruction, and retired cookies cannot
+  state is rejected with timestamps preserved. For array-valued state, exact `POST /logout`
+  alone skips working-state validation: surviving UNEXPIRED corrupt ARRAY state with valid
+  CSRF can be destroyed, invalid/missing CSRF remains a 403 without destruction, and retired cookies cannot
   resurrect state. Expiry regeneration precedes CSRF and can clear expired credentials;
   successful logout is not promised for expired credentials.
 - **M1 / slice 13 (`2214b7d`):** non-array superglobals map to fixed `invalid_state` in
@@ -166,14 +170,22 @@ Minor findings. Each finding was verified against current source; none was dispu
 - **M2 / slice 14 (`eb69901`):** public results no longer expose raw `snapshot_json`.
   Canonical evidence uses the private native/test boundary and boolean exclusion checks;
   restored InputSnapshot, float, and provenance round trips remain green.
+- **M1 exact-logout ordering / slice 17 (`d0e9018`):** the actual-composed-closure RED was
+  **44 tests/631 assertions/1 failure, exit 1**, because exact logout returned instead of
+  rejecting non-array state. Moving only the existing `is_array($_SESSION)` guard before
+  that return produced GREEN **44/643**. Scalar/integer/object values now receive fixed
+  `invalid_state`/`REJECTED` on exact logout and ordinary GET; array-valued corrupt-logout,
+  CSRF, retired-cookie, expiry, and lookalike behavior is unchanged. This is direct real
+  composed-guard evidence only, not a native-file/full-kernel non-array route.
 
-Remediated focused integration is **43 tests/627 assertions** and full suite is **518
-tests/6288 assertions**, all exit 0/stderr 0 on local PHP 8.6.1 CLI. **M3 is deliberately
-deferred:** production controller-phase `WorkingStateException` → Response mapping for
-CAS/admission/close UNKNOWN is not implemented or verified here and is mandatory before
-Tasks 3/5 expose real controllers. Harness catches and pre-expiry headers do not prove
-that mapping. Slice 15 also corrects the `run()` registrar PHPDoc (M4). Fresh exact-SHA
-independent review remains required; no remediation acceptance is claimed.
+Remediated focused integration is **44 tests/643 assertions**, the separate Task 1
+SessionBoundaryTest control is **20/448**, and full suite is **519 tests/6304 assertions**,
+all exit 0/stderr 0 on local PHP 8.6.1 CLI. **M3 is deliberately deferred:** production
+controller-phase `WorkingStateException` → Response mapping for CAS/admission/close UNKNOWN
+is not implemented or verified here and is mandatory before Tasks 3/5 expose real
+controllers. Harness catches and pre-expiry headers do not prove that mapping. Slice 15
+corrects the `run()` registrar PHPDoc (M4); slices 16 and 18 are documentation-only. Fresh
+exact-SHA independent execution review remains required; no remediation acceptance is claimed.
 
 This is **not whole Task 8 or whole M2**. Real browser timer debounce, wire-cookie/
 real-browser behavior, and real end-to-end anonymous calculation remain deferred to
@@ -185,17 +197,18 @@ isolated count-only scans, not a host-wide forensic proof. New focused tests use
 redacted harness; the existing legacy-harness disclosure Minor remains open.
 
 No mutation testing was performed. Initial implementer self-review was not independent
-acceptance; independent review rejected `ab80dfc`, and fresh review of the remediated
-HEAD remains outstanding. These are local CLI results, not PHP 8.3, real-SAPI, browser, Apache, ALL-INKL, production-readiness,
+acceptance; independent review rejected `ab80dfc`, the later `aa5883d` sole Minor is
+locally remediated, and fresh review of the exact remediated/documentation HEAD remains
+outstanding. These are local CLI results, not PHP 8.3, real-SAPI, browser, Apache, ALL-INKL, production-readiness,
 hosting, security-certification, or GDPR claims. No push or merge is authorized.
 
 ## Next action
 
 The separate Task 8 storage-only redo does not satisfy whole Task 8, waive the Task 4
 acceptance gate, or authorize Tasks 3/5/9, publication, or a push. Rejected `ab80dfc`
-must not be pushed. The remediated exact HEAD requires fresh independent review; any
-later publication request also needs clean-archive verification and explicit exact-SHA
-authorization. Production controller-phase exception mapping (M3) is a mandatory Tasks
+and `aa5883d` must not be pushed. Remediated code/test HEAD `d0e90188aa47cf9fa52353f7442bd2e1487df024`
+and this documentation HEAD require fresh independent execution review; any later
+publication request also needs clean-archive verification and explicit exact-SHA authorization. Production controller-phase exception mapping (M3) is a mandatory Tasks
 3/5 entry item before real controllers are exposed.
 
 M2 Task 4 code and final-review remediation are complete locally, but Task 4 is not

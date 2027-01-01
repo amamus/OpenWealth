@@ -3,7 +3,7 @@
 - **Historical M1 branch:** `feat/milestone-1-foundation`
 - **Pre-Task-8 BASE:** `a716ac3ab640744b4f74cbbcf594e4d2fa27aee6`
 - **HEAD before cleanup commit `536c55ea1c91d48a4fb4607544a2bb276e5f8610`:** `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf`
-- **Updated:** 2027-01-01T19:13:24.714Z (UTC), including P01, M2 Task 2 publication reconciliation, local Task 4 evidence, and M2 Task 8 independent-review remediation plus expiry/CSRF precedence clarification in slices 10–16 below
+- **Updated:** 2027-01-01T19:42:19.259Z (UTC), including P01, M2 Task 2 publication reconciliation, local Task 4 evidence, and M2 Task 8 independent-review remediation through exact-logout guard ordering in slice 17 plus documentation-only slice 18 below
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
@@ -11,7 +11,7 @@ worktree. Entries are chronological history: for M2 Task 1, **ADR-0015 and the r
 entries below are the current contract**. ADR-0014 remains valid for request-scoped CSRF
 but its temporal/rollback/online-budget wording is amended by ADR-0015; both supersede
 earlier cleanup-only-budget, END-only-COMPLETE and pre-handle-token wording explicitly.
-For the M2 Task 8 storage increment, **ADR-0019 as amended by slices 10–16 below is the
+For the M2 Task 8 storage increment, **ADR-0019 as amended by slices 10–18 below is the
 current local contract**; earlier storage entries are initial chronological history.
 
 ## Milestone 1 tasks
@@ -759,7 +759,8 @@ explicit exact-SHA push authorization. Task 8 → 3 → 5 → 6 → 7 → 9 star
 `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`. Controller baseline: **461 tests/5529
 assertions, exit 0/stderr 0**. Initial storage code/test HEAD:
 `d75494770878abf27ed35d00f872d738fe42e931`; remediated code/test HEAD:
-`eb699012c5757f9a3a806bdec4877445d029f5be` (slices 10–14 below). This is a clean implementation from the
+`d0e90188aa47cf9fa52353f7442bd2e1487df024` (slices 10–17 below), followed by the
+slice-18 documentation-only increment. This is a clean implementation from the
 written storage requirements and current base source, not whole Task 8 or whole M2.
 No push, merge, deploy, history rewrite, engine formula, or `EngineVersion` change occurred.
 
@@ -809,7 +810,8 @@ mutation testing.
   latest-known pair; it is not server-currency proof across tabs.
 - `readForSimulation()` copies validated request-local state and closes in `finally` on
   every admitted exit before the spy. CSRF admission is revoked before close; one shared
-  store permits one explicit close per request and rejects retry/manual reopen. Close
+  store permits one explicit close per genuine kernel generation and rejects retry/manual
+  reopen. Close
   false/throw/warning maps to fixed-safe UNKNOWN, prevents simulation and restores the
   scoped diagnostic handler without retaining raw text. Native close serializes the
   whole admitted session, including Task 1 activity/CSRF/locale changes.
@@ -863,10 +865,11 @@ changed. They are local CLI results, not independent financial acceptance.
 - Task 1 pre-controller C/COMPLETE telemetry does not include controller-phase native
   close. `RouteWorkload` bounds simulation work, not native session I/O. Native close
   serializes the whole admitted session, not only working-state bytes.
-- The working-state guard applies to `/working-state/` and requests resuming
-  `working_state` after expiry cleanup and before rechecked activity touch/CSRF/controller;
-  exact `POST /logout` skips only that guard. Legacy Task 1 routes without working state
-  keep their previous behavior. Canary scans are isolated and count-only, not host-wide
+- For array-valued state, the working-state guard applies to `/working-state/` and
+  requests resuming `working_state` after expiry cleanup and before rechecked activity
+  touch/CSRF/controller. Non-array rejection occurs BEFORE the exact `POST /logout` bypass;
+  that route skips only array-valued working-state validation. Legacy Task 1 routes without
+  working state keep their previous behavior. Canary scans are isolated and count-only, not host-wide
   forensic proof. Strict cookie evidence is native INI/configuration evidence, not actual
   wire/browser proof.
 - Local PHP 8.6.1 CLI evidence is not PHP 8.3, real-SAPI, Apache, ALL-INKL, hosting,
@@ -875,15 +878,22 @@ changed. They are local CLI results, not independent financial acceptance.
   storage, and fresh exact-SHA review of the remediation remains outstanding. No
   remediation acceptance or push authorization is claimed.
 
-## M2 Task 8 independent-review remediation — slices 10–16
+## M2 Task 8 independent-review remediation — slices 10–18
 
 **Verdict and disposition:** independent review of
 `ab80dfc72c67b2122aa8112bfa6a3279aba4f20e` returned chronological TDD **YES**, storage
 **NO**, whole Task 8 **NO**, push **NO**, with two Important and four Minor findings.
 Every finding was verified against current source and reproduced where feasible; none was
-disputed. `ab80dfc` must not be pushed. Remediated code/test HEAD is
-`eb699012c5757f9a3a806bdec4877445d029f5be`; fresh exact-SHA independent review remains
-required and no remediation acceptance is claimed.
+disputed. `ab80dfc` must not be pushed. A subsequent independent execution review of
+`aa5883dfe39cee5cbd4c09cbb7b76b3d4d62a3f1` freshly reproduced the archive/tests/diffs/
+fixtures/chronology/live-ref checks and returned chronological TDD **YES** with **0 Critical/
+0 Important/1 Minor**; storage and push remained **NO** solely for the exact-logout M1
+ordering gap. Its direct composed-closure probe showed ordinary GET rejecting non-array
+state while exact POST `/logout` returned before the guard. Current source matched that
+finding; it was not disputed. Remediated code/test HEAD is now
+`d0e90188aa47cf9fa52353f7442bd2e1487df024`; slice 18 is documentation-only. Fresh exact-SHA
+independent execution review and push authorization remain required, and no remediation
+acceptance is claimed.
 
 ### Chronological remediation evidence
 
@@ -899,8 +909,10 @@ preserved and are not substituted for final RED evidence.
 | 12 — I2 logout/CSRF precedence | `slice-12-red`: **40/550/4F**; surviving unexpired valid-CSRF corrupt logout blocked and invalid/missing CSRF received working-state 422 | `slice-12-green`: **40/596**. Surviving unexpired valid-CSRF corrupt logout destroys; invalid/missing CSRF remains 403 without destruction; retired cookie and exact-path controls pass | `slice-12-full`: **515/6257** | `52d2a0475d5c3399ebd764fc662eee5961ac180e` |
 | 13 — M1 non-array category | Final `slice-13-red`: **42/599/2F**; store and composed bootstrap guard escaped fixed category. Attempt1 setup and attempt2 deprecation stderr are preserved separately | `slice-13-green`: **42/614**. Scalar/integer/object values map to `invalid_state` through direct real store and actual composed guard paths | `slice-13-full`: **517/6275** | `2214b7d2659acf7cb4d2106849edeaafdf216766` |
 | 14 — M2 public DTO | Protocol `slice-14-protocol-red`: **5/25/1E** → GREEN **5/27**. `slice-14-red`: **43/622/1F**; public write DTO exposed raw JSON while private canonical evidence passed | `slice-14-green`: **43/627**. Public write/read exclude `snapshot_json`; private canonical/float/provenance evidence remains green | `slice-14-full`: **518/6288** | `eb699012c5757f9a3a806bdec4877445d029f5be` |
-| 15 — M3 deferral + M4 PHPDoc + documents | Documentation-only; no fabricated RED | `slice-15-full`: **518/6288**, exit 0/stderr 0 before this ledger entry; final post-ledger verification is recorded below | **518/6288** | This documentation slice |
-| 16 — expiry/CSRF precedence clarification | Documentation-only; no fabricated RED or behavior change | `slice-16-full`: **518/6288**, exit 0/stderr 0. Documents now limit valid-CSRF corrupt-logout proof to surviving unexpired state and state that expiry regeneration can clear expired credentials before CSRF | **518/6288** | This documentation slice |
+| 15 — M3 deferral + M4 PHPDoc + documents | Documentation-only; no fabricated RED | `slice-15-full`: **518/6288**, exit 0/stderr 0 before this ledger entry; final post-ledger verification is recorded below | **518/6288** | `08f9cb125ce52a2bf18c1bbccb560bd8bb898bba` |
+| 16 — expiry/CSRF precedence clarification | Documentation-only; no fabricated RED or behavior change | `slice-16-full`: **518/6288**, exit 0/stderr 0. Documents now limit valid-CSRF corrupt-logout proof to surviving unexpired state and state that expiry regeneration can clear expired credentials before CSRF | **518/6288** | `aa5883dfe39cee5cbd4c09cbb7b76b3d4d62a3f1` |
+| 17 — exact-logout M1 guard ordering | `slice-17-red`: **44/631/1F**, exit 1/stderr 0. Ordinary GET rejection passed first; exact logout failed intended assertion `exact logout must reject non-array state before its array-only bypass: non-array state was not rejected` | `slice-17-green`: **44/643**. Scalar/integer/object values now map to fixed `invalid_state`/`REJECTED` on exact logout and GET through the actual composed closure. `slice-17-session-boundary`: **20/448**. Array-valued logout/CSRF/lookalike controls unchanged | `slice-17-full`: **519/6304**, exit 0/stderr 0 | `d0e90188aa47cf9fa52353f7442bd2e1487df024` |
+| 18 — exact-logout closure documentation | Documentation-only; no fabricated RED or production change | `slice-18-full`: **519/6304**, exit 0/stderr 0. ADR-0019/status/traceability/ledger record the guard order, verified counts, direct-guard-only limit, M3 deferral, and fresh-review requirement | **519/6304** | This documentation slice; exact SHA is recorded in gitignored evidence and the final return |
 
 ### Current remediated contract and limits
 
@@ -915,17 +927,20 @@ preserved and are not substituted for final RED evidence.
   `touchActivity()` rechecks inclusive boundaries through legacy default
   `enforceExpiry()` before mutation. Expired-corrupt state is regenerated before
   validation; surviving unexpired corrupt state is rejected with timestamps preserved.
-- **I2 logout:** only exact `POST /logout` skips the working-state guard. Expiry cleanup,
+- **I2 logout:** non-array state is rejected before the exact `POST /logout` early return;
+  only that route's array-valued working-state validation is skipped. Expiry cleanup,
   CSRF validation, and checked `destroyCurrentSession()` remain mandatory. Surviving
-  UNEXPIRED corrupt state with valid CSRF can be destroyed; invalid/missing CSRF is
+  UNEXPIRED corrupt ARRAY state with valid CSRF can be destroyed; invalid/missing CSRF is
   rejected without destruction; retired cookies cannot resurrect it. Expiry regeneration
   precedes CSRF and can clear expired credentials, so successful logout is NOT promised
   for expired credentials. Lookalike paths and wrong methods remain guarded.
 - **M1:** non-array superglobals map to fixed `invalid_state` before bootstrap
-  `array_key_exists` and store `array_keys`/`validateBeforeExpiry()`. Evidence uses direct
-  real store validation and the actual composed closure. **No native-file/full-kernel
-  non-array route was established**, no production fault hook was added, and no such
-  end-to-end claim is made.
+  `array_key_exists` and store `array_keys`/`validateBeforeExpiry()`. In the composed
+  bootstrap closure the guard now precedes the exact `POST /logout` return, so scalar/
+  integer/object values are rejected on exact logout AND ordinary GET; only array-valued
+  working-state validation is bypassed for logout. Evidence uses direct real store validation
+  and the actual composed closure. **No native-file/full-kernel non-array route was
+  established**, no production fault hook was added, and no such end-to-end claim is made.
 - **M2:** public store results contain restored InputSnapshot and fixed metadata only,
   not raw `snapshot_json`. Private CAS/storage retains canonical bytes; the harness uses
   private native/test-boundary comparisons and boolean exclusion evidence, never raw JSON
@@ -954,3 +969,24 @@ preserved and are not substituted for final RED evidence.
   residual/month-6 deltas **0/0**. These are regression checks only; no engine or fixture
   source changed. A final commit-time full run and post-commit focused/fixture repeats
   are preserved in the gitignored evidence and final return.
+
+### Slice 17/18 exact-logout closure verification
+
+- `/tmp/openwealth-task8-redo-slice-17-red.txt`: **44 tests/631 assertions/1 failure/
+  0 errors, exit 1/stderr 0**. The actual-composed-closure test proved ordinary GET
+  rejection first, then failed for the intended reason: exact logout returned instead of
+  rejecting non-array state. This was not a setup error.
+- `/tmp/openwealth-task8-redo-slice-17-green.txt`: **44/643, exit 0/stderr 0** after moving
+  only the existing bootstrap `is_array($_SESSION)` guard before the exact-logout return.
+  `/tmp/openwealth-task8-redo-slice-17-session-boundary.txt`: **20/448, exit 0/stderr 0**.
+  `/tmp/openwealth-task8-redo-slice-17-full.txt`: **519/6304, exit 0/stderr 0**.
+- Scalar/integer/object probes now prove fixed `invalid_state`/`REJECTED` on exact logout
+  and GET. Existing surviving-unexpired valid-CSRF ARRAY-corrupt logout, invalid/missing
+  CSRF, retired-cookie, expiry, and lookalike controls remain green. The evidence is direct
+  real composed-guard evidence only; no native-file/full-kernel non-array route is claimed.
+- Slice 18 changes documentation only and has no fabricated RED. Its literal full-suite log
+  is `/tmp/openwealth-task8-redo-slice-18-full.txt`: **519/6304, exit 0/stderr 0**. The exact
+  documentation commit SHA and final exact-HEAD focused/fixture repeats are recorded in the
+  gitignored evidence and final return. M3 controller-phase mapping, whole Task 8/M2,
+  browser/wire/end-to-end calculation, independent acceptance, target-host evidence, and
+  push authorization remain unclaimed.
