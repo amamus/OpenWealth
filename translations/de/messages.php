@@ -47,4 +47,5 @@ return [
     'locale.de-DE' => 'Deutsch',
     'locale.en-GB' => 'Englisch',
     'validation.locale_invalid' => 'Bitte wählen Sie eine unterstützte Sprache.',
+    'validation.working_state_invalid' => 'Der zwischengespeicherte Arbeitsstand ist ungültig. Bitte versuchen Sie es erneut.',
 ];

@@ -14,6 +14,7 @@ use OpenWealth\Infrastructure\Session\SessionConfig;
 use OpenWealth\Infrastructure\Session\SessionOperationBudget;
 use OpenWealth\Infrastructure\Session\SessionOperationException;
 use OpenWealth\Infrastructure\Session\SessionRollback;
+use OpenWealth\Infrastructure\Session\WorkingStateException;
 
 /**
  * Admitted pre-session boundary (M2 Task 1 fix rounds 3–5 / ADR-0013–0015).
@@ -43,6 +44,7 @@ use OpenWealth\Infrastructure\Session\SessionRollback;
 final class SessionBoundaryMiddleware
 {
     private readonly SessionRollback $rollback;
+    private readonly ?\Closure $preExpiryGuard;
 
     public function __construct(
         private readonly SessionConfig $config,
@@ -51,8 +53,10 @@ final class SessionBoundaryMiddleware
         private readonly CsrfTokenProvider $csrfTokens,
         private readonly ?Translator $translator = null,
         ?SessionRollback $rollback = null,
+        ?callable $preExpiryGuard = null,
     ) {
         $this->rollback = $rollback ?? new SessionRollback();
+        $this->preExpiryGuard = $preExpiryGuard === null ? null : \Closure::fromCallable($preExpiryGuard);
     }
 
     public function handle(Request $request, callable $next): Response
@@ -181,6 +185,19 @@ final class SessionBoundaryMiddleware
                 );
             }
             return $this->saturated($primaryReason, $telemetry, $releaseReason, $releaseReasons);
+        }
+
+        // Working-state validation is read-only and runs BEFORE expiry can
+        // update Task 1 activity. Rejection is not COMPLETE and never reaches
+        // CSRF scope or the controller; no rollback mutation is attempted.
+        if ($this->preExpiryGuard !== null) {
+            try {
+                ($this->preExpiryGuard)($request);
+            } catch (WorkingStateException $error) {
+                return ErrorResponse::localized(422, 'validation.working_state_invalid', $this->translator)
+                    ->withHeader('X-Working-State-Reason', $error->reason())
+                    ->withHeader('X-Working-State-Outcome', $error->outcome());
+            }
         }
 
         // Expiry is intentionally after checked release and before CSRF scope.

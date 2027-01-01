@@ -38,6 +38,10 @@ final class WorkingStateHarnessProtocolTest extends TestCase
         $this->assertSame($result, WorkingStateHarnessProtocol::decode(
             WorkingStateHarnessProtocol::encode($result)
         ));
+        $extended = $this->validResult();
+        $this->assertSame($extended, WorkingStateHarnessProtocol::decode(
+            WorkingStateHarnessProtocol::encode($extended)
+        ));
         $this->assertSame($event, WorkingStateHarnessProtocol::decode(
             WorkingStateHarnessProtocol::encode($event)
         ));
@@ -138,6 +142,10 @@ final class WorkingStateHarnessProtocolTest extends TestCase
                 'mode' => 'expert',
                 'snapshotPresent' => false,
                 'sessionFileCount' => 1,
+                'retiredSessionFileCount' => 0,
+                'admissionCount' => 2,
+                'storeCalls' => 1,
+                'httpError' => 'validation.working_state_invalid',
                 'backupCount' => 0,
                 'spyCalls' => 0,
                 'closeCalls' => 1,

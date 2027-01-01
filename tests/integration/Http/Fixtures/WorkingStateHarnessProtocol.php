@@ -33,6 +33,7 @@ final class WorkingStateHarnessProtocol
         'http.invalid_json', 'http.json_depth_exceeded',
         'session.post_start_failed', 'session.cleanup_saturated',
         'workload.rate_exceeded', 'validation.locale_invalid',
+        'validation.working_state_invalid',
     ];
 
     /** result keys are optional; every present key must have exactly this type. */
@@ -54,6 +55,9 @@ final class WorkingStateHarnessProtocol
         'provenancePreserved' => 'bool',
         'unknownPreserved' => 'bool',
         'sessionFileCount' => 'count',
+        'retiredSessionFileCount' => 'count',
+        'admissionCount' => 'count',
+        'storeCalls' => 'count',
         'outsideCanaryHits' => 'count',
         'canaryInsideStoreCount' => 'count',
         'backupCount' => 'count',

@@ -154,6 +154,23 @@ final class WorkingStateStore
         }
     }
 
+    /**
+     * Read-only validation for the Task 1 boundary after native start but
+     * BEFORE expiry/activity mutation and before CSRF request scope. Every
+     * present snapshot still undergoes the full bounded canonical read.
+     *
+     * @internal Called only by the composed pre-expiry boundary guard.
+     */
+    public function validateBeforeExpiry(): void
+    {
+        // Task 1 stamps a genuinely fresh session inside enforceExpiry().
+        // Empty means no keys to reject; every nonempty state is fully read.
+        if ($_SESSION === []) {
+            return;
+        }
+        $this->currentState();
+    }
+
     private function assertAdmitted(Request $request): void
     {
         try {

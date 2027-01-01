@@ -47,4 +47,5 @@ return [
     'locale.de-DE' => 'German',
     'locale.en-GB' => 'English',
     'validation.locale_invalid' => 'Please choose a supported language.',
+    'validation.working_state_invalid' => 'The saved working state is invalid. Please try again.',
 ];

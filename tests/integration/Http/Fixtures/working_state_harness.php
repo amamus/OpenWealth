@@ -77,6 +77,14 @@ function working_state_inject(array $job, array &$session): void
         }
         $session['working_state'][$inject['nested_key']] = $inject['nested_value'] ?? null;
     }
+    foreach (['created_at', 'last_activity'] as $timestamp) {
+        if (array_key_exists($timestamp, $inject)) {
+            if (!is_int($inject[$timestamp])) {
+                throw new \InvalidArgumentException('Invalid private timestamp injection');
+            }
+            $session[$timestamp] = $inject[$timestamp];
+        }
+    }
 }
 
 function working_state_float_types_match(mixed $expected, mixed $actual): bool
@@ -253,8 +261,10 @@ try {
     $beforeSession = null;
     $afterSession = null;
     $storeShared = false;
+    $storeCalls = 0;
 
-    $invoke = static function (callable $operation) use (&$domainResult, &$domainError, &$beforeSession, &$afterSession): Response {
+    $invoke = static function (callable $operation) use (&$domainResult, &$domainError, &$beforeSession, &$afterSession, &$storeCalls): Response {
+        $storeCalls++;
         $beforeSession = $_SESSION;
         try {
             $domainResult = $operation();
@@ -305,6 +315,11 @@ try {
             $router->add($method, '/working-state/write', $write, RouteWorkload::nonCalculation());
         }
 
+        $router->add('POST', '/working-state/seed', static function (Request $request) use ($job): Response {
+            working_state_inject($job, $_SESSION);
+            return new Response(200);
+        }, RouteWorkload::nonCalculation());
+
         $router->add('POST', '/working-state/locale', static function (Request $request) use ($store, $invoke, $job): Response {
             working_state_inject($job, $_SESSION);
             $body = $request->body();
@@ -346,6 +361,7 @@ try {
         'commit' => is_array($state) && isset($state['commit']) ? $state['commit'] : 'NOT_ATTEMPTED',
         'snapshotPresent' => $snapshot !== null || (is_string($snapshotJson) && $snapshotJson !== ''),
         'storeShared' => $storeShared,
+        'storeCalls' => $storeCalls,
         'spyCalls' => 0,
         'closeCalls' => $close->calls,
         'sessionActive' => session_status() === PHP_SESSION_ACTIVE,
@@ -365,6 +381,16 @@ try {
         $result['provenancePreserved'] = working_state_provenance_match($expectedSnapshot, $actualSnapshot);
         $result['unknownPreserved'] = working_state_unknown_match($expectedSnapshot, $actualSnapshot);
     }
+    $forbiddenJson = $requestJob['forbidden_json'] ?? null;
+    $forbiddenSnapshot = $requestJob['forbidden_snapshot'] ?? null;
+    if (is_string($forbiddenJson)) {
+        $result['crossClientIsolated'] = $snapshotJson !== $forbiddenJson
+            && ($result['canonicalMatch'] ?? false);
+        if (is_array($forbiddenSnapshot) && $snapshot !== null) {
+            $result['crossClientIsolated'] = $result['crossClientIsolated']
+                && $snapshot->toArray() !== $forbiddenSnapshot;
+        }
+    }
     if (array_key_exists('expected_revision_after', $requestJob)) {
         $result['revisionPreserved'] = $revision === $requestJob['expected_revision_after'];
     }
@@ -377,6 +403,9 @@ try {
         $result['csrfPreserved'] = ($beforeSession['csrf_token'] ?? null) === ($afterSession['csrf_token'] ?? null);
     } elseif (is_string($requestJob['csrf_token'] ?? null)) {
         $result['csrfPreserved'] = ($_SESSION['csrf_token'] ?? null) === $requestJob['csrf_token'];
+    }
+    if (array_key_exists('expected_last_activity', $requestJob)) {
+        $result['timestampsPreserved'] = ($_SESSION['last_activity'] ?? null) === $requestJob['expected_last_activity'];
     }
 
     try {
@@ -404,6 +433,33 @@ try {
         $result += working_state_canary_scan($job['scan']);
     }
 
+    $presentedId = is_string($requestJob['session_id'] ?? null) ? $requestJob['session_id'] : null;
+    if ($presentedId !== null && $presentedId !== '') {
+        $actualId = session_id();
+        $hasNativeId = $actualId !== '';
+        $accepted = $hasNativeId && hash_equals($presentedId, $actualId);
+        $regenerated = $hasNativeId && !$accepted;
+        $retiredFiles = is_file($config['session']['storage_path'] . '/sess_' . $presentedId) ? 1 : 0;
+        $result['presentedIdAccepted'] = $accepted;
+        $result['idRegenerated'] = $regenerated;
+        $result['retiredSessionFileCount'] = $retiredFiles;
+        $result['retiredCookieRejected'] = $regenerated && $revision === 0
+            && !($result['snapshotPresent'] ?? false) && $retiredFiles === 0;
+        if (($requestJob['path'] ?? null) === '/logout') {
+            $result['logoutCleanup'] = $retiredFiles === 0 && $_SESSION === [];
+        }
+    }
+    $admissionCount = 0;
+    $admissionFile = $config['workload']['storage_path'] . '/global.count';
+    if (is_file($admissionFile)) {
+        $admissionData = json_decode((string)file_get_contents($admissionFile), true);
+        if (!is_array($admissionData) || !is_int($admissionData['count'] ?? null)) {
+            throw new \RuntimeException('Private admission count is invalid');
+        }
+        $admissionCount = $admissionData['count'];
+    }
+    $result['admissionCount'] = $admissionCount;
+
     $decodedBody = json_decode($response->body(), true);
     if (is_array($decodedBody) && is_string($decodedBody['error']['code'] ?? null)) {
         $code = $decodedBody['error']['code'];
@@ -411,21 +467,30 @@ try {
             'csrf.token_missing', 'csrf.token_invalid', 'http.body_too_large',
             'http.invalid_json', 'http.json_depth_exceeded', 'session.post_start_failed',
             'session.cleanup_saturated', 'workload.rate_exceeded', 'validation.locale_invalid',
+            'validation.working_state_invalid',
         ], true)) {
             $result['httpError'] = $code;
         }
     }
 
+    $boundaryReason = $response->headers()['X-Working-State-Reason'] ?? null;
+    $boundaryOutcome = $response->headers()['X-Working-State-Outcome'] ?? 'REJECTED';
+    $hasBoundaryError = is_string($boundaryReason) && is_string($boundaryOutcome);
+    if ($domainError instanceof WorkingStateException) {
+        $result['reason'] = $domainError->reason();
+    } elseif ($hasBoundaryError) {
+        $result['reason'] = $boundaryReason;
+    }
     $message = [
         'protocol' => WorkingStateHarnessProtocol::PROTOCOL,
         'type' => 'result',
-        'status' => $domainError instanceof WorkingStateException || $response->status() >= 500 ? 'ERROR' : 'OK',
+        'status' => $domainError instanceof WorkingStateException || $hasBoundaryError || $response->status() >= 500 ? 'ERROR' : 'OK',
         'result' => $result,
     ];
     if ($domainError instanceof WorkingStateException) {
         $message['error'] = ['category' => $domainError->reason(), 'outcome' => $domainError->outcome()];
-        $result['reason'] = $domainError->reason();
-        $message['result'] = $result;
+    } elseif ($hasBoundaryError) {
+        $message['error'] = ['category' => $boundaryReason, 'outcome' => $boundaryOutcome];
     } elseif ($response->status() >= 500) {
         $message['error'] = ['category' => 'harness_error', 'outcome' => 'UNKNOWN'];
     }

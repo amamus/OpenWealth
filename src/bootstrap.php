@@ -405,6 +405,16 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         $locales,
         $sessionClose
     );
+    $workingStateBoundaryGuard = static function (Request $request) use ($workingStateStore): void {
+        // The storage increment opts in its explicit /working-state/ surface
+        // and every request resuming a working_state. Legacy Task 1 routes
+        // without that state keep their existing compatibility behavior.
+        if (str_starts_with($request->path(), '/working-state/')
+            || array_key_exists('working_state', $_SESSION)
+        ) {
+            $workingStateStore->validateBeforeExpiry();
+        }
+    };
     // Fix rounds 3–5 (ADR-0013–0015): the pre-session boundary runs INSIDE
     // the pipeline after admission. It starts the session while holding the
     // coordination lock, checks release, completes expiry, then enters the
@@ -414,7 +424,9 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         new SessionCleanup($sessionConfig),
         $sessionMiddleware,
         $csrfTokens,
-        $translator
+        $translator,
+        null,
+        $workingStateBoundaryGuard
     );
 
     $renderPage = static function (string $template, array $vars): string {

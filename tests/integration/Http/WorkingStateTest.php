@@ -445,6 +445,327 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testStrictCookieParametersPrivateStoreAndFixationResistance(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $fixation = bin2hex(random_bytes(16));
+            $jar = ['session_id' => $fixation, 'csrf_token' => null];
+            $out = $this->request($env, $jar, 'GET', '/csrf-form');
+            $this->assertSame(200, $out['httpStatus'] ?? null);
+            $this->assertTrue($out['cookieSecure'] ?? false, 'Secure cookie flag');
+            $this->assertTrue($out['cookieHttpOnly'] ?? false, 'HttpOnly cookie flag');
+            $this->assertTrue($out['cookieSameSiteStrict'] ?? false, 'SameSite=Strict cookie flag');
+            $this->assertTrue($out['strictCookieOnly'] ?? false, 'strict cookie-only native mode');
+            $this->assertTrue($out['privateStore'] ?? false, 'private 0700 store outside public/');
+            $this->assertFalse($out['presentedIdAccepted'] ?? true, 'unknown presented id must not be adopted');
+            $this->assertTrue($out['idRegenerated'] ?? false, 'fixation attempt must regenerate id');
+            $this->assertTrue($jar['session_id'] !== $fixation, 'native id must differ from the fixation value');
+            $this->assertSame(1, $out['sessionFileCount'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testAdmissionRejectionPrecedesSessionAndStoreSideEffects(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $env['config']['workload']['client_limit'] = 1;
+            $env['config']['workload']['window_seconds'] = 3600;
+            $jar = [];
+            $json = (new JsonSnapshotCodec())->encode(CanonicalSnapshotFixtures::validData());
+            $first = $this->request($env, $jar, 'GET', '/csrf-form');
+            $this->assertSame(200, $first['httpStatus'] ?? null);
+            $out = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => $json, 'mode' => 'quick',
+                'expected_revision' => 0, 'client_sequence' => 1,
+            ]);
+            $this->assertSame(429, $out['httpStatus'] ?? null);
+            $this->assertSame('workload.rate_exceeded', $out['httpError'] ?? null);
+            $this->assertSame(0, $out['storeCalls'] ?? null, 'admission rejection must precede the store controller');
+            $this->assertSame(0, $out['closeCalls'] ?? null);
+            $this->assertFalse($out['sessionActive'] ?? true, 'rejected request must not start a native session');
+            $this->assertSame(1, $out['sessionFileCount'] ?? null, 'only the first admitted request may have a file');
+            $this->assertSame(1, $out['admissionCount'] ?? null, 'only the allowed consume increments; denial consumes no budget');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCsrfRejectionPreservesWorkingStateAndToken(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = $this->establishSnapshot($env, $jar, $data);
+            $validToken = $jar['csrf_token'];
+            $out = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => null, 'mode' => 'expert',
+                'expected_revision' => 1, 'client_sequence' => 2,
+            ], ['csrf_token' => str_repeat('0', 64)]);
+            $this->assertSame(403, $out['httpStatus'] ?? null);
+            $this->assertSame('csrf.token_invalid', $out['httpError'] ?? null);
+            $this->assertSame(0, $out['storeCalls'] ?? null, 'CSRF rejection must precede the store controller');
+            $this->assertSame(0, $out['closeCalls'] ?? null);
+            $this->assertSame(1, $out['revision'] ?? null);
+            $this->assertTrue($jar['csrf_token'] === $validToken, 'rejected request must not rotate the token');
+
+            $read = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 3,
+            ], ['expected_snapshot' => $data, 'expected_json' => $json]);
+            $this->assertSame(1, $read['revision'] ?? null);
+            $this->assertSame('quick', $read['mode'] ?? null);
+            $this->assertTrue($read['canonicalMatch'] ?? false, 'CSRF rejection must not mutate snapshot bytes');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCrossClientIsolation(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jarA = [];
+            $jarB = [];
+            $dataA = CanonicalSnapshotFixtures::validData();
+            $dataA['properties'][0]['label'] = 'client-A';
+            $dataB = CanonicalSnapshotFixtures::validData();
+            $dataB['properties'][0]['label'] = 'client-B';
+            $jsonA = $this->establishSnapshot($env, $jarA, $dataA, 'quick');
+            $jsonB = $this->establishSnapshot($env, $jarB, $dataB, 'expert');
+
+            $readA = $this->request($env, $jarA, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], [
+                'expected_snapshot' => $dataA, 'expected_json' => $jsonA,
+                'forbidden_snapshot' => $dataB, 'forbidden_json' => $jsonB,
+            ]);
+            $this->assertTrue($readA['canonicalMatch'] ?? false);
+            $this->assertTrue($readA['crossClientIsolated'] ?? false, 'client A must not contain client B state');
+            $this->assertSame('quick', $readA['mode'] ?? null);
+            $this->assertSame(2, $readA['sessionFileCount'] ?? null);
+
+            $readB = $this->request($env, $jarB, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], [
+                'expected_snapshot' => $dataB, 'expected_json' => $jsonB,
+                'forbidden_snapshot' => $dataA, 'forbidden_json' => $jsonA,
+            ]);
+            $this->assertTrue($readB['canonicalMatch'] ?? false);
+            $this->assertTrue($readB['crossClientIsolated'] ?? false, 'client B must not contain client A state');
+            $this->assertSame('expert', $readB['mode'] ?? null);
+            $this->assertSame(2, $readB['sessionFileCount'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testIdleExpiryAndInsideWindowControl(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = $this->establishSnapshot($env, $jar, $data);
+            $age = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => null, 'mode' => null,
+                'expected_revision' => 1, 'client_sequence' => 2,
+            ], ['inject' => ['last_activity' => time() - 1800]]);
+            $this->assertSame(1, $age['revision'] ?? null, 'age setup is a no-op revision');
+            $expired = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 3,
+            ]);
+            $this->assertSame(0, $expired['revision'] ?? null, 'inclusive idle expiry clears working state');
+            $this->assertFalse($expired['snapshotPresent'] ?? true);
+            $this->assertTrue($expired['idRegenerated'] ?? false);
+            $this->assertFalse($expired['presentedIdAccepted'] ?? true);
+            $this->assertSame(0, $expired['retiredSessionFileCount'] ?? null);
+            $this->assertTrue($expired['retiredCookieRejected'] ?? false);
+
+            $controlEnv = $this->environment();
+            $controlJar = [];
+            $controlJson = $this->establishSnapshot($controlEnv, $controlJar, $data);
+            $this->request($controlEnv, $controlJar, 'POST', '/working-state/write', [
+                'snapshot_json' => null, 'mode' => null,
+                'expected_revision' => 1, 'client_sequence' => 2,
+            ], ['inject' => ['last_activity' => time() - 1740]]);
+            $inside = $this->request($controlEnv, $controlJar, 'GET', '/working-state/read', [
+                'client_sequence' => 3,
+            ], ['expected_snapshot' => $data, 'expected_json' => $controlJson]);
+            $this->assertSame(1, $inside['revision'] ?? null, 'inside idle window preserves state');
+            $this->assertFalse($inside['idRegenerated'] ?? true);
+            $this->assertTrue($inside['presentedIdAccepted'] ?? false);
+            $this->assertTrue($inside['canonicalMatch'] ?? false);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testAbsoluteExpiryWithFreshIdleActivity(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $now = time();
+            $age = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => null, 'mode' => null,
+                'expected_revision' => 1, 'client_sequence' => 2,
+            ], ['inject' => ['created_at' => $now - 28800, 'last_activity' => $now]]);
+            $this->assertSame(1, $age['revision'] ?? null);
+            $expired = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 3,
+            ]);
+            $this->assertSame(0, $expired['revision'] ?? null, 'absolute expiry applies even with fresh idle activity');
+            $this->assertFalse($expired['snapshotPresent'] ?? true);
+            $this->assertTrue($expired['idRegenerated'] ?? false);
+            $this->assertSame(0, $expired['retiredSessionFileCount'] ?? null);
+            $this->assertTrue($expired['retiredCookieRejected'] ?? false);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testLogoutCleanupAndRetiredCookieNonResurrection(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $retiredId = $jar['session_id'];
+            $logout = $this->request($env, $jar, 'POST', '/logout');
+            $this->assertSame(200, $logout['httpStatus'] ?? null);
+            $this->assertTrue($logout['logoutCleanup'] ?? false, 'logout must destroy server-side state');
+            $this->assertSame(0, $logout['sessionFileCount'] ?? null);
+            $this->assertSame(0, $logout['retiredSessionFileCount'] ?? null);
+            $this->assertSame(0, $logout['revision'] ?? null);
+            $this->assertFalse($logout['snapshotPresent'] ?? true);
+
+            $retired = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], ['session_id' => $retiredId, 'csrf_token' => null]);
+            $this->assertSame(0, $retired['revision'] ?? null, 'retired cookie must not resurrect working state');
+            $this->assertFalse($retired['snapshotPresent'] ?? true);
+            $this->assertTrue($retired['idRegenerated'] ?? false);
+            $this->assertFalse($retired['presentedIdAccepted'] ?? true);
+            $this->assertSame(0, $retired['retiredSessionFileCount'] ?? null, 'retired file must remain absent');
+            $this->assertTrue($retired['retiredCookieRejected'] ?? false);
+            $this->assertSame(1, $retired['sessionFileCount'] ?? null, 'only the fresh replacement session may exist');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCanaryScansReportNoOutsideCopyAndNoBackups(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $canary = bin2hex(random_bytes(8));
+            $data = CanonicalSnapshotFixtures::validData();
+            $data['properties'][0]['label'] = $canary;
+            $this->assertTrue($this->validator()->validate($data)->isValid(), 'canary fixture must remain valid');
+            $json = (new JsonSnapshotCodec())->encode($data);
+            $this->request($env, $jar, 'GET', '/csrf-form');
+            $write = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => $json, 'mode' => 'quick',
+                'expected_revision' => 0, 'client_sequence' => 1,
+            ], [
+                'expected_snapshot' => $data, 'expected_json' => $json,
+                'canary_value' => $canary,
+            ]);
+            $this->assertSame(0, $write['outsideCanaryHits'] ?? null, 'no canary copy outside the agreed store');
+            $this->assertSame(1, $write['canaryInsideStoreCount'] ?? null, 'only the native session file contains the canary');
+            $this->assertSame(0, $write['backupCount'] ?? null, 'no backup copy');
+            $this->assertSame(0, $write['publicFileCount'] ?? null, 'no public copy');
+            $this->assertSame(1, $write['sessionFileCount'] ?? null);
+
+            $read = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], [
+                'expected_snapshot' => $data, 'expected_json' => $json,
+                'canary_value' => $canary,
+            ]);
+            $this->assertSame(0, $read['outsideCanaryHits'] ?? null, 'read must not create an outside copy');
+            $this->assertSame(1, $read['canaryInsideStoreCount'] ?? null);
+            $this->assertSame(0, $read['backupCount'] ?? null);
+            $this->assertSame(0, $read['publicFileCount'] ?? null);
+            $this->assertSame(1, $read['sessionFileCount'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testPreExistingUnknownTopLevelKeyIsRejectedBeforeExpiryMutation(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $seededActivity = time() - 60;
+            $seed = $this->request($env, $jar, 'POST', '/working-state/seed', [], [
+                'inject' => [
+                    'top_level_key' => 'genuine_unknown_top',
+                    'top_level_value' => 'private-canary',
+                    'last_activity' => $seededActivity,
+                ],
+            ]);
+            $this->assertSame(200, $seed['httpStatus'] ?? null);
+
+            $out = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], ['expected_last_activity' => $seededActivity]);
+            $this->assertSame('invalid_state', $out['_category'] ?? null);
+            $this->assertSame(422, $out['httpStatus'] ?? null);
+            $this->assertTrue($out['timestampsPreserved'] ?? false, 'rejection must precede Task 1 activity mutation');
+            $this->assertSame(0, $out['storeCalls'] ?? null, 'pre-expiry guard must reject before the controller');
+            $this->assertSame(1, $out['revision'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testPreExistingUnknownNestedKeyIsRejectedBeforeExpiryMutation(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $this->establishSnapshot($env, $jar, CanonicalSnapshotFixtures::validData());
+            $seededActivity = time() - 60;
+            $seed = $this->request($env, $jar, 'POST', '/working-state/seed', [], [
+                'inject' => [
+                    'nested_key' => 'genuine_unknown_nested',
+                    'nested_value' => 'private-canary',
+                    'last_activity' => $seededActivity,
+                ],
+            ]);
+            $this->assertSame(200, $seed['httpStatus'] ?? null);
+
+            $out = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], ['expected_last_activity' => $seededActivity]);
+            $this->assertSame('invalid_state', $out['_category'] ?? null);
+            $this->assertSame(422, $out['httpStatus'] ?? null);
+            $this->assertTrue($out['timestampsPreserved'] ?? false, 'nested rejection must precede activity mutation');
+            $this->assertSame(0, $out['storeCalls'] ?? null, 'pre-expiry guard must reject before the controller');
+            $this->assertSame(1, $out['revision'] ?? null);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     private function assertStoreApi(): void
     {
         $this->assertTrue(class_exists(WorkingStateStore::class), 'WorkingStateStore is missing');
@@ -530,6 +851,25 @@ final class WorkingStateTest extends TestCase
             $data['portfolios'][] = $portfolio;
         }
         return $data;
+    }
+
+    /**
+     * @param array<string, mixed> $env
+     * @param array<string, mixed> $jar
+     * @param array<string, mixed> $data
+     */
+    private function establishSnapshot(array $env, array &$jar, array $data, string $mode = 'quick'): string
+    {
+        $json = (new JsonSnapshotCodec())->encode($data);
+        $this->request($env, $jar, 'GET', '/csrf-form');
+        $out = $this->request($env, $jar, 'POST', '/working-state/write', [
+            'snapshot_json' => $json,
+            'mode' => $mode,
+            'expected_revision' => 0,
+            'client_sequence' => 1,
+        ]);
+        $this->assertSame(1, $out['revision'] ?? null, 'isolated setup must commit revision 1');
+        return $json;
     }
 
     private function validator(): InputSnapshotValidator
