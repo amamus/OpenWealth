@@ -1,10 +1,10 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01T14:50:13.413Z (UTC), Task 4 local slices 4A/4B verified at 348 tests/4891 assertions; engine `0.2.0` candidate documented
+- **Updated:** 2027-01-01T14:52:19.075Z (UTC), Task 4 local slices 4A–4C verified at 363 tests/4956 assertions; engine `0.2.0` candidate documented
 - **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main was re-verified before this Task 2 documentation update and did not change.
 - **M2 branch:** the pre-publication live check recorded `feat/milestone-2-initial-usable-application` at Task 1 documentation HEAD `2814f30765fe3941b01196fa45751f5412166d6d`. Task 2 candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was local at review time and received **ACCEPT TASK 2 CANDIDATE — 0 Critical, 0 Important, 0 new Minor** from independent reviewer turn 2; all three turn-1 Important findings were closed and Task 4 handoff was approved. Candidate suite: **251 tests/4496 assertions, exit 0**. Publication remains exact-HEAD evidence/review gated.
 - **Task state:** Task 1 and Task 2 candidate acceptances and the Task 4 handoff are feature-branch-only; Tasks 4 onward and M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain deferred. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
-- **Task 4 local progress:** slices 4A/4B now have canonical household/property inputs and acquisition derivation. The actual working-tree full suite passed **348 tests/4891 assertions, exit 0, stderr 0**; the Property directory passed **41/189**, and independent fixture derivation exited 0. Engine `0.2.0` is a local candidate for the new derivation, not a published release. Portfolios, MortgageCapacity, InputSnapshot/aggregate field-code validation, final clean-archive Task 4 verification, independent review, and publication remain outstanding.
+- **Task 4 local progress:** slices 4A–4C now have canonical household/property/investment inputs and acquisition derivation. The actual working-tree full suite passed **363 tests/4956 assertions, exit 0, stderr 0**; the Property directory passed **41/189**, Investment passed **15/65**, and independent fixture derivation exited 0. Engine `0.2.0` is a local candidate for the new derivation, not a published release. MortgageCapacity, InputSnapshot/aggregate field-code validation, final clean-archive Task 4 verification, independent review, and publication remain outstanding.
 
 M1 delivered monthly financial primitives. The §72 integrated household simulation
 is confirmed for M2 under D-M2.1. The master design remains a draft; this decision
@@ -94,8 +94,8 @@ target-host verification.
 
 ## Next action
 
-M2 Task 4 continues locally with slice 4C (portfolios/contributions/withdrawals), then
-4D MortgageCapacity and 4E InputSnapshot/aggregate validation. Continue M2 only in the
+M2 Task 4 continues locally with slice 4D MortgageCapacity, then 4E
+InputSnapshot/aggregate validation. Continue M2 only in the
 reviewed dependency order `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`, with strict TDD, one
 focused target per invocation, full regression, and independent task reviews. Publish
 only exact HEADs with independent acceptance and current live-ref/clean-archive evidence;
