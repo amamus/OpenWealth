@@ -63,9 +63,14 @@ final class WorkloadLimitMiddleware
         $this->maxScenarios = self::positiveInt($workload['max_scenarios'] ?? 20, 'workload.max_scenarios');
         $this->maxTotalUnits = self::positiveInt($workload['max_total_units'] ?? 1000000, 'workload.max_total_units');
 
+        // Keyed pseudonymity requires a high-entropy secret: short keys
+        // (including the previously committed public development key) are
+        // refused (review round 1, Important 3). Resolution and the
+        // production fail-closed rule live in the bootstrap
+        // (resolveWorkloadHashKey); this constructor enforces the floor.
         $hashKey = $workload['client_hash_key'] ?? '';
-        if (!is_string($hashKey) || $hashKey === '') {
-            throw new \InvalidArgumentException('workload.client_hash_key must be a non-empty string');
+        if (!is_string($hashKey) || strlen($hashKey) < 32) {
+            throw new \InvalidArgumentException('workload.client_hash_key must be a high-entropy string of at least 32 characters');
         }
         $this->clientHashKey = $hashKey;
 

@@ -21,6 +21,26 @@ use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
 use OpenWealth\Infrastructure\Session\SessionConfig;
 
 /**
+ * Clearly labeled NON-PRODUCTION key for workload client hashing. It may be
+ * selected ONLY by an explicit development configuration
+ * (app.environment === 'development') when no override exists — never
+ * silently in production (review round 1, Important 3).
+ */
+const DEV_WORKLOAD_HASH_KEY = 'DEV-ONLY-NOT-FOR-PRODUCTION-openwealth-workload-hmac-key';
+
+/**
+ * Known-public key material that must never be used outside explicit
+ * development, even when explicitly configured: the labeled development key
+ * above and the previously committed public fallback key (review round 1,
+ * Important 3 — the committed key must never be selected, silently or
+ * otherwise, in production).
+ */
+const REFUSED_PUBLIC_HASH_KEYS = [
+    'DEV-ONLY-NOT-FOR-PRODUCTION-openwealth-workload-hmac-key',
+    'openwealth-dev-only-workload-hash-key',
+];
+
+/**
  * Composition root (M2 Task 1). Order: config/autoload → bounded raw-body
  * read → session initialisation → security headers → request limits (owns
  * JSON decoding at the configured depth) → workload admission → router with
@@ -127,6 +147,126 @@ function config(string $projectRoot): array
 }
 
 /**
+ * Strict positive-integer read: an ABSENT key falls back to the documented
+ * default, but a present-but-wrong-typed or non-positive value fails closed
+ * with InvalidArgumentException instead of being silently substituted
+ * (review round 1, Important 4).
+ *
+ * @param array<string, mixed> $section
+ */
+function strictPositiveInt(array $section, string $key, int $default, string $prefix): int
+{
+    if (!array_key_exists($key, $section)) {
+        return $default;
+    }
+    $value = $section[$key];
+    if (!is_int($value) || $value <= 0) {
+        throw new \InvalidArgumentException("{$prefix}.{$key} must be a positive integer");
+    }
+    return $value;
+}
+
+/**
+ * Build the workload counter store with strict configuration reads. The
+ * storage directory must be private (exactly 0700, runtime-user-owned,
+ * symlink-safe) and outside the public web root (review round 1,
+ * Important 4).
+ *
+ * @param array<string, mixed> $config full application config (uses 'workload')
+ */
+function buildWorkloadCounterStore(array $config, string $projectRoot): WorkloadCounterStore
+{
+    $workload = $config['workload'] ?? [];
+    if (!is_array($workload)) {
+        throw new \InvalidArgumentException('workload config section must be an array');
+    }
+
+    $storagePath = $workload['storage_path'] ?? $projectRoot . '/storage/workload';
+    if (!is_string($storagePath) || trim($storagePath) === '') {
+        throw new \InvalidArgumentException('workload.storage_path must be a non-empty string');
+    }
+    $storagePath = trim($storagePath);
+    if (!str_starts_with($storagePath, '/') && preg_match('/^[A-Za-z]:[\\\\\\\\\\/]/', $storagePath) !== 1) {
+        // Relative paths resolve against the project root, never against the
+        // public web root or the current working directory.
+        $storagePath = rtrim($projectRoot, '/\\') . '/' . $storagePath;
+    }
+
+    return new WorkloadCounterStore(
+        $storagePath,
+        strictPositiveInt($workload, 'window_seconds', 60, 'workload'),
+        strictPositiveInt($workload, 'client_limit', 100, 'workload'),
+        strictPositiveInt($workload, 'global_limit', 1000, 'workload'),
+        strictPositiveInt($workload, 'max_client_buckets', 1000, 'workload'),
+        $projectRoot . '/public'
+    );
+}
+
+/**
+ * Resolve the HMAC key for workload client pseudonyms, fail-closed outside
+ * explicit development (review round 1, Important 3).
+ *
+ * Override sources, in priority order: the configured
+ * workload.client_hash_key, the OPENWEALTH_WORKLOAD_HASH_KEY environment
+ * variable, and the gitignored config/secrets.php (workload_hash_key).
+ *
+ * - environment 'development' (explicit only): the override, or the clearly
+ *   labeled DEV_WORKLOAD_HASH_KEY when no override exists.
+ * - any other environment (production default): a high-entropy override
+ *   (at least 32 characters) is REQUIRED; the labeled development key is
+ *   refused. Missing, empty, short or malformed configuration throws —
+ *   the committed public key is never silently selected.
+ *
+ * @param array<string, mixed> $config full application config
+ */
+function resolveWorkloadHashKey(array $config, string $projectRoot): string
+{
+    $app = $config['app'] ?? [];
+    if (!is_array($app)) {
+        throw new \InvalidArgumentException('app config section must be an array');
+    }
+    $environment = $app['environment'] ?? 'production';
+    if (!is_string($environment) || $environment === '') {
+        throw new \InvalidArgumentException('app.environment must be a non-empty string');
+    }
+
+    $workload = $config['workload'] ?? [];
+    if (!is_array($workload)) {
+        throw new \InvalidArgumentException('workload config section must be an array');
+    }
+    $configured = $workload['client_hash_key'] ?? null;
+    if ($configured !== null && (!is_string($configured) || $configured === '')) {
+        throw new \InvalidArgumentException('workload.client_hash_key must be a non-empty string when set');
+    }
+
+    $override = $configured;
+    if ($override === null) {
+        $env = getenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+        $override = is_string($env) && $env !== '' ? $env : null;
+    }
+    if ($override === null) {
+        $secretsFile = rtrim($projectRoot, '/\\') . '/config/secrets.php';
+        if (is_file($secretsFile)) {
+            $secrets = require $secretsFile;
+            $candidate = is_array($secrets) ? ($secrets['workload_hash_key'] ?? null) : null;
+            $override = is_string($candidate) && $candidate !== '' ? $candidate : null;
+        }
+    }
+
+    if ($environment === 'development') {
+        return $override ?? DEV_WORKLOAD_HASH_KEY;
+    }
+
+    if ($override === null || strlen($override) < 32 || in_array($override, REFUSED_PUBLIC_HASH_KEYS, true)) {
+        throw new \RuntimeException(
+            'workload.client_hash_key requires a high-entropy override (at least 32 characters, '
+            . 'not known-public key material) outside explicit development; failing closed'
+        );
+    }
+    return $override;
+}
+
+/**
  * Build the kernel. Initialises the native session first (fail closed on
  * unsafe configuration), then composes the pipeline. Task 1 default routes:
  * GET / (localized home) and POST /logout (destroys the session). All route
@@ -137,7 +277,11 @@ function config(string $projectRoot): array
  */
 function createKernel(array $config, string $projectRoot, ?callable $registerRoutes = null): Kernel
 {
+    // Validate EVERYTHING fail-closed before any side effect (session_start):
+    // session configuration, workload storage and the HMAC key.
     $sessionConfig = SessionConfig::fromArray($config, $projectRoot, $projectRoot . '/public');
+    $store = buildWorkloadCounterStore($config, $projectRoot);
+    $hashKey = resolveWorkloadHashKey($config, $projectRoot);
     $sessionConfig->apply();
 
     $app = is_array($config['app'] ?? null) ? $config['app'] : [];
@@ -181,20 +325,18 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         $registerRoutes($router, $translator);
     }
 
-    $workload = is_array($config['workload'] ?? null) ? $config['workload'] : [];
-    $store = new WorkloadCounterStore(
-        is_string($workload['storage_path'] ?? null) ? $workload['storage_path'] : $projectRoot . '/storage/workload',
-        is_int($workload['window_seconds'] ?? null) ? $workload['window_seconds'] : 60,
-        is_int($workload['client_limit'] ?? null) ? $workload['client_limit'] : 100,
-        is_int($workload['global_limit'] ?? null) ? $workload['global_limit'] : 1000,
-        is_int($workload['max_client_buckets'] ?? null) ? $workload['max_client_buckets'] : 1000
-    );
+    // Inject the resolved HMAC key into the config copy the middleware sees
+    // (the file config carries null; resolution happened above, fail-closed).
+    $workloadSection = is_array($config['workload'] ?? null) ? $config['workload'] : [];
+    $workloadSection['client_hash_key'] = $hashKey;
+    $kernelConfig = $config;
+    $kernelConfig['workload'] = $workloadSection;
 
     return new Kernel(
         $sessionMiddleware,
-        new SecurityHeadersMiddleware($config),
-        new RequestLimitMiddleware($config),
-        new WorkloadLimitMiddleware($config, $store),
+        new SecurityHeadersMiddleware($kernelConfig),
+        new RequestLimitMiddleware($kernelConfig),
+        new WorkloadLimitMiddleware($kernelConfig, $store),
         $router,
         new CsrfMiddleware(),
         new ErrorController($translator, 500, $errorTemplate)

@@ -14,6 +14,9 @@ require_once dirname(__DIR__, 3) . '/src/bootstrap.php';
  */
 final class BootstrapTest extends TestCase
 {
+    /** @var list<string> */
+    private array $tempDirs = [];
+
     public function testReadBoundedReadsAtMostMaxPlusOneBytes(): void
     {
         $stream = $this->memoryStream(str_repeat('a', 1_000_000));
@@ -95,6 +98,194 @@ final class BootstrapTest extends TestCase
         $this->assertSame(5, $merged['a'], 'scalar override replaces an array');
         $merged = \OpenWealth\mergeConfig(['a' => 5], ['a' => ['x' => 1]]);
         $this->assertSame(['x' => 1], $merged['a'], 'array override replaces a scalar');
+    }
+
+    public function testResolveWorkloadHashKeyFailsClosedOutsideDevelopment(): void
+    {
+        $previous = getenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+        putenv('OPENWEALTH_WORKLOAD_HASH_KEY'); // deterministic: no env override
+        try {
+            $projectRoot = $this->fakeProjectRoot();
+
+            // Production default with no override anywhere: fail closed.
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 'production'], 'workload' => ['client_hash_key' => null]], $projectRoot),
+                \RuntimeException::class
+            );
+            // Missing app section entirely still defaults to production: fail closed.
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey([], $projectRoot),
+                \RuntimeException::class
+            );
+            // A short override is not high-entropy: fail closed.
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => 'short']], $projectRoot),
+                \RuntimeException::class
+            );
+            // The committed public development key must never be selected in production.
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => \OpenWealth\DEV_WORKLOAD_HASH_KEY]], $projectRoot),
+                \RuntimeException::class
+            );
+            // The previously committed public fallback key is refused even
+            // when explicitly configured outside development.
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => 'openwealth-dev-only-workload-hash-key']], $projectRoot),
+                \RuntimeException::class
+            );
+            // A high-entropy override (>= 32 chars) is accepted.
+            $key = bin2hex(random_bytes(32));
+            $this->assertSame($key, \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => $key]], $projectRoot));
+
+            // Wrong-typed configuration fails closed with InvalidArgumentException.
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => 42]], $projectRoot),
+                \InvalidArgumentException::class
+            );
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 42]], $projectRoot),
+                \InvalidArgumentException::class
+            );
+        } finally {
+            putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+            if ($previous !== false) {
+                putenv('OPENWEALTH_WORKLOAD_HASH_KEY=' . $previous);
+            }
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testResolveWorkloadHashKeyHonoursDevelopmentAndOverrideSources(): void
+    {
+        $previous = getenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+        putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+        try {
+            $projectRoot = $this->fakeProjectRoot();
+
+            // Only an EXPLICIT development configuration may use the clearly
+            // labeled non-production key when no override exists.
+            $key = \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 'development'], 'workload' => ['client_hash_key' => null]], $projectRoot);
+            $this->assertSame(\OpenWealth\DEV_WORKLOAD_HASH_KEY, $key);
+            $this->assertTrue(str_contains($key, 'DEV-ONLY-NOT-FOR-PRODUCTION'), 'the development key must be clearly labeled');
+
+            // An explicit override wins in development too.
+            $override = 'dev-override-' . bin2hex(random_bytes(16));
+            $this->assertSame($override, \OpenWealth\resolveWorkloadHashKey(
+                ['app' => ['environment' => 'development'], 'workload' => ['client_hash_key' => $override]],
+                $projectRoot
+            ));
+
+            // The environment variable is honoured as an override source.
+            putenv('OPENWEALTH_WORKLOAD_HASH_KEY=' . $override);
+            $this->assertSame($override, \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 'production']], $projectRoot));
+            putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+
+            // The gitignored secrets file is honoured as an override source.
+            $secret = 'secrets-file-' . bin2hex(random_bytes(16));
+            file_put_contents(
+                $projectRoot . '/config/secrets.php',
+                '<?php return ["workload_hash_key" => ' . var_export($secret, true) . '];'
+            );
+            $this->assertSame($secret, \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 'production']], $projectRoot));
+        } finally {
+            putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
+            if ($previous !== false) {
+                putenv('OPENWEALTH_WORKLOAD_HASH_KEY=' . $previous);
+            }
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testBuildWorkloadCounterStoreValidatesStrictly(): void
+    {
+        try {
+            $projectRoot = $this->fakeProjectRoot();
+            $storage = $projectRoot . '/storage/workload';
+            mkdir($storage, 0700, true);
+
+            // Absent keys fall back to the documented defaults; a valid
+            // private store outside public/ is accepted.
+            $store = \OpenWealth\buildWorkloadCounterStore(['workload' => ['storage_path' => $storage]], $projectRoot);
+            $this->assertTrue($store instanceof \OpenWealth\Infrastructure\Security\WorkloadCounterStore);
+
+            // Wrong-typed or invalid PRESENT values fail closed instead of
+            // being silently replaced with defaults (review round 1,
+            // Important 4).
+            foreach (['window_seconds' => '60', 'client_limit' => 1.5, 'global_limit' => -1, 'max_client_buckets' => 'x'] as $key => $value) {
+                $this->assertThrows(
+                    static fn() => \OpenWealth\buildWorkloadCounterStore(['workload' => ['storage_path' => $storage, $key => $value]], $projectRoot),
+                    \InvalidArgumentException::class,
+                    "workload.{$key} must be validated strictly"
+                );
+            }
+            $this->assertThrows(
+                static fn() => \OpenWealth\buildWorkloadCounterStore(['workload' => ['storage_path' => 42]], $projectRoot),
+                \InvalidArgumentException::class
+            );
+            $this->assertThrows(
+                static fn() => \OpenWealth\buildWorkloadCounterStore(['workload' => 'not-an-array'], $projectRoot),
+                \InvalidArgumentException::class
+            );
+
+            // Storage inside the public web root is refused.
+            $publicStorage = $projectRoot . '/public/work';
+            mkdir($publicStorage, 0700, true);
+            $this->assertThrows(
+                static fn() => \OpenWealth\buildWorkloadCounterStore(['workload' => ['storage_path' => $publicStorage]], $projectRoot),
+                \RuntimeException::class
+            );
+
+            // Non-private directory modes are refused.
+            $loose = $projectRoot . '/storage/loose';
+            mkdir($loose, 0700, true);
+            chmod($loose, 0755);
+            $this->assertThrows(
+                static fn() => \OpenWealth\buildWorkloadCounterStore(['workload' => ['storage_path' => $loose]], $projectRoot),
+                \RuntimeException::class
+            );
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * A minimal fake project root: config/ (without secrets.php unless the
+     * test creates one) and public/ so storage-containment checks can run.
+     */
+    private function fakeProjectRoot(): string
+    {
+        $root = sys_get_temp_dir() . '/ow_boot_' . bin2hex(random_bytes(6));
+        mkdir($root . '/config', 0700, true);
+        mkdir($root . '/public', 0755, true);
+        $this->tempDirs[] = $root;
+        return $root;
+    }
+
+    private function cleanupTempDirs(): void
+    {
+        foreach ($this->tempDirs as $dir) {
+            $this->removeTree($dir);
+        }
+        $this->tempDirs = [];
+    }
+
+    private function removeTree(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        foreach (scandir($dir) ?: [] as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+            $path = $dir . '/' . $entry;
+            if (is_dir($path) && !is_link($path)) {
+                $this->removeTree($path);
+            } else {
+                @unlink($path);
+            }
+        }
+        @rmdir($dir);
     }
 
     /** @return resource */

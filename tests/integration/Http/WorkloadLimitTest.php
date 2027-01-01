@@ -438,6 +438,188 @@ final class WorkloadLimitTest extends TestCase
     }
 
     // ------------------------------------------------------------------
+    // Fix round 1 (Important 3/4/5): fail-closed key, storage and corruption
+    // ------------------------------------------------------------------
+
+    public function testShortHashKeysAreRejected(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            $store = new WorkloadCounterStore($dir, 60, 100, 1000, 10);
+            // Keyed pseudonymity requires a high-entropy secret: anything
+            // below 32 characters is refused at the middleware floor (review
+            // round 1, Important 3). Known-public keys are additionally
+            // refused by the bootstrap resolution (see BootstrapTest).
+            $shortConfig = $this->config($this->http(), $this->workload($dir, ['client_hash_key' => 'short']));
+            $this->assertThrows(
+                static fn() => new WorkloadLimitMiddleware($shortConfig, $store),
+                \InvalidArgumentException::class
+            );
+            $emptyConfig = $this->config($this->http(), $this->workload($dir, ['client_hash_key' => '']));
+            $this->assertThrows(
+                static fn() => new WorkloadLimitMiddleware($emptyConfig, $store),
+                \InvalidArgumentException::class
+            );
+            $boundaryConfig = $this->config($this->http(), $this->workload($dir, ['client_hash_key' => str_repeat('x', 31)]));
+            $this->assertThrows(
+                static fn() => new WorkloadLimitMiddleware($boundaryConfig, $store),
+                \InvalidArgumentException::class,
+                '31 characters must be refused'
+            );
+            // A high-entropy key (>= 32 chars) is accepted.
+            $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
+            $this->assertTrue($middleware instanceof WorkloadLimitMiddleware);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testStoreConstructorEnforcesPrivateStorageOutsidePublic(): void
+    {
+        try {
+            $base = $this->tempDir();
+
+            // Non-private directory modes are refused (exactly 0700 required).
+            foreach ([0755, 0770, 0777] as $mode) {
+                $dir = $base . '/mode_' . decoct($mode);
+                mkdir($dir, 0700);
+                chmod($dir, $mode);
+                $this->assertThrows(
+                    static fn() => new WorkloadCounterStore($dir, 60, 1, 1, 1),
+                    \RuntimeException::class,
+                    sprintf('mode %o must be refused', $mode)
+                );
+            }
+
+            // Symlinked storage directory is refused.
+            $real = $base . '/real';
+            mkdir($real, 0700);
+            $link = $base . '/link';
+            symlink($real, $link);
+            $this->assertThrows(
+                static fn() => new WorkloadCounterStore($link, 60, 1, 1, 1),
+                \RuntimeException::class
+            );
+
+            // Symlinked parent directory is refused.
+            $parent = $base . '/parent';
+            mkdir($parent, 0700);
+            mkdir($parent . '/inside', 0700);
+            $parentLink = $base . '/parentlink';
+            symlink($parent, $parentLink);
+            $this->assertThrows(
+                static fn() => new WorkloadCounterStore($parentLink . '/inside', 60, 1, 1, 1),
+                \RuntimeException::class
+            );
+
+            // Storage inside the public web root is refused when the public
+            // root is known; outside it is accepted.
+            $projectRoot = $base . '/proj';
+            mkdir($projectRoot . '/public', 0755, true);
+            mkdir($projectRoot . '/public/work', 0700);
+            $this->assertThrows(
+                static fn() => new WorkloadCounterStore($projectRoot . '/public/work', 60, 1, 1, 1, $projectRoot . '/public'),
+                \RuntimeException::class
+            );
+            $outside = $base . '/outside';
+            mkdir($outside, 0700);
+            $store = new WorkloadCounterStore($outside, 60, 1, 1, 1, $projectRoot . '/public');
+            $this->assertTrue($store instanceof WorkloadCounterStore);
+
+            // The pinned 5-argument construction remains valid (no public root
+            // known: containment check skipped, privacy checks still enforced).
+            $store = new WorkloadCounterStore($outside, 60, 1, 1, 1);
+            $this->assertTrue($store instanceof WorkloadCounterStore);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCorruptCountersFailClosedWithoutDestroyingEvidence(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            $store = new WorkloadCounterStore($dir, 60, 100, 1000, 10);
+            $now = time();
+            $windowStart = intdiv($now, 60) * 60;
+            $clientKey = str_repeat('a', 64);
+            $clientFile = $dir . '/client_' . $clientKey . '.count';
+            $globalFile = $dir . '/global.count';
+
+            // Baseline: a clean consume works.
+            $this->assertTrue($store->consume($clientKey, $now)->allowed());
+
+            $corruptCases = [
+                'garbage bytes' => "\x00\x01\x02not-json",
+                'negative count' => (string)json_encode(['window' => $windowStart, 'count' => -5]),
+                'negative window' => (string)json_encode(['window' => -1, 'count' => 1]),
+                'extra key' => (string)json_encode(['window' => $windowStart, 'count' => 1, 'admin' => true]),
+                'missing key' => (string)json_encode(['window' => $windowStart]),
+                'wrong type' => (string)json_encode(['window' => (string)$windowStart, 'count' => 1]),
+                'oversize file' => str_repeat(' ', 300),
+            ];
+
+            foreach ($corruptCases as $label => $contents) {
+                // Corrupt GLOBAL counter: closed decision, no budget, file
+                // untouched (operator forensics), recovery after removal.
+                file_put_contents($globalFile, $contents);
+                $decision = $store->consume($clientKey, $now);
+                $this->assertTrue($decision->capacityExceeded(), "corrupt global counter ({$label}) must fail closed");
+                $this->assertFalse($decision->allowed(), "corrupt global counter ({$label}) must not grant budget");
+                $this->assertSame($contents, file_get_contents($globalFile), "corrupt global file ({$label}) must not be modified or deleted");
+                unlink($globalFile);
+                $this->assertTrue($store->consume($clientKey, $now)->allowed(), "operator removal recovers service ({$label})");
+
+                // Corrupt CLIENT bucket: same fail-closed behaviour.
+                file_put_contents($clientFile, $contents);
+                $decision = $store->consume($clientKey, $now);
+                $this->assertTrue($decision->capacityExceeded(), "corrupt client counter ({$label}) must fail closed");
+                $this->assertFalse($decision->allowed(), "corrupt client counter ({$label}) must not grant budget");
+                $this->assertSame($contents, file_get_contents($clientFile), "corrupt client file ({$label}) must not be modified or deleted");
+                unlink($clientFile);
+                $this->assertTrue($store->consume($clientKey, $now)->allowed(), "operator removal recovers service (client {$label})");
+            }
+
+            // An EXPIRED-window bucket that is also corrupt must still fail
+            // closed and must NOT be silently unlinked (evidence preserved).
+            $oldWindow = $windowStart - 60;
+            $stale = (string)json_encode(['window' => $oldWindow, 'count' => -1]);
+            file_put_contents($clientFile, $stale);
+            $decision = $store->consume($clientKey, $now);
+            $this->assertTrue($decision->capacityExceeded(), 'expired-but-corrupt bucket must fail closed');
+            $this->assertSame($stale, file_get_contents($clientFile), 'expired-but-corrupt bucket must not be silently deleted');
+            unlink($clientFile);
+            $this->assertTrue($store->consume($clientKey, $now)->allowed());
+
+            // A well-formed EXPIRED bucket (of a DIFFERENT client, so no fresh
+            // bucket is recreated at the same path) is cleaned up normally.
+            $otherKey = str_repeat('c', 64);
+            $otherFile = $dir . '/client_' . $otherKey . '.count';
+            file_put_contents($otherFile, (string)json_encode(['window' => $oldWindow, 'count' => 3]));
+            $this->assertTrue($store->consume($clientKey, $now)->allowed());
+            $this->assertFalse(is_file($otherFile), 'well-formed expired buckets are removed on sight');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testCounterFilesAreWrittenWithOwnerOnlyModes(): void
+    {
+        try {
+            $dir = $this->tempDir();
+            $store = new WorkloadCounterStore($dir, 60, 100, 1000, 10);
+            $this->assertTrue($store->consume(str_repeat('b', 64), time())->allowed());
+
+            foreach (glob($dir . '/*.count') ?: [] as $file) {
+                $this->assertSame(0600, fileperms($file) & 0777, 'counter files must be owner-only: ' . basename($file));
+            }
+            $this->assertSame(0600, fileperms($dir . '/.lock') & 0777, 'the lock file must be owner-only');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
 
@@ -468,7 +650,9 @@ final class WorkloadLimitTest extends TestCase
             'max_client_buckets' => 1000,
             'storage_path' => $storagePath,
             'trusted_proxies' => [],
-            'client_hash_key' => 'test-key-' . bin2hex(random_bytes(8)),
+            // High-entropy test key (>= 32 chars): the middleware refuses
+            // short keys since fix round 1 (Important 3).
+            'client_hash_key' => 'test-key-' . bin2hex(random_bytes(16)),
         ], $overrides);
     }
 

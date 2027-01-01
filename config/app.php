@@ -16,21 +16,6 @@ declare(strict_types=1);
 
 $projectRoot = dirname(__DIR__);
 
-// Keyed HMAC key for workload client identifiers. Any shared deployment MUST
-// override the development-only default via the environment variable
-// OPENWEALTH_WORKLOAD_HASH_KEY or config/secrets.php (gitignored).
-$hashKey = getenv('OPENWEALTH_WORKLOAD_HASH_KEY');
-if (!is_string($hashKey) || $hashKey === '') {
-    $secretsFile = __DIR__ . '/secrets.php';
-    if (is_file($secretsFile)) {
-        $secrets = require $secretsFile;
-        $hashKey = is_array($secrets) ? ($secrets['workload_hash_key'] ?? null) : null;
-    }
-}
-if (!is_string($hashKey) || $hashKey === '') {
-    $hashKey = 'openwealth-dev-only-workload-hash-key';
-}
-
 return [
     'app' => [
         // 'production' never discloses diagnostics; 'development' may.
@@ -70,7 +55,15 @@ return [
         // Default: none — X-Forwarded-For is always ignored. Only list
         // explicitly verified proxy infrastructure here.
         'trusted_proxies' => [],
-        'client_hash_key' => $hashKey,
+        // HMAC key for workload client pseudonyms. Resolved fail-closed by
+        // the bootstrap (resolveWorkloadHashKey): production REQUIRES a
+        // high-entropy override (>= 32 chars) via this key, the
+        // OPENWEALTH_WORKLOAD_HASH_KEY environment variable or
+        // config/secrets.php (gitignored). Only an explicit development
+        // configuration (app.environment = 'development') may fall back to
+        // the clearly labeled non-production key. Null here means "not
+        // configured" — never a silent public default.
+        'client_hash_key' => null,
     ],
     'security' => [
         // HTTPS enforcement appropriate to the environment; override to

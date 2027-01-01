@@ -349,6 +349,34 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    public function testProductionWithoutHashKeyFailsClosedAtComposition(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            // Deliberately NO workload.client_hash_key override and production
+            // environment (the committed default): composition must fail
+            // closed and the outer boundary must contain it (Important 3+6).
+            $override = [
+                'session' => ['storage_path' => $sessionStorage],
+                'workload' => ['storage_path' => $workloadStorage],
+            ];
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'server' => $this->server('GET', '/'),
+            ]);
+            $this->assertNull($out['threw'], 'the outer boundary must contain the missing-key failure: ' . json_encode($out['threw']));
+            $this->assertSame(500, $out['status'], 'production without a high-entropy hash key must not serve requests');
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertTrue(str_contains($out['body'], 'Die Anfrage konnte nicht verarbeitet werden'));
+            $this->assertFalse(str_contains($out['body'], 'hash'), 'no key material or internals may be disclosed');
+            $this->assertFalse(str_contains($out['body'], 'RuntimeException'));
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /** @param array<string, string> $extra @return array<string, string> */
@@ -367,7 +395,12 @@ final class FrontControllerPipelineTest extends TestCase
     {
         return [
             'session' => ['storage_path' => $sessionStorage],
-            'workload' => ['storage_path' => $workloadStorage],
+            'workload' => [
+                'storage_path' => $workloadStorage,
+                // High-entropy test key: production composition fails closed
+                // without one since fix round 1 (Important 3).
+                'client_hash_key' => str_repeat('k', 40),
+            ],
         ];
     }
 

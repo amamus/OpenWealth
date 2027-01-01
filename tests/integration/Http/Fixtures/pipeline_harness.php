@@ -30,6 +30,10 @@ declare(strict_types=1);
 
 ini_set('display_errors', 'stderr');
 error_reporting(E_ALL);
+// Deterministic key resolution: the developer environment must never leak
+// into tests (fix round 1, Important 3 — production fails closed without an
+// explicit high-entropy override).
+putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
 
 $jobFile = $argv[1] ?? '';
 $repoRoot = $argv[2] ?? '';
