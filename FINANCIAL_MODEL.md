@@ -238,6 +238,7 @@ Re-derive and compare the values with:
 python3 tests/fixtures/derive_reference_values.py
 python3 tests/fixtures/derive_mortgage_capacity_reference_values.py
 python3 tests/fixtures/verify_annuity.py
+python3 tests/fixtures/verify_mortgage_capacity.py
 php bin/test tests/unit/Fixtures
 ```
 
@@ -248,7 +249,12 @@ residual debt, positive/negative investment returns, and inflation-adjusted valu
 The separate `derive_mortgage_capacity_reference_values.py` probe independently checks
 five capacity references with `Decimal`: the 12-month/month-6 residuals, early payoff,
 zero-rate one-cent boundary, positive-rate one-cent boundary, and infeasible one-cent
-case. `ReferenceFixtureTest` consumes the shared M1 file so the engine and fixtures
+case. `verify_mortgage_capacity.py` separately invokes the actual PHP service and compares
+those five outcomes with the independent Decimal schedules. On local PHP 8.6.1 the
+12-month and month-6 residual deltas were both exactly `0`; every delta is printed, the
+documented 12-cent cross-runtime tolerance applies only to those floating-derived
+residuals, and states/payoff metadata/capacity boundaries must match exactly.
+`ReferenceFixtureTest` consumes the shared M1 file so the engine and fixtures
 cannot drift silently. The tolerances in section 2 apply; exact invariants remain exact.
 The same independent derivation also checks aggregate consistency at budgets
 `99999999`, `100000000`, and `100000001` with exact `Decimal` arithmetic, including the
@@ -336,7 +342,8 @@ evaluation, `infeasible` requires failed one-cent evidence, and `fixation_limite
 requires real probe metadata with no maximum or next-cent claim. Reference checks include
 zero-rate capacity `9999999` with next-cent residual `1`, positive-rate capacity `9901`
 with next cent `9902` and residual `1`, early payoff month `2`/final payment `40000`,
-and the 12-month residual `88436194` cents under the existing documented tolerance.
+and the 12-month residual `88436194` cents. The automated PHP/Decimal comparison recorded
+exact delta `0` on local PHP 8.6.1; the section-2 tolerance remains for other runtimes.
 
 ## 12. Canonical snapshot JSON boundary
 

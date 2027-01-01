@@ -32,7 +32,9 @@ Engine reference values are derived independently of the PHP implementation:
 
 ```bash
 python3 tests/fixtures/derive_reference_values.py
+python3 tests/fixtures/derive_mortgage_capacity_reference_values.py
 python3 tests/fixtures/verify_annuity.py
+python3 tests/fixtures/verify_mortgage_capacity.py
 ```
 
 ## Documentation
