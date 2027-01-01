@@ -63,6 +63,8 @@ final class TranslatorTest extends TestCase
             'workload.work_exceeded',
             'workload.rate_exceeded',
             'workload.capacity_exceeded',
+            'workload.unclassified_route',
+            'session.cleanup_saturated',
         ];
         foreach ($codes as $code) {
             $deText = $de->trans($code);

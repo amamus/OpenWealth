@@ -10,6 +10,7 @@ use OpenWealth\Http\Kernel;
 use OpenWealth\Http\Middleware\CsrfMiddleware;
 use OpenWealth\Http\Middleware\RequestLimitMiddleware;
 use OpenWealth\Http\Middleware\SecurityHeadersMiddleware;
+use OpenWealth\Http\Middleware\SessionBoundaryMiddleware;
 use OpenWealth\Http\Middleware\SessionMiddleware;
 use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
@@ -21,6 +22,7 @@ use OpenWealth\Http\Router;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
 use OpenWealth\Infrastructure\Security\WorkloadHashKey;
+use OpenWealth\Infrastructure\Session\SessionCleanup;
 use OpenWealth\Infrastructure\Session\SessionConfig;
 
 /**
@@ -340,22 +342,26 @@ function resolveWorkloadHashKey(array $config, string $projectRoot): string
 }
 
 /**
- * Build the kernel. Initialises the native session first (fail closed on
- * unsafe configuration), then composes the pipeline. Task 1 default routes:
- * GET / (localized home) and POST /logout (destroys the session). All route
- * text comes from the translation dictionaries.
+ * Build the kernel. Validates EVERYTHING fail-closed at composition time
+ * (session storage boundary, workload storage, HMAC key) WITHOUT any side
+ * effect, then composes the pipeline. The native session is started per
+ * request INSIDE the pipeline — after the every-request admission — by the
+ * pre-session boundary stage (fix round 3, Risk A / ADR-0013), never here.
+ * Task 1 default routes: GET / (localized home) and POST /logout (destroys
+ * the session). All route text comes from the translation dictionaries.
  *
  * @param array<string, mixed> $config
  * @param null|callable(Router, Translator): void $registerRoutes optional additional routes (tests)
  */
 function createKernel(array $config, string $projectRoot, ?callable $registerRoutes = null): Kernel
 {
-    // Validate EVERYTHING fail-closed before any side effect (session_start):
-    // session configuration, workload storage and the HMAC key.
+    // Validate EVERYTHING fail-closed before routes are enabled — with NO
+    // side effects: session storage boundary (no session_start here), the
+    // workload counter store and the HMAC key.
     $sessionConfig = SessionConfig::fromArray($config, $projectRoot, $projectRoot . '/public');
     $store = buildWorkloadCounterStore($config, $projectRoot);
     $hashKey = resolveWorkloadHashKey($config, $projectRoot);
-    $sessionConfig->apply();
+    $sessionConfig->validateStorage();
 
     $app = is_array($config['app'] ?? null) ? $config['app'] : [];
     $locale = $app['default_locale'] ?? 'de-DE';
@@ -367,6 +373,16 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     $pageTemplate = $projectRoot . '/templates/page.php';
 
     $sessionMiddleware = new SessionMiddleware($sessionConfig);
+    // Fix round 3 (Risk A / ADR-0013): the pre-session boundary stage runs
+    // INSIDE the pipeline, after the every-request admission — bounded
+    // cleanup under the same-store coordination lock, then session_start,
+    // then session expiry. Composition above only validates.
+    $sessionBoundary = new SessionBoundaryMiddleware(
+        $sessionConfig,
+        new SessionCleanup($sessionConfig),
+        $sessionMiddleware,
+        $translator
+    );
 
     $renderPage = static function (string $template, array $vars): string {
         extract($vars, EXTR_SKIP);
@@ -411,7 +427,7 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     $kernelConfig['workload'] = $workloadSection;
 
     return new Kernel(
-        $sessionMiddleware,
+        $sessionBoundary,
         new SecurityHeadersMiddleware($kernelConfig),
         new RequestLimitMiddleware($kernelConfig, $translator),
         new WorkloadLimitMiddleware($kernelConfig, $store, $translator),
@@ -426,15 +442,29 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
  * Application entry: build the request from globals, run the pipeline, and
  * return the response.
  *
- * Fix round 1 (Critical 1, Important 6): the raw body is read with a hard
- * bound (at most http.max_body_bytes + 1 bytes) BEFORE anything is
- * allocated, and JSON decoding happens inside the ordered request-limit
- * stage of the pipeline — so every rejection (size, depth, malformed JSON)
- * flows through session initialisation, security headers, workload admission
- * and routing instead of returning early. Any composition failure
- * (configuration, session initialisation, storage) is contained by the safe
- * outer boundary: a decorated, localized 500 that discloses no paths, class
- * names, SQL or stack traces.
+ * Exact order (fix round 3, Risk A / ADR-0013 — this list is the
+ * authoritative statement; earlier wording claiming that request-limit
+ * rejections "flow through routing" was false and is removed):
+ *   1. configuration load/merge and fail-closed composition validation
+ *      (no side effects),
+ *   2. BOUNDED raw-body read (at most http.max_body_bytes + 1 bytes) — this
+ *      read precedes admission; admission does not precede literally all
+ *      work,
+ *   3. exactly ONE counter admission (WorkloadLimitMiddleware, outermost
+ *      kernel stage) — before ANY session side effect,
+ *   4. bounded PRE-SESSION cleanup under the same-store coordination lock
+ *      (SessionBoundaryMiddleware; explicit COMPLETE/SATURATED semantics),
+ *   5. session_start + session expiry (idle/absolute),
+ *   6. HTTPS enforcement redirect,
+ *   7. request limits (size before parse, configured-depth JSON decode) —
+ *      these rejections return at this stage and do NOT reach routing,
+ *   8. route matching (404/405) → matched-route descriptor validation →
+ *      CSRF → controller.
+ *
+ * A request rejected at admission (429/503) or by cleanup saturation creates
+ * NO session file and performs NO cleanup. Any composition or pipeline
+ * failure is contained by the safe outer boundary: a decorated, localized
+ * 500 that discloses no paths, class names, SQL or stack traces.
  *
  * @param array<string, mixed> $server
  * @param array<string, mixed> $query

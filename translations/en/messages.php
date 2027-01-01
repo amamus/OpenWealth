@@ -39,4 +39,5 @@ return [
     'workload.rate_exceeded' => 'Too many requests. Please try again later.',
     'workload.capacity_exceeded' => 'Request capacity has been reached. Please try again later.',
     'workload.unclassified_route' => 'The requested route is not classified. Please try again later.',
+    'session.cleanup_saturated' => 'Session cleanup capacity is saturated. Please try again later.',
 ];

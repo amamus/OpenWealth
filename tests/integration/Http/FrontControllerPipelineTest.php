@@ -591,6 +591,257 @@ final class FrontControllerPipelineTest extends TestCase
     }
 
     /**
+     * Fix round 3 (Risk A, ADR-0013): the every-request counter admission
+     * runs BEFORE any session side effect. Requests rejected at admission
+     * (429) must create NO session file and perform NO cleanup — the
+     * controller probe reproduced requests where 429-rejected calls still
+     * created session files because session_start() ran at composition time.
+     */
+    public function testAdmissionPrecedesAllSessionSideEffects(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $workloadStorage);
+            $override['workload']['client_limit'] = 2;
+            // Long window so the test cannot straddle a window boundary.
+            $override['workload']['window_seconds'] = 3600;
+
+            $job = fn(): array => [
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('GET', '/spy'),
+            ];
+
+            // Requests 1-2: admitted — each runs the bounded pre-session
+            // cleanup and starts a session (one native file per cookieless
+            // request).
+            for ($i = 1; $i <= 2; $i++) {
+                $out = $this->runHarness($job());
+                $this->assertNull($out['threw']);
+                $this->assertSame(200, $out['status'], "admitted request {$i} must reach the controller");
+                $this->assertSame(1, $out['spy_calls']);
+                $this->assertTrue($out['session_active'], "admitted request {$i} must start its session inside the pipeline");
+            }
+            $sessionFilesBefore = glob($sessionStorage . '/sess_*') ?: [];
+            sort($sessionFilesBefore);
+            $this->assertCount(2, $sessionFilesBefore, 'each admitted cookieless request starts exactly one session');
+
+            // The coordination lock file is owner-only, empty and carries no
+            // session IDs or planning data (ADR-0013).
+            $lockFile = $sessionStorage . '/.cleanup.lock';
+            $this->assertTrue(is_file($lockFile), 'the same-store coordination lock must exist inside the approved store');
+            $this->assertSame(0600, fileperms($lockFile) & 0777, 'the coordination lock must be owner-only 0600');
+            $this->assertSame(0, filesize($lockFile), 'the coordination lock must be empty (no session IDs, no planning data)');
+
+            // Plant an expired session file BETWEEN requests: any cleanup
+            // pass would remove it, so its survival proves no cleanup ran.
+            $expired = $sessionStorage . '/sess_expiredprobe';
+            file_put_contents($expired, 'expired');
+            touch($expired, time() - 28800 - 3600);
+            clearstatcache();
+            $expectedFiles = $sessionFilesBefore;
+            $expectedFiles[] = $expired;
+            sort($expectedFiles);
+
+            // Requests 3-5: the admission itself rejects with 429 — BEFORE
+            // any session side effect. No new session file, no cleanup (the
+            // planted expired file must survive), zero controller calls.
+            for ($i = 3; $i <= 5; $i++) {
+                $out = $this->runHarness($job());
+                $this->assertNull($out['threw']);
+                $this->assertSame(429, $out['status'], "post-limit request {$i} must be rejected at admission");
+                $this->assertSame('workload.rate_exceeded', $this->errorCode($out['body']));
+                $this->assertSame(0, $out['spy_calls'], 'admission rejection must make zero controller calls');
+                $this->assertFalse($out['session_active'], "post-429 request {$i} must not start a session");
+                $this->assertSecurityHeaders($out['headers']);
+                $retryAfter = $out['headers']['Retry-After'] ?? null;
+                $this->assertTrue(is_string($retryAfter) && (int)$retryAfter >= 1, '429 must carry Retry-After');
+                $filesAfter = glob($sessionStorage . '/sess_*') ?: [];
+                sort($filesAfter);
+                $this->assertSame($expectedFiles, $filesAfter, "post-429 request {$i} must create NO session file and remove NONE (no cleanup)");
+            }
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 3 (Important 3, clarified contract / ADR-0013): when the
+     * bounded pre-session cleanup pass exhausts its operation budget before
+     * proven END, the request is rejected with a contained, localized 503
+     * carrying the mandatory headers — BEFORE session_start, so no session
+     * file is created and the controller never runs. Once the store fits the
+     * budget again, the pipeline recovers.
+     */
+    public function testCleanupSaturationRejectsContainedBeforeSessionStart(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $workloadStorage);
+            // C = cleanup_batch × 16 = 16 work units: a complete pass over
+            // this store (11 foreign entries including the coordination
+            // lock) costs ~43 work units and can never prove END within C.
+            $override['session']['cleanup_batch'] = 1;
+            for ($i = 0; $i < 10; $i++) {
+                file_put_contents($sessionStorage . '/foreign_' . $i, 'x');
+            }
+            clearstatcache();
+
+            $job = [
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('GET', '/spy'),
+            ];
+            $out = $this->runHarness($job);
+            $this->assertNull($out['threw'], 'saturation must be a contained response, not an exception: ' . json_encode($out['threw']));
+            $this->assertSame(503, $out['status'], 'budget exhaustion before proven END must be a contained 503');
+            $this->assertSame('session.cleanup_saturated', $this->errorCode($out['body']));
+            $decoded = json_decode($out['body'], true);
+            $this->assertSame(
+                'Die Sitzungsaufräumarbeit ist ausgelastet. Bitte versuchen Sie es später erneut.',
+                is_array($decoded) ? ($decoded['error']['message'] ?? null) : null,
+                'the localized de message must render from the external dictionary: ' . $out['body']
+            );
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertSame(0, $out['spy_calls'], 'saturation must prevent any controller call');
+            $this->assertFalse($out['session_active'], 'saturation must prevent session_start');
+            $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], 'saturation must create no session file');
+
+            // Recovery: removing the foreign entries lets the same bounded
+            // pass prove END — the next request starts its session and
+            // reaches the controller.
+            foreach (glob($sessionStorage . '/foreign_*') ?: [] as $file) {
+                unlink($file);
+            }
+            clearstatcache();
+            $out = $this->runHarness($job);
+            $this->assertNull($out['threw']);
+            $this->assertSame(200, $out['status'], 'once the store fits the budget the pipeline recovers');
+            $this->assertSame(1, $out['spy_calls']);
+            $this->assertCount(1, glob($sessionStorage . '/sess_*') ?: [], 'the recovered request starts its session');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 3 (Risk A coordination / ADR-0013): the cleanup→session_start
+     * transition is serialized with a bounded nonblocking same-store
+     * technical lock. When the lock cannot be acquired, the request is
+     * SATURATED (contained 503) rather than running cleanup concurrently —
+     * and recovers once the lock is free.
+     */
+    public function testCleanupLockContentionSaturates(): void
+    {
+        $lockHandle = null;
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $workloadStorage);
+
+            // Hold the same-store coordination lock from THIS process: the
+            // harness subprocess must fail to acquire it (cross-process
+            // flock conflict) and saturate instead of cleaning up
+            // concurrently.
+            $lockFile = $sessionStorage . '/.cleanup.lock';
+            file_put_contents($lockFile, '');
+            chmod($lockFile, 0600);
+            $lockHandle = fopen($lockFile, 'r+');
+            $this->assertTrue(is_resource($lockHandle));
+            $this->assertTrue(flock($lockHandle, LOCK_EX | LOCK_NB), 'the test process must hold the coordination lock');
+
+            $job = [
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('GET', '/spy'),
+            ];
+            $out = $this->runHarness($job);
+            $this->assertNull($out['threw']);
+            $this->assertSame(503, $out['status'], 'an unacquirable coordination lock must saturate, not run cleanup concurrently');
+            $this->assertSame('session.cleanup_saturated', $this->errorCode($out['body']));
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertFalse($out['session_active']);
+            $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], 'lock saturation must prevent session_start');
+
+            // Release: the next request acquires the lock, completes the
+            // bounded pass and starts its session.
+            flock($lockHandle, LOCK_UN);
+            fclose($lockHandle);
+            $lockHandle = null;
+            $out = $this->runHarness($job);
+            $this->assertNull($out['threw']);
+            $this->assertSame(200, $out['status'], 'the pipeline recovers once the coordination lock is free');
+            $this->assertSame(1, $out['spy_calls']);
+            $this->assertCount(1, glob($sessionStorage . '/sess_*') ?: []);
+        } finally {
+            if (is_resource($lockHandle)) {
+                flock($lockHandle, LOCK_UN);
+                fclose($lockHandle);
+            }
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
+     * Fix round 3 (Risk A ordering proof): admission runs BEFORE the
+     * pre-session cleanup stage. With a store that would saturate cleanup
+     * AND a client limit already reached, the rejection must be the
+     * admission's 429 — not the cleanup stage's 503 — with no session side
+     * effect on either path.
+     */
+    public function testAdmissionRejectionPrecedesCleanupSaturation(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $workloadStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $workloadStorage);
+            $override['session']['cleanup_batch'] = 1; // C=16: this store saturates cleanup
+            $override['workload']['client_limit'] = 1; // one admission per window
+            $override['workload']['window_seconds'] = 3600;
+            for ($i = 0; $i < 10; $i++) {
+                file_put_contents($sessionStorage . '/foreign_' . $i, 'x');
+            }
+            clearstatcache();
+
+            $job = [
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'server' => $this->server('GET', '/spy'),
+            ];
+
+            // Request 1: admission allows (first consume), then the bounded
+            // cleanup pass saturates → contained 503, no session file.
+            $out = $this->runHarness($job);
+            $this->assertNull($out['threw']);
+            $this->assertSame(503, $out['status']);
+            $this->assertSame('session.cleanup_saturated', $this->errorCode($out['body']));
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertSame([], glob($sessionStorage . '/sess_*') ?: []);
+
+            // Request 2: the admission itself rejects (limit reached) BEFORE
+            // the cleanup stage could saturate — 429, not 503 — and still no
+            // session file and no controller call.
+            $out = $this->runHarness($job);
+            $this->assertNull($out['threw']);
+            $this->assertSame(429, $out['status'], 'the admission rejection must precede cleanup saturation');
+            $this->assertSame('workload.rate_exceeded', $this->errorCode($out['body']));
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertFalse($out['session_active']);
+            $this->assertSecurityHeaders($out['headers']);
+            $this->assertSame([], glob($sessionStorage . '/sess_*') ?: [], 'no session side effect on either rejection path');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    /**
      * Fix round 2 (Important 6, ADR-0011): route matching produces the
      * required 404/405 BEFORE calculation validation or controller
      * invocation — and only AFTER the every-request admission. Unknown routes

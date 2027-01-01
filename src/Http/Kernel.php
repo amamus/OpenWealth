@@ -7,34 +7,37 @@ use OpenWealth\Application\Controller\ErrorController;
 use OpenWealth\Http\Middleware\CsrfMiddleware;
 use OpenWealth\Http\Middleware\RequestLimitMiddleware;
 use OpenWealth\Http\Middleware\SecurityHeadersMiddleware;
-use OpenWealth\Http\Middleware\SessionMiddleware;
+use OpenWealth\Http\Middleware\SessionBoundaryMiddleware;
 use OpenWealth\Http\Middleware\WorkloadDescriptorValidator;
 use OpenWealth\Http\Middleware\WorkloadLimitMiddleware;
 
 /**
- * The HTTP kernel (M2 Task 1; pipeline reordered in fix round 2, ADR-0011).
+ * The HTTP kernel (M2 Task 1; pipeline reordered in fix round 2, ADR-0011,
+ * and in fix round 3, Risk A / ADR-0013).
  *
  * Pipeline order (outer to inner):
- *   SessionMiddleware
- *   → security-header decoration wrapper (every response below is decorated,
- *     including admission rejections)
- *   → WorkloadLimitMiddleware — EVERY-REQUEST admission: exactly one counter
- *     consume before ANY rejection below
+ *   WorkloadLimitMiddleware — EVERY-REQUEST admission, OUTERMOST: exactly
+ *     one counter consume before ANY session side effect or rejection below
+ *     (its own 429/503 rejections are decorated here)
+ *   → SessionBoundaryMiddleware — bounded PRE-SESSION cleanup under the
+ *     same-store coordination lock, then session_start, then session expiry
+ *     (its SATURATED 503 rejections are decorated here; a saturation or
+ *     admission rejection prevents session_start entirely)
  *   → SecurityHeadersMiddleware (HTTPS redirect + decoration)
  *   → RequestLimitMiddleware (bounded size/depth/JSON, size before parse)
  *   → Router::dispatch — matching produces 404/405 BEFORE the hook; the hook
  *     runs matched-route descriptor validation (WorkloadDescriptorValidator)
  *     then CSRF, then the controller
  *
- * The session itself is initialised earlier, at composition time
- * (SessionConfig::apply() in the bootstrap), so it is active before CSRF.
- * Any Throwable inside the pipeline becomes a safe localized error response;
- * Task 1 deliberately writes no logs (logging policy arrives with M8).
+ * The session is therefore initialised INSIDE the pipeline — after
+ * admission, before CSRF — never at composition time. Any Throwable inside
+ * the pipeline becomes a safe localized error response; Task 1 deliberately
+ * writes no logs (logging policy arrives with M8).
  */
 final class Kernel
 {
     public function __construct(
-        private readonly SessionMiddleware $sessionMiddleware,
+        private readonly SessionBoundaryMiddleware $sessionBoundary,
         private readonly SecurityHeadersMiddleware $securityHeaders,
         private readonly RequestLimitMiddleware $requestLimit,
         private readonly WorkloadLimitMiddleware $workloadLimit,
@@ -58,17 +61,24 @@ final class Kernel
             );
             // Request limits (bounded size/depth/JSON, size before parse).
             $next = fn(Request $r): Response => $this->requestLimit->handle($r, $next);
-            // HTTPS enforcement redirect (after admission).
+            // HTTPS enforcement redirect (after session start, before routing).
             $next = fn(Request $r): Response => $this->securityHeaders->handle($r, $next);
-            // Every-request admission: exactly ONE counter consume before any
-            // rejection below; its own 429/503 rejections are decorated here
-            // so no response leaves without the mandatory security headers.
+            // Pre-session boundary: bounded cleanup under the coordination
+            // lock, then session_start, then session expiry. Its own
+            // SATURATED 503 rejections are decorated here so no response
+            // leaves without the mandatory security headers.
+            $next = fn(Request $r): Response => $this->securityHeaders->decorate(
+                $this->sessionBoundary->handle($r, $next),
+                $r
+            );
+            // Every-request admission OUTERMOST: exactly ONE counter consume
+            // before any session side effect or rejection below; its own
+            // 429/503 rejections are decorated here so no response leaves
+            // without the mandatory security headers.
             $next = fn(Request $r): Response => $this->securityHeaders->decorate(
                 $this->workloadLimit->handle($r, $next),
                 $r
             );
-            // Session expiry/cleanup outermost.
-            $next = fn(Request $r): Response => $this->sessionMiddleware->handle($r, $next);
             return $next($request);
         } catch (\Throwable) {
             // The exception unwound past the security-headers middleware, so
