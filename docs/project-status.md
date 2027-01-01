@@ -10,7 +10,7 @@ Task 4 focused evidence includes AcquisitionDerivation **18/87**, AcquisitionCos
 **6/18**, InputSnapshotValidator **21/84**, MoneyInput **10/30**, MortgageCapacity **17/195**,
 MortgageCapacityResult **12/75**, MortgageResidualResult **13/30**, and JSON codec **6/57**.
 Directories: Household **44/163**, Property **56/264**, Investment **15/65**, Model **50/190**,
-and Mortgage **60/1079**. Independent reference and capacity derivations, `verify_annuity.py`,
+and Mortgage **61/1082**. Independent reference and capacity derivations, `verify_annuity.py`,
 and `verify_mortgage_capacity.py` all exited 0 with empty stderr; the PHP/Decimal residual
 and month-6 deltas were both exactly **0**. These are local PHP 8.6.1 CLI results, not
 target-host or independent final-review evidence.
