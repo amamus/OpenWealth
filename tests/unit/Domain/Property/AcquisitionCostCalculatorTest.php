@@ -46,6 +46,16 @@ final class AcquisitionCostCalculatorTest extends TestCase
         $this->assertThrows(static fn() => $calculator->totalBudgetFromPrice(92592593, -0.01), \InvalidArgumentException::class);
     }
 
+    public function testExtremeRateCannotUnderflowToAZeroPricedAcquisition(): void
+    {
+        $calculator = new AcquisitionCostCalculator();
+
+        $this->assertThrows(
+            static fn (): array => $calculator->priceFromTotalBudget(1, PHP_FLOAT_MAX),
+            \InvalidArgumentException::class
+        );
+    }
+
     public function testNonFiniteCostRateIsRejected(): void
     {
         // Before the finite guards, a NAN costRate yielded a silent priceCents of 0

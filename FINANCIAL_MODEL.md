@@ -226,7 +226,11 @@ while forward multiplication exceeds the envelope by one cent. If neither direct
 matches, `AcquisitionConflictException` reports the conflict; an overflow instead remains
 `OverflowException` rather than being hidden or reclassified, and the forward exception is
 rethrown deterministically if both directions overflow. Invalid arguments are never
-swallowed. Derived results record source direction, derived field, cost basis, engine
+swallowed. Reverse overflow is unreachable for a valid positive budget and finite
+non-negative rate; extreme rates can instead underflow the reverse quotient to a
+nonpositive derived price. That distinct case is rejected rather than accepted as a
+zero-priced acquisition, pinned by budget `1` at `PHP_FLOAT_MAX`. Derived results record
+source direction, derived field, cost basis, engine
 version, and input schema version separately from the original inputs. They have no
 market-value field, so acquisition/transaction costs cannot become market value.
 

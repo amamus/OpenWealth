@@ -6,6 +6,7 @@ doubles (same as PHP) and ROUND_HALF_UP decimation to integer cents.
 Run: python3 tests/fixtures/derive_reference_values.py
 """
 from decimal import Decimal, ROUND_HALF_UP
+import sys
 
 
 def rhu_cents(value: float) -> int:
@@ -168,3 +169,14 @@ assert envelope - envelope_price == 4_503_599_627_370_495
 print("price", envelope_price, "budget", envelope, "forward", envelope + 1,
       "reverse_match", True, "costs", envelope - envelope_price)
 print("forward-overflow/reverse-match envelope reference verified")
+
+print()
+print("== Aggregate extreme-rate reverse-underflow boundary (exact Decimal) ==")
+extreme_rate = sys.float_info.max
+assert 1.0 + extreme_rate == extreme_rate
+float_quotient = 1.0 / (1.0 + extreme_rate)
+assert rhu_cents(float_quotient) == 0
+exact_quotient = Decimal(1) / (Decimal(1) + Decimal(repr(extreme_rate)))
+assert exact_quotient.quantize(Decimal("1"), rounding=ROUND_HALF_UP) == 0
+print("budget 1 extreme-rate quotient rounds to zero; derived price must be rejected")
+print("extreme-rate nonpositive-derived-price reference verified")

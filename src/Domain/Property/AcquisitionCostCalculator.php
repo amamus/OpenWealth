@@ -26,6 +26,9 @@ final class AcquisitionCostCalculator
             throw new \InvalidArgumentException('costRate must be >= 0');
         }
         $priceCents = MonetaryMath::post($totalBudgetCents / (1 + $costRate));
+        if ($priceCents <= 0) {
+            throw new \InvalidArgumentException('Derived purchase price must be > 0');
+        }
         return [
             'priceCents' => $priceCents,
             // Costs derive from the budget so price + costs always equal the budget exactly.

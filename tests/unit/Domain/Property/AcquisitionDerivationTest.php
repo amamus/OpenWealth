@@ -231,6 +231,19 @@ final class AcquisitionDerivationTest extends TestCase
         );
     }
 
+    public function testAggregateReverseUnderflowNeverReturnsAZeroPricedAcquisition(): void
+    {
+        $this->assertThrows(
+            fn (): mixed => $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+                'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
+                'totalBudgetCents' => ['value' => 1, 'provenance' => 'confirmed'],
+                'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
+                'transactionCostRate' => ['value' => PHP_FLOAT_MAX, 'provenance' => 'confirmed'],
+            ]))),
+            \InvalidArgumentException::class
+        );
+    }
+
     public function testUnknownSourceOrCostIsIncompleteInsteadOfZero(): void
     {
         $this->assertThrows(
