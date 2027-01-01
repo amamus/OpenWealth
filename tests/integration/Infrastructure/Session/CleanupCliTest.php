@@ -309,7 +309,8 @@ final class CleanupCliTest extends TestCase
             // Hand-derived CLI cost: validation 11 + coordination acquire/
             // release reserves 6 = 17 fixed work. Lock-only cleanup costs 12,
             // including its final END read, so exact COMPLETE B = 29. CLI has
-            // no apply/session_start package; online has 104 additional units.
+            // no apply/session_start package; online has 149 additional fixed units
+            // (apply/start 104 + identity 20 + native rollback 19 + rollback lock 6).
             $cases = [
                 ['budget' => 10, 'exit' => 3, 'status' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => false, 'remaining' => 0, 'lock' => false, 'fresh' => true],
                 ['budget' => 16, 'exit' => 3, 'status' => 'SATURATED', 'reason' => 'budget', 'examined' => 0, 'end' => false, 'remaining' => 5, 'lock' => false, 'fresh' => false],
