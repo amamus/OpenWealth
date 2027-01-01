@@ -3,7 +3,7 @@
 - **Historical M1 branch:** `feat/milestone-1-foundation`
 - **Pre-Task-8 BASE:** `a716ac3ab640744b4f74cbbcf594e4d2fa27aee6`
 - **HEAD before cleanup commit `536c55ea1c91d48a4fb4607544a2bb276e5f8610`:** `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf`
-- **Updated:** 2027-01-01T20:19:42.103Z (UTC), correcting independent documentation finding D1 with separate Task 4 and Task 8 tip-authorization/ancestor-reachability facts. Live feature remains `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241`; main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Slice-19 exact `f0922026e4babb08bb1d0862d6aa933227174787` was D1-rejected/PUSH AUTHORIZATION: NO and was not authorised as a tip; slice 20 is the new local correction pending fresh independent exact-SHA review/authorization. Whole Task 8/M2 remain unaccepted.
+- **Updated:** 2027-01-01T22:39:45.652Z (UTC) for M2 Task 3 slice 3D. Live feature is `e6f0f0e4d524b1350a05aa6bbf30943b49f30218`; main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Tasks 1/2/4, Task 8 storage `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241`, corrected documentation `d73930b43c5ac3a266bb431271df91b3e9267a68`, and Task 3 slice 3A `e6f0f0e` are accepted/published feature-only only in their reviewed scopes. Slice-19 `f0922026e4babb08bb1d0862d6aa933227174787` remains D1-rejected/PUSH AUTHORIZATION: NO and was not authorised as a tip; accepted descendant `d73930b` makes it reachable ancestry only. Local Task 3 3B/3C/3D candidate `7225c6ac8888f960b72911d90a899071033b460d` and its documentation increment are unaccepted/unpushed; whole Task 3/8/M2 remain unaccepted.
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
@@ -12,8 +12,12 @@ entries below are the current contract**. ADR-0014 remains valid for request-sco
 but its temporal/rollback/online-budget wording is amended by ADR-0015; both supersede
 earlier cleanup-only-budget, END-only-COMPLETE and pre-handle-token wording explicitly.
 For the M2 Task 8 storage increment, **ADR-0019 as amended by slices 10–20 below is the
-current local contract**; earlier storage entries are chronological history, and exact
+historical storage contract**; earlier storage entries are chronological history, and exact
 `d3a29b3` acceptance/publication applies only to the storage increment, not whole Task 8/M2.
+For current M2 Task 3, **ADR-0020 and the Task 3 entries appended below are the current contract**:
+slice 3A `e6f0f0e` is published feature-only on its reviewed local-CLI mapping scope; local 3B/3C
+`7225c6ac` and slice 3D evidence/documentation await fresh whole-Task-3 exact-SHA independent review.
+No current production route reaches the new 3A catch; real store-driven controllers remain Task 5.
 
 ## Milestone 1 tasks
 
@@ -657,7 +661,7 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   gitignored SDD `task-2-publication-evidence.md` and
   `/tmp/openwealth-task2-archive-full.txt`.
 
-## M2 Task 4 current publication and ancestry state — exact b17ab7b / D1
+## M2 Task 4 historical publication and ancestry state — exact b17ab7b / D1
 
 Exact Task 4 increment `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e` was independently
 accepted and published **feature-branch-only** before this Task 8 redo. Task 4 rejected
@@ -668,7 +672,7 @@ feature tip, with **27 and 19 later commits respectively**; neither is reachable
 `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` and
 `0db21403a77cb428eebaf33ea4ce3cdddb07a428` are also reachable ancestors of `d3a29b3`, not main;
 their historical candidate/review status is not tip acceptance. **Ancestor reachability is not
-acceptance.** Live feature is `d3a29b3`; main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`.
+acceptance.** Live feature was `d3a29b3` at that publication; main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Current live feature is `e6f0f0e` (see the Task 3 entry below).
 This is not whole-M2, main, M4, external/hosting, production-readiness, security-certification,
 or GDPR acceptance. Evidence: `/tmp/openwealth-task8-redo-rejected-sha-reachability.txt`.
 
@@ -789,12 +793,12 @@ stated in the current Task 4 section above and is not acceptance.
 
 ## M2 Task 8 anonymous working-state storage redo — accepted/published storage increment only
 
-**Current publication state:** independent generic execution review accepted chronological TDD
+**Historical storage publication state:** independent generic execution review accepted chronological TDD
 and the storage increment for exact `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241` with **0
 Critical/0 Important/0 Minor** and authorised only that SHA on the feature branch. Using pre-push
 verification timestamp `2027-01-01T19:55:16.240Z` (UTC), a non-force push fast-forwarded feature
 `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e..d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241`.
-Live feature is exactly `d3a29b3`; main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`.
+Live feature was exactly `d3a29b3` at that storage publication; main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Current live feature is `e6f0f0e` (see the Task 3 entry below).
 
 **Task 8 ancestry is separate from Task 4:** rejected
 `ab80dfc72c67b2122aa8112bfa6a3279aba4f20e` and `aa5883dfe39cee5cbd4c09cbb7b76b3d4d62a3f1`
@@ -804,25 +808,27 @@ from main. **Ancestor reachability is not acceptance.** Task 4 rejected/publicat
 (**27/19 later commits**) and `fa43f5a`/`0db2140` ancestry are stated separately in the Task 4
 section above. Separate old-line `8de2f7795556f6751b9856ac2a213570df61de5e`,
 `33dd1202481112440165636703129b5d23b1729e`, and `d1d7100b511b5a554699340289153ddfa03f8c8a`
-are not reachable from live feature `d3a29b3` or main and are not clean-redo ancestry. Evidence:
+are reachable from neither current live feature `e6f0f0e` nor main and are not clean-redo ancestry. Evidence:
 `/tmp/openwealth-task8-redo-rejected-sha-reachability.txt` and
 `/tmp/openwealth-task8-redo-independent-f0922026-20270101T200704Z/independent-review-verdict.md`.
 
-**Current review state and limits:** slice-19 exact
+**Historical review state at slice 20; subsequent outcome is recorded below:** slice-19 exact
 `f0922026e4babb08bb1d0862d6aa933227174787` was rejected for documentation finding D1, received
-**PUSH AUTHORIZATION: NO**, and was not authorised as a tip. Slice 20 is the new local documentation
-correction pending fresh independent exact-SHA review/authorization. If a corrected descendant is
-later authorised and pushed, `f0922026` will be reachable ancestry only, not acceptance; that
-rejection remains recorded. Whole Task 8/M2 remain unaccepted; real browser timer debounce,
-wire-cookie/real-browser behavior, and real end-to-end anonymous calculation remain Tasks 3/5/9.
-M3 production controller-phase `WorkingStateException` → Response mapping remains
-unimplemented/unverified and mandatory before real Tasks 3/5 controllers. Non-array evidence is
-direct composed-guard evidence only; expired-credential logout success is not claimed; local PHP
-8.6.1 CLI is not target-host/external evidence. M4 entry remains blocked. Six Task 1 Minors and
-the Task 2 legacy-harness disclosure Minor remain open; external-review and ALL-INKL/hosting limits
-are unchanged. After slice-20 review, next work is Task 3 → 5 → 6 → 7 → 9 under strict TDD and
-exact-SHA independent review. No main, whole-M2, M4, external/hosting, production-readiness,
-security-certification, or GDPR acceptance is claimed.
+**PUSH AUTHORIZATION: NO**, and was not authorised as a tip. At that historical point slice 20 was the new local documentation
+correction pending fresh independent exact-SHA review/authorization; corrected exact `d73930b43c5ac3a266bb431271df91b3e9267a68` subsequently received zero-finding acceptance and feature-only publication. `f0922026` is therefore
+reachable ancestry only, not acceptance; that rejection remains recorded. Whole Task 3/8/M2 remain
+unaccepted; real store-driven browser timer debounce, wire-cookie/real-browser behavior, and real
+end-to-end anonymous calculation remain Tasks 5/9. M3 production controller-phase
+`WorkingStateException` → Response mapping was unimplemented/unverified at that storage increment;
+subsequent Task 3 slice-3A `e6f0f0e` mapping has only the scoped ADR-0020 status, no current
+production route reaches its catch, and real store-driven controllers remain Task 5. Non-array evidence
+is direct composed-guard evidence only; expired-credential logout success is not claimed; local PHP
+8.6.1 CLI is not target-host/external evidence. M4 entry remains blocked. Six Task 1 Minors, the Task 2
+legacy-harness disclosure Minor, and Task 3 F-2/F-3/F-4 remain open; external-review and ALL-INKL/
+hosting limits are unchanged. Current work is Task 3 slice 3D and fresh whole-Task-3 exact-SHA review;
+only after that gate does work proceed Task 5 → 6 → 7 → 9 under strict TDD and exact-SHA independent
+review. No main, whole-M2, M4, external/hosting, production-readiness, security-certification, or GDPR
+acceptance is claimed.
 
 ### Historical authority and scope
 
@@ -933,7 +939,7 @@ changed. They are local CLI results, not independent financial acceptance.
 ### Initial limits and current precedence notes
 
 - Real browser timer debounce, wire-cookie/real-browser behavior and real end-to-end
-  anonymous calculation remain deferred to Tasks 3/5/9. Whole Task 8 and whole M2 are not
+  anonymous calculation remain deferred to Tasks 5/9. Whole Task 8 and whole M2 are not
   accepted. Task 4 exact `b17ab7b` was already accepted/published feature-only before this redo;
   this storage publication does not accept whole Task 8/M2.
 - Task 1 pre-controller C/COMPLETE telemetry does not include controller-phase native
@@ -952,7 +958,7 @@ changed. They are local CLI results, not independent financial acceptance.
   both are reachable ancestors of `d3a29b3` (**9/2 later commits**), neither is reachable from main,
   and reachability is not acceptance. Exact `d3a29b3` received independent storage-increment
   acceptance and feature-only publication. Slice-19 exact `f0922026e4babb08bb1d0862d6aa933227174787`
-  was D1-rejected/not authorised as a tip; slice 20 is local pending fresh exact-SHA review/authorization.
+  was D1-rejected/not authorised as a tip; slice 20 was then local pending fresh exact-SHA review/authorization; corrected exact `d73930b43c5ac3a266bb431271df91b3e9267a68` subsequently received zero-finding acceptance and feature-only publication.
 
 ## Historical M2 Task 8 independent-review remediation — slices 10–18 before d3a29b3 acceptance
 
@@ -975,7 +981,7 @@ finding; it was not disputed. Remediated code/test HEAD is now
 fresh exact-SHA independent execution review and push authorization remained required. Exact
 `d3a29b3` subsequently received storage-increment acceptance and feature-only publication.
 Slice-19 exact `f0922026e4babb08bb1d0862d6aa933227174787` was D1-rejected/not authorised as a tip;
-slice 20 is the new local correction pending fresh independent exact-SHA review/authorization.
+slice 20 was then the new local correction pending fresh independent exact-SHA review/authorization; corrected exact `d73930b43c5ac3a266bb431271df91b3e9267a68` subsequently received zero-finding acceptance and feature-only publication.
 
 ### Chronological remediation evidence
 
@@ -1029,19 +1035,21 @@ preserved and are not substituted for final RED evidence.
   not raw `snapshot_json`. Private CAS/storage retains canonical bytes; the harness uses
   private native/test-boundary comparisons and boolean exclusion evidence, never raw JSON
   in stdout.
-- **M3:** production controller-phase `WorkingStateException` → Response mapping for
-  CAS/admission/close UNKNOWN is **NOT implemented or verified** in this storage-only
-  increment. It is a mandatory Tasks 3/5 entry item before real controllers are exposed.
-  Harness catches and pre-expiry headers are not proof of production mapping; this
-  explicit deferral is the chosen safe disposition.
+- **M3 (historical storage-increment limit):** production controller-phase
+  `WorkingStateException` → Response mapping for CAS/admission/close UNKNOWN was **NOT implemented
+  or verified** in this storage-only increment and was a mandatory entry item before real controllers.
+  Subsequent Task 3 slice-3A `e6f0f0e` mapping has only the scoped ADR-0020 status; no current
+  production route reaches its catch and real store-driven controllers remain Task 5. Harness catches
+  and pre-expiry headers are not proof of production mapping; the original explicit deferral was the
+  chosen safe disposition at that increment.
 - **M4:** `run()` registrar PHPDoc now includes argument four `WorkingStateStore` and
   retains the legacy three-argument compatibility note. ADR-0019, status, traceability,
   and this ledger describe only actual local evidence and remaining deferrals.
 - Real browser timer debounce, wire-cookie/real-browser behavior, and real end-to-end
-  anonymous calculation remain deferred to Tasks 3/5/9. Exact `d3a29b3` storage-increment
+  anonymous calculation remain deferred to Tasks 5/9. Exact `d3a29b3` storage-increment
   acceptance/publication is feature-only; whole Task 8/M2, target-host evidence, and M4 entry are
-  not claimed. Slice-19 exact `f0922026` was D1-rejected/not authorised as a tip; slice 20 remains
-  local pending fresh exact-SHA review/authorization. No mutation testing was performed.
+  not claimed. Slice-19 exact `f0922026` was D1-rejected/not authorised as a tip; slice 20 was then
+  local pending fresh exact-SHA review/authorization; corrected exact `d73930b43c5ac3a266bb431271df91b3e9267a68` subsequently received zero-finding acceptance and feature-only publication. No mutation testing was performed.
 
 ### Post-ledger verification
 
@@ -1076,11 +1084,11 @@ preserved and are not substituted for final RED evidence.
   8/M2, browser/wire/end-to-end calculation, independent acceptance, target-host evidence, and
   push authorization remained unclaimed. Exact `d3a29b3` subsequently received storage-only
   acceptance/publication. Slice-19 exact `f0922026e4babb08bb1d0862d6aa933227174787` was
-  D1-rejected/not authorised as a tip; slice 20 is the new local correction requiring fresh review.
+  D1-rejected/not authorised as a tip; slice 20 was then the new local correction requiring fresh review; corrected exact `d73930b43c5ac3a266bb431271df91b3e9267a68` subsequently received zero-finding acceptance and feature-only publication.
 
-### Slice 19 D1 rejection and slice 20 current correction
+### Slice 19 D1 rejection and historical slice 20 correction (subsequent publication recorded below)
 
-- Live feature is `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241`; main remains
+- Live feature was `d3a29b3dc31d2a2fc9244e7d6201d7e5ce7f3241` at that storage publication; current live feature is `e6f0f0e4d524b1350a05aa6bbf30943b49f30218` (see below); main remains
   `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Exact `d3a29b3` storage-increment acceptance and
   feature-only publication remain limited to that SHA; whole Task 8/M2 remain unaccepted.
 - **Task 4 separately:** rejected `4977260b35ff8ecb73670489b541ac206f219e2a` and publication-held
@@ -1094,16 +1102,13 @@ preserved and are not substituted for final RED evidence.
   reachable ancestors of `d3a29b3` (**9/2 later commits**), neither is reachable from main.
   **Ancestor reachability is not acceptance.** Old-line `8de2f7795556f6751b9856ac2a213570df61de5e`,
   `33dd1202481112440165636703129b5d23b1729e`, and `d1d7100b511b5a554699340289153ddfa03f8c8a`
-  are not reachable from live feature `d3a29b3` or main and are not clean-redo ancestry.
+  are reachable from neither current live feature `e6f0f0e` nor main and are not clean-redo ancestry.
 - Slice-19 exact `f0922026e4babb08bb1d0862d6aa933227174787` was rejected for D1, received
-  **PUSH AUTHORIZATION: NO**, and was not authorised as a tip. Slice 20 is the new local documentation
-  correction pending fresh independent exact-SHA review/authorization. If a corrected descendant is
-  later authorised and pushed, `f0922026` will be reachable ancestry only, not acceptance; the D1
-  rejection remains recorded.
+  **PUSH AUTHORIZATION: NO**, and was not authorised as a tip. At that historical point slice 20 was the new local documentation
+  correction pending fresh independent exact-SHA review/authorization; corrected exact `d73930b43c5ac3a266bb431271df91b3e9267a68` subsequently received zero-finding acceptance and feature-only publication. Therefore `f0922026` is reachable ancestry only, not acceptance; the D1 rejection remains recorded.
 - Whole Task 8/M2, real browser timer debounce, wire-cookie/real-browser behavior, and real
-  end-to-end anonymous calculation remain unaccepted/deferred to Tasks 3/5/9. M3 production
-  controller-phase `WorkingStateException` → Response mapping remains unimplemented/unverified and
-  mandatory before real Tasks 3/5 controllers. Non-array evidence is direct composed-guard only;
+  end-to-end anonymous calculation remain unaccepted/deferred to Tasks 5/9. M3 production
+  controller-phase `WorkingStateException` → Response mapping was unimplemented/unverified at that storage increment; subsequent Task 3 slice-3A `e6f0f0e` mapping has only the scoped ADR-0020 status, no current production route reaches its catch, and real store-driven controllers remain Task 5. Non-array evidence is direct composed-guard only;
   expired-credential logout success is not claimed; local PHP 8.6.1 CLI is not target-host/external
   evidence. M4 entry remains blocked. Six Task 1 Minors and the Task 2 legacy-harness disclosure
   Minor remain open; external-review and ALL-INKL/hosting limits are unchanged. No main, whole-M2,
@@ -1115,6 +1120,90 @@ preserved and are not substituted for final RED evidence.
   SHA-256, runtime-tree equality, grep results, new HEAD, and clean status are recorded in
   `.superpowers/sdd/2026-12-31-milestone-2-initial-usable-application/task-8-redo-slice-20-evidence.md`
   and appended to `task-8-tdd-redo-evidence.md` after commit.
-- Next is fresh independent exact-SHA review of slice 20 and explicit exact-SHA push authorization
-  before any push. After that documentation review, work proceeds **Task 3 → 5 → 6 → 7 → 9** under
-  strict TDD and exact-SHA independent review.
+- Slice 20 subsequently received fresh independent exact-SHA review with zero findings and explicit
+  exact-SHA feature-only push authorization for `d73930b43c5ac3a266bb431271df91b3e9267a68`; that SHA
+  was pushed and verified. Current work is Task 3 slice 3D and whole-Task-3 review as recorded in the
+  current Task 3 entry below, followed only after that gate by **Task 5 → 6 → 7 → 9**.
+
+## M2 Task 3 accessible presentation — current scoped entry (3A published; 3B/3C local; 3D in progress)
+
+- **Current refs:** Task 3 slice 3A exact `e6f0f0e4d524b1350a05aa6bbf30943b49f30218` was independently accepted and pushed feature-only at `2027-01-01T21:29:36.121Z`; post-push verification at `2027-01-01T21:29:44.891Z` found live feature exactly `e6f0f0e` and main unchanged at `5109e60f3161a3ef1ad8be0257e1894a54e048df`. The push fast-forwarded `d73930b..e6f0f0e`. Documentation correction `d73930b43c5ac3a266bb431271df91b3e9267a68` had previously been accepted with zero findings and pushed feature-only; rejected slice-19 `f0922026e4babb08bb1d0862d6aa933227174787` is reachable ancestry only, not acceptance. The local implementation HEAD through 3C2 is `7225c6ac8888f960b72911d90a899071033b460d`; the 3D documentation increment is additional local history, unpushed and not independently accepted for 3B/3C/3D.
+- **Evidence location:** chronological details and log names are in `.superpowers/sdd/2026-12-31-milestone-2-initial-usable-application/task-3-report.md`; slice contracts are in `task-3-addendum.md`, `task-3b-addendum.md`, `task-3c1-addendum.md`, and `task-3c2-addendum.md`; 3A acceptance/publication records are `task-3-slice-3a-independent-acceptance.md` and `task-3-slice-3a-publication.md`. These are local evidence records, not independent external evidence.
+
+### Slice 3A review/remediation history — older tips were not authorised
+
+| Candidate | Observed result and review state |
+|---|---|
+| `5a4deddd448e7cf977a1b4a9c6f58ae581ec32bf` | Initial local mapper/Kernel/translations/probe; full **525/6698**. Controller found reason-derived outcome could downgrade non-close `UNKNOWN` or rewrite close `REJECTED`; not authorised. Fixed by explicit outcome passthrough in `566c4b2`. |
+| `566c4b2f1ed96ba9e5db57dd4e7fcce7ade29a32` | Full **527/6798**. Independent turn 1 accepted production/mapping/TDD scope but returned Important F-1 for loose security-header evidence and deferred Minors F-2/F-3/F-4; whole Task 3/8 NO and PUSH NO. |
+| `48f76b886ce54771a93dc058483b29c8251ab6c9` | Test-only exact header predicate/negative controls; full **541/6866**. Independent turn 2 closed original F-1 but found residual Important F-5 duplicate `frame-ancestors` false positive; PUSH NO. |
+| `941e210264d17b5a2827e302658462b3ced8d71e` | Exactly-one duplicate rejection; full **548/6895**. Controller then found mixed-case duplicate bypass and comma/multi-policy ambiguity; not sent for acceptance and not authorised. |
+| `e6f0f0e4d524b1350a05aa6bbf30943b49f30218` | Case-insensitive directive-name counting, exactly one original trimmed lowercase `frame-ancestors 'none'`, comma rejection and all other exact header checks; full **557 tests/6928 assertions**, exit 0/stderr 0. Fresh independent archive: 228 files/181 PHP; focused proof 16/60, WorkingState 60/793, mapper unit 5/321, translator 7/252, protocol 6/45, SessionBoundary 20/448. F-1/F-5 YES, chronological TDD YES, zero new Critical/Important/Minor, local-CLI slice/mapping increment YES, whole Task 3/8 NO, exact-SHA feature-only push YES. Published as current live feature. |
+
+The production 3A contract maps conflict/overflow/closed to 409, method to 405 with fixed `Allow: POST`,
+admission to 403, close failure/warning to 500, and other allowlisted reasons to 422; codes are
+`working_state.<reason>` with de/en parity, outcome passes through exactly, and the kernel decorates
+once. **No current production route reaches the new catch.** Deferred F-2 non-store-natural
+outcome/reason text, F-3 duplicated production/harness status map, and F-4 fixed `Allow: POST` scope
+remain open. Do not push older 3A tips as candidates.
+
+### Local 3B/3C implementation evidence — not independent acceptance
+
+| Slice / exact HEAD | Literal full-suite result | Scope and evidence boundary |
+|---|---|---|
+| 3B renderer/partials `c7c3bca3bfaa4cc041484d788a7a87d37ddfd08a` | **577 tests/7059 assertions**, exit 0/stderr 0 | New contained `ViewRenderer`, chart-table and slider-field partials; chronological RED/GREEN and +20 PASS methods with zero prior changes recorded. Initial arbitrary-`InvalidArgumentException` disclosure and uncontained diagnostics were subsequently fixed, not retained as accepted behavior. |
+| 3B containment hardening `00d0d3630d325c6c5580a99109dacc2ff45d15c2` | **583 tests/7103 assertions**, exit 0/stderr 0 | Only three fixed slider-contract messages propagate; other Throwables and unsuppressed diagnostics become fixed unchained `template rendering failed`, with buffer cleanup/handler restoration. +6 PASS methods, zero prior changes. Fatal-class errors, handler discipline, allowlist synchronization and realpath-require TOCTOU remain explicit limits. |
+| 3C1 semantic layout/migration `9694a7383fe13fd28bf02e5e6d0a3f53c26b9cc0` | **601 tests/7291 assertions**, exit 0/stderr 0 | Semantic layout, content partials, de/en navigation keys, shared production renderer and optional ErrorController/NotFoundHandler paths. Initial custom-full-document wrapping defect was subsequently fixed. |
+| 3C1 legacy compatibility `f0b2bce908cc49103e1aebb3d85f0be5c204965f` | **604 tests/7323 assertions**, exit 0/stderr 0 | Legacy direct-require behavior restored; custom full-document templates pass through untouched; `error.php` is dual-context. Default legacy output is structurally equivalent but not byte-pinned. +3 PASS methods, zero prior changes. |
+| 3C2 local assets/interaction `7225c6ac8888f960b72911d90a899071033b460d` | **611 tests/7435 assertions**, exit 0/stderr 0 | Local mobile-first/focus/dark CSS and deferred value-only slider JS; no external/network/storage/eval/HTML-injection/financial authority. Focused LocalAssets 6/93, ViewRenderer 38/277, PresentationSmoke 3/38, ErrorController 9/117, NotFoundHandler 2/18, unit Http 114/1147, I18n 27/403, integration Http 176/3577. PASS-set diff exactly +7 methods, zero pre-existing changes. Static contrast light text/link/focus **17.40/6.67/6.67:1**, dark **16.44/8.89/8.89:1** against 4.5/3.0 thresholds; mathematical evidence only. |
+
+### Slice 3D current evidence and next gate
+
+- **Turn-1 scripted browser evidence is recorded** in relative SDD record `task-3d-browser-evidence.md`:
+  exact candidate `7225c6ac`, fresh clean-commit archive 246 files, real headless Firefox 162.0.2 BiDi
+  with loopback PHP `cli-server`, nine controller-inspected PNGs and sanitized logs. PASS is limited to
+  readable light/dark slider/chart rendering at 320x800/1280x900, no measured horizontal overflow,
+  computed theme colors, local CSS/JS loading, visible chart table/caption/scoped headers/text cells,
+  scripted Tab order on synthetic slider and production `/`, real Enter skip-link activation to
+  `MAIN#main-content`, real arrow/input two-way range/number sync with distinct names, and shared
+  Translator/negotiator locale switching. **Painted focus visibility was NOT PERFORMED** because headless
+  `document.hasFocus()` stayed false and even `:focus` failed (raw `outlineStyle:none`); this is neither
+  a proven defect nor a pass. BiDi `emulation.setEmulatedMedia` was NOT PERFORMED (`unknown command`);
+  dark/light used a disclosed profile pref verified by `matchMedia`. Human manual/screen-reader/WCAG
+  review was NOT PERFORMED. Bounded headed turn 2 (`moz:headless=false`, fresh profile/`--no-remote`)
+  re-confirmed Tab operability but OS focus was not obtained after launch, pointer click, or one disclosed
+  `open -a Firefox` activation; `:focus`/`:focus-visible` stayed false, `outlineStyle` stayed `none`, and
+  all eight before/after PNGs were byte-identical SHA-256 `4e93790c28e6cc4ead87faf202da6f15b56bd56d0f77be99a5dcf28151437ba8`
+  and controller-inspected (`task-3d-focus-evidence.md`). Further AppleScript/osascript was not attempted
+  due TCC/focus-theft risk; painted focus remains NOT PERFORMED, neither proven defect nor pass/universal limitation.
+- **Open i18n review item:** candidate de/en dictionaries have no dedicated slider/chart/rate-label key;
+  the synthetic slider reused `workload.rate_out_of_range` and displayed an error sentence as label despite
+  valid value 40. These were test-only routes and no current production slider/chart route exists. The
+  independent reviewer must decide whether meaningful-label coverage blocks foundation acceptance or belongs
+  to real Task 5/7 surfaces; no unreviewed key was added. Chart cells have no visible borders and wrap at
+  320px but remain readable without overflow. Cleanup was verified with no Firefox/PHP processes/listeners.
+  All results are scripted browser/`cli-server` evidence with synthetic non-financial values, not human-
+  manual, PHP 8.3/actual no-intl/other-ICU, Apache/production-SAPI, ALL-INKL/external-hosting,
+  WCAG-certification, or whole-Task-3/8/M2 evidence.
+- This 3D increment reconciles `docs/project-status.md`, `docs/execution-ledger.md`,
+  `docs/requirements-traceability.md`, and `docs/architecture-decisions.md` (ADR-0020), including the
+  subsequently accepted/published slice-20 `d73930b` and slice-3A `e6f0f0e` refs while preserving all
+  historical rejection/ancestry facts. It is documentation-only and has no fabricated RED. Turn-1 and
+  bounded headed turn-2 browser evidence is now incorporated, with painted focus still NOT PERFORMED.
+  Final exact 3D HEAD and full-suite/fixture/lint/strict-header/clean-archive/asset/disclosure/diff
+  results must be recorded in relative SDD evidence before review; no acceptance is claimed here.
+- **Next:** finish honest 3D records with the headed OS-focus limitation and open i18n review item;
+  commit the documentation
+  increment with the required trailer; run literal full `php bin/test`, all four fixtures, changed/all-
+  PHP lint and strict headers as applicable, clean-archive integrity, asset/disclosure checks and
+  `git diff --check`; generate a review package from published `e6f0f0e` to final HEAD; obtain fresh
+  independent whole-Task-3 exact-SHA review covering chronological TDD, scripted keyboard operability
+  versus unconfirmed painted focus, the synthetic meaningful-label/i18n gap, actual browser/manual limits,
+  F-2/F-3/F-4, whole Task 8 (expected NO), and exact-SHA feature-only push authorization. Push only if
+  that review explicitly authorises the exact final SHA after clean/live-ref/fast-forward checks.
+- Only after that gate: **Task 5 → 6 → 7 → 9**. Real store-driven controllers, browser timer debounce,
+  wire-cookie/real-browser behavior and real end-to-end anonymous calculation remain required. Six
+  Task 1 Minors and the Task 2 legacy-harness disclosure Minor remain open. M4 entry remains blocked
+  pending integrated/verified M2 simulation, M3 versioned persistence and fresh entry review. No engine
+  behavior/`EngineVersion`/`FINANCIAL_MODEL.md` change, main, whole-M2, external/hosting, production,
+  security-certification, GDPR or ALL-INKL acceptance is claimed.
