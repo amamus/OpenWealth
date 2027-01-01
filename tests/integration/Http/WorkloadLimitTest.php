@@ -478,10 +478,12 @@ final class WorkloadLimitTest extends TestCase
         try {
             $dir = $this->tempDir();
             $store = new WorkloadCounterStore($dir, 60, 100, 1000, 10);
-            // Keyed pseudonymity requires a high-entropy secret: anything
-            // below 32 characters is refused at the middleware floor (review
-            // round 1, Important 3). Known-public keys are additionally
-            // refused by the bootstrap resolution (see BootstrapTest).
+            // Keyed pseudonymity requires the encoding contract: exactly 64
+            // lowercase hex (32 bytes from random_bytes(32)) or the clearly
+            // labeled development key (fix round 2, Important 7 / ADR-0012).
+            // FORMAT validation only — entropy comes from the CSPRNG
+            // generator, not from these checks. Known-public keys are
+            // additionally refused by the bootstrap resolution (BootstrapTest).
             $shortConfig = $this->config($this->http(), $this->workload($dir, ['client_hash_key' => 'short']));
             $this->assertThrows(
                 static fn() => new WorkloadLimitMiddleware($shortConfig, $store),
@@ -498,7 +500,22 @@ final class WorkloadLimitTest extends TestCase
                 \InvalidArgumentException::class,
                 '31 characters must be refused'
             );
-            // A high-entropy key (>= 32 chars) is accepted.
+            // The old >= 32 character floor is tightened: a 40-character
+            // non-hex key that the previous floor accepted is now refused.
+            $oldFloorConfig = $this->config($this->http(), $this->workload($dir, ['client_hash_key' => str_repeat('k', 40)]));
+            $this->assertThrows(
+                static fn() => new WorkloadLimitMiddleware($oldFloorConfig, $store),
+                \InvalidArgumentException::class,
+                'a 40-character non-hex key must be refused under the 64-lowercase-hex contract'
+            );
+            // The controller's 32-character repeated-a probe is refused.
+            $probeConfig = $this->config($this->http(), $this->workload($dir, ['client_hash_key' => str_repeat('a', 32)]));
+            $this->assertThrows(
+                static fn() => new WorkloadLimitMiddleware($probeConfig, $store),
+                \InvalidArgumentException::class,
+                'the 32-character repeated-a probe must be refused'
+            );
+            // A contract-format key (64 lowercase hex) is accepted.
             $middleware = new WorkloadLimitMiddleware($this->config($this->http(), $this->workload($dir)), $store);
             $this->assertTrue($middleware instanceof WorkloadLimitMiddleware);
         } finally {
@@ -1027,9 +1044,10 @@ final class WorkloadLimitTest extends TestCase
             'max_client_buckets' => 1000,
             'storage_path' => $storagePath,
             'trusted_proxies' => [],
-            // High-entropy test key (>= 32 chars): the middleware refuses
-            // short keys since fix round 1 (Important 3).
-            'client_hash_key' => 'test-key-' . bin2hex(random_bytes(16)),
+            // Contract-format test key (64 lowercase hex from the CSPRNG
+            // generator): the middleware enforces the encoding contract since
+            // fix round 2 (Important 7 / ADR-0012). Format validation only.
+            'client_hash_key' => bin2hex(random_bytes(32)),
         ], $overrides);
     }
 

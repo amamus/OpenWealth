@@ -117,11 +117,35 @@ final class BootstrapTest extends TestCase
                 static fn() => \OpenWealth\resolveWorkloadHashKey([], $projectRoot),
                 \RuntimeException::class
             );
-            // A short override is not high-entropy: fail closed.
+            // A short override violates the encoding contract: fail closed.
             $this->assertThrows(
                 static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => 'short']], $projectRoot),
                 \RuntimeException::class
             );
+            // The controller's 32-character repeated-a probe is rejected
+            // under the 64-lowercase-hex encoding contract (fix round 2,
+            // Important 7 / ADR-0012).
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => str_repeat('a', 32)]], $projectRoot),
+                \RuntimeException::class,
+                'the 32-character repeated-a probe must be rejected'
+            );
+            // Malformed encodings are rejected: wrong length, uppercase,
+            // non-hex, prefixed. FORMAT validation only — entropy comes from
+            // the CSPRNG generator, not from these checks (ADR-0012).
+            foreach ([
+                '63 chars' => str_repeat('a', 63),
+                '65 chars' => str_repeat('a', 65),
+                'uppercase' => str_repeat('A', 64),
+                'non-hex' => str_repeat('g', 64),
+                'prefixed' => 'test-key-' . bin2hex(random_bytes(16)),
+            ] as $label => $malformed) {
+                $this->assertThrows(
+                    static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => $malformed]], $projectRoot),
+                    \RuntimeException::class,
+                    "malformed key ({$label}) must be rejected"
+                );
+            }
             // The committed public development key must never be selected in production.
             $this->assertThrows(
                 static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => \OpenWealth\DEV_WORKLOAD_HASH_KEY]], $projectRoot),
@@ -133,7 +157,8 @@ final class BootstrapTest extends TestCase
                 static fn() => \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => 'openwealth-dev-only-workload-hash-key']], $projectRoot),
                 \RuntimeException::class
             );
-            // A high-entropy override (>= 32 chars) is accepted.
+            // A contract-format override (64 lowercase hex from the CSPRNG
+            // generator) is accepted. Format validation only — see ADR-0012.
             $key = bin2hex(random_bytes(32));
             $this->assertSame($key, \OpenWealth\resolveWorkloadHashKey(['workload' => ['client_hash_key' => $key]], $projectRoot));
 
@@ -168,20 +193,34 @@ final class BootstrapTest extends TestCase
             $this->assertSame(\OpenWealth\DEV_WORKLOAD_HASH_KEY, $key);
             $this->assertTrue(str_contains($key, 'DEV-ONLY-NOT-FOR-PRODUCTION'), 'the development key must be clearly labeled');
 
-            // An explicit override wins in development too.
-            $override = 'dev-override-' . bin2hex(random_bytes(16));
+            // An explicit override wins in development too. Recorded contract
+            // correction (fix round 2, ADR-0012): overrides must satisfy the
+            // 64-lowercase-hex encoding contract in every environment.
+            $override = bin2hex(random_bytes(32));
             $this->assertSame($override, \OpenWealth\resolveWorkloadHashKey(
                 ['app' => ['environment' => 'development'], 'workload' => ['client_hash_key' => $override]],
                 $projectRoot
             ));
+
+            // A malformed override fails closed in development too — no
+            // silent fallback to the labeled development key.
+            $this->assertThrows(
+                static fn() => \OpenWealth\resolveWorkloadHashKey(
+                    ['app' => ['environment' => 'development'], 'workload' => ['client_hash_key' => 'not-a-contract-key']],
+                    $projectRoot
+                ),
+                \RuntimeException::class,
+                'a malformed development override must fail closed, not silently fall back'
+            );
 
             // The environment variable is honoured as an override source.
             putenv('OPENWEALTH_WORKLOAD_HASH_KEY=' . $override);
             $this->assertSame($override, \OpenWealth\resolveWorkloadHashKey(['app' => ['environment' => 'production']], $projectRoot));
             putenv('OPENWEALTH_WORKLOAD_HASH_KEY');
 
-            // The gitignored secrets file is honoured as an override source.
-            $secret = 'secrets-file-' . bin2hex(random_bytes(16));
+            // The gitignored secrets file is honoured as an override source
+            // (contract-format key, ADR-0012).
+            $secret = bin2hex(random_bytes(32));
             file_put_contents(
                 $projectRoot . '/config/secrets.php',
                 '<?php return ["workload_hash_key" => ' . var_export($secret, true) . '];'

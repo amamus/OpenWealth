@@ -232,3 +232,41 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   (Important 4), last-resort error headers (Important 5), HMAC CSPRNG encoding contract
   (Important 7 + ADR-0012), remaining minors (body-read failure, malformed local.php,
   subprocess stderr evidence, deferred legacy-constructor note).
+- Slice R2-2 committed (3 commits: 265a19f, 4763dff, f258aec): SessionConfig
+  applyIniSetting() checks every ini_set() result AND reads the effective value back
+  (fail closed before session_start; host-locked-setting branch exercised via the
+  early-output probe, mismatch branch documented as not triggerable on PHP 8.6.1 CLI);
+  cleanup charges EVERY traversed non-dot entry against the total cap BEFORE filtering
+  (incl. non-session files/dirs and the own file), removed increments only after a
+  successful unlink with explicit delete_failures telemetry; impossible future session
+  timestamps are discarded and regenerated. RED/GREEN per target; mutations A-D, E, F, G
+  killed and restored. Suite 137/2118 exit 0.
+- Slice R2-3 committed (39cb1bc): WorkloadCounterStore bounded STREAMING enumeration
+  (DirectoryIterator, no scandir) with a hard total-work cap of maxClientBuckets*4+16
+  charged per traversed non-dot entry before filtering; enumeration failure, cap excess,
+  listed-but-unreadable entries and failed expired-bucket unlinks all fail closed
+  (503/error) — never a fresh budget; future-relative or misaligned stored windows
+  (client and global independently) fail closed with evidence preserved; normal forward
+  expiry preserved. Controller probes (scandir failure at 0300, clock rollback) turned
+  into RED/GREEN regressions. Mutations H, I, J, K, L, M killed and restored (J/K needed
+  isolating scenarios). Suite 141/2170 exit 0.
+- Slice R2-4 committed (9087d33): last-resort safeErrorResponse() fallback now carries
+  the COMPLETE fixed mandatory header set (CSP, Referrer-Policy, nosniff, X-Frame-Options
+  DENY, no-store, HSTS on secure requests) via SecurityHeadersMiddleware constants — no
+  config/dictionary/template required. Nonexistent-root probe extended into
+  testLastResortFallbackCarriesTheCompleteMandatoryHeaderSet (secure + insecure).
+  Mutation (CSP removed) killed and restored. Suite 142/2188 exit 0.
+- Slice R2-5 committed (HMAC CSPRNG encoding contract, ADR-0012): WorkloadHashKey single
+  source of truth (64 lowercase hex = 32 bytes from random_bytes(32)); zero-dependency
+  bin/generate-workload-key; resolveWorkloadHashKey + WorkloadLimitMiddleware enforce the
+  contract; missing/malformed/known-public fail closed; explicit development alone may use
+  the labeled key; malformed development overrides throw. EXPLICIT RULING: format
+  validation is NOT entropy verification — entropy cannot be proven from the encoded
+  string; operators must use the CSPRNG generator. Controller's 32-char repeated-a probe
+  rejected by the contract. New WorkloadHashKeyTest; BootstrapTest/WorkloadLimitTest
+  adverse cases; recorded contract corrections (test keys updated to 64-hex). Mutations
+  N, O, P killed and restored. Suite 146/2223 exit 0.
+- Remaining round-2 slices: R2-6 remaining minors (body-read failure -> contained 500,
+  malformed non-array config/local.php throws, subprocess stderr empty/classified on
+  success across all harness runners, deferred legacy 5-arg counter constructor note with
+  reason) + R2-7 final docs and report task-1-fix-round-2-report.md.

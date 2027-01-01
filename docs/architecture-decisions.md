@@ -211,6 +211,56 @@ before CSRF; valid descriptor + token → controller; GET calculation route → 
 `WorkloadLimitTest` (validator-driven bounds matrix, metadata semantics); mutation
 checks L (admission bypassed) and M (validator removed) killed and restored.
 
+## ADR-0012 — Workload HMAC key: CSPRNG generation + strict 64-lowercase-hex encoding contract (M2 Task 1 fix round 2)
+
+**Status:** Accepted at `2027-01-01T01:03:13.000Z` (UTC).
+**Source:** independent re-review round 2, Important finding 7 (a length floor plus a
+two-string blacklist was described as "high-entropy" validation; the controller's
+`str_repeat('a', 32)` probe was accepted), resolved under the standing owner instruction
+"do not ask again, go allways with your recommanded option" by adopting the reviewer's
+recommended CSPRNG generation/encoding contract.
+
+**Decision:**
+
+1. **Production keys are exactly 64 lowercase hex characters** — the encoding of 32
+   bytes generated with `random_bytes(32)`. `WorkloadHashKey` (src/Infrastructure/
+   Security) is the single source of truth: `PATTERN`, `DEVELOPMENT_KEY`,
+   `REFUSED_PUBLIC_KEYS`, `generate()`, `isProductionFormat()`,
+   `isLabeledDevelopmentKey()`. Both `resolveWorkloadHashKey()` (bootstrap) and the
+   `WorkloadLimitMiddleware` constructor enforce the contract; missing, malformed
+   (wrong length, uppercase, non-hex, prefixed) and known-public keys fail closed.
+   Only an explicit `app.environment = 'development'` configuration may use the
+   clearly labeled `DEV-ONLY-NOT-FOR-PRODUCTION-...` key, and a malformed development
+   override throws instead of silently falling back.
+2. **A zero-dependency CSPRNG generator is provided and mandated:**
+   `php bin/generate-workload-key` (or `WorkloadHashKey::generate()`), printing one
+   64-lowercase-hex key. Operators install it via gitignored `config/local.php`,
+   `config/secrets.php` or the `OPENWEALTH_WORKLOAD_HASH_KEY` environment variable.
+3. **EXPLICIT CONTRACT RULING — entropy cannot be proven from the encoded string.**
+   The format check is FORMAT/LENGTH validation only, NOT entropy verification:
+   formatting alone does not prove entropy for every possible string (a 64-character
+   repeated string satisfies the format). The entropy guarantee comes exclusively
+   from the CSPRNG generation procedure, which is why the generator is provided,
+   tested (`WorkloadHashKeyTest`) and mandated by this ADR and the config comments.
+   No code, test or document may claim "verified entropy" or "high-entropy
+   validation". The controller's 32-character repeated-a probe is rejected by the
+   encoding contract (length), not by any entropy measurement.
+
+**Evidence:** review `task-1-review-round-2.md` (Important 7); regressions
+`WorkloadHashKeyTest` (generated keys satisfy the contract, two CSPRNG keys differ,
+format accepts only exact 64 lowercase hex, the 32-char repeated-a probe rejected,
+generation command output valid with empty stderr), `BootstrapTest`
+`testResolveWorkloadHashKeyFailsClosedOutsideDevelopment` (repeated-a-32, 63/65-char,
+uppercase, non-hex, prefixed keys all throw; contract-format key accepted) and
+`testResolveWorkloadHashKeyHonoursDevelopmentAndOverrideSources` (malformed development
+override throws; contract-format overrides honoured from config/env/secrets),
+`WorkloadLimitTest::testShortHashKeysAreRejected` (40-char non-hex key that the old
+>= 32 floor accepted is now refused); mutation checks N (middleware old floor), O
+(resolution old floor) and P (constant generator output) killed and restored.
+Recorded contract corrections: test override keys updated to 64 lowercase hex
+(`WorkloadLimitTest` helper, `FrontControllerPipelineTest::override()`,
+`BootstrapTest` dev/env/secrets overrides).
+
 ## Review rulings log
 
 M1 was executed task-by-task under review; review and dispatch decisions were recorded

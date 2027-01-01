@@ -1,0 +1,25 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+/**
+ * Zero-dependency CSPRNG generator for the workload HMAC key
+ * (M2 Task 1, fix round 2, Important 7 / ADR-0012).
+ *
+ * Usage: php bin/generate-workload-key
+ *
+ * Prints exactly one production key: 64 lowercase hex characters (32 bytes
+ * from random_bytes(32)). Install it via the gitignored config/local.php or
+ * the OPENWEALTH_WORKLOAD_HASH_KEY environment variable, e.g.:
+ *
+ *   <?php return ['workload' => ['client_hash_key' => '<paste key here>']];
+ *
+ * CONTRACT RULING: format validation cannot prove entropy — a 64-character
+ * repeated string would satisfy the format. Always generate keys with THIS
+ * command (or random_bytes(32) + bin2hex); never invent key strings by hand.
+ */
+
+require dirname(__DIR__) . '/src/autoload.php';
+
+$key = OpenWealth\Infrastructure\Security\WorkloadHashKey::generate();
+fwrite(STDOUT, $key . "\n");

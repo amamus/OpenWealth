@@ -59,13 +59,16 @@ return [
         // replaced path-based classification with explicit matched-route
         // metadata (RouteWorkload) declared at route registration.
         // HMAC key for workload client pseudonyms. Resolved fail-closed by
-        // the bootstrap (resolveWorkloadHashKey): production REQUIRES a
-        // high-entropy override (>= 32 chars) via this key, the
-        // OPENWEALTH_WORKLOAD_HASH_KEY environment variable or
-        // config/secrets.php (gitignored). Only an explicit development
-        // configuration (app.environment = 'development') may fall back to
-        // the clearly labeled non-production key. Null here means "not
-        // configured" — never a silent public default.
+        // the bootstrap (resolveWorkloadHashKey): production REQUIRES an
+        // override of exactly 64 lowercase hex characters (32 bytes from
+        // random_bytes(32)) via this key, the OPENWEALTH_WORKLOAD_HASH_KEY
+        // environment variable or config/secrets.php (gitignored). Generate
+        // keys ONLY with the CSPRNG generator (php bin/generate-workload-key)
+        // — format validation cannot prove entropy (ADR-0012). Only an
+        // explicit development configuration (app.environment =
+        // 'development') may fall back to the clearly labeled non-production
+        // key. Null here means "not configured" — never a silent public
+        // default.
         'client_hash_key' => null,
     ],
     'security' => [

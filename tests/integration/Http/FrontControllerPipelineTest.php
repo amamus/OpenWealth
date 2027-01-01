@@ -724,9 +724,11 @@ final class FrontControllerPipelineTest extends TestCase
             'session' => ['storage_path' => $sessionStorage],
             'workload' => [
                 'storage_path' => $workloadStorage,
-                // High-entropy test key: production composition fails closed
-                // without one since fix round 1 (Important 3).
-                'client_hash_key' => str_repeat('k', 40),
+                // Contract-format test key (64 lowercase hex from the CSPRNG
+                // generator): production composition fails closed without one
+                // since fix round 1 (Important 3); the encoding contract is
+                // enforced since fix round 2 (Important 7 / ADR-0012).
+                'client_hash_key' => bin2hex(random_bytes(32)),
                 // Fix round 2 (ADR-0011): path-based route classification is
                 // removed; routes declare matched-route metadata in code.
             ],

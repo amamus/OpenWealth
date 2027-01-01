@@ -20,27 +20,28 @@ use OpenWealth\Http\RouteWorkload;
 use OpenWealth\Http\Router;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
+use OpenWealth\Infrastructure\Security\WorkloadHashKey;
 use OpenWealth\Infrastructure\Session\SessionConfig;
 
 /**
  * Clearly labeled NON-PRODUCTION key for workload client hashing. It may be
  * selected ONLY by an explicit development configuration
  * (app.environment === 'development') when no override exists — never
- * silently in production (review round 1, Important 3).
+ * silently in production (review round 1, Important 3). Alias of the
+ * contract class (fix round 2, ADR-0012) kept for backward compatibility.
  */
-const DEV_WORKLOAD_HASH_KEY = 'DEV-ONLY-NOT-FOR-PRODUCTION-openwealth-workload-hmac-key';
+const DEV_WORKLOAD_HASH_KEY = WorkloadHashKey::DEVELOPMENT_KEY;
 
 /**
  * Known-public key material that must never be used outside explicit
  * development, even when explicitly configured: the labeled development key
  * above and the previously committed public fallback key (review round 1,
  * Important 3 — the committed key must never be selected, silently or
- * otherwise, in production).
+ * otherwise, in production). Alias of the contract class (ADR-0012).
+ *
+ * @var list<string>
  */
-const REFUSED_PUBLIC_HASH_KEYS = [
-    'DEV-ONLY-NOT-FOR-PRODUCTION-openwealth-workload-hmac-key',
-    'openwealth-dev-only-workload-hash-key',
-];
+const REFUSED_PUBLIC_HASH_KEYS = WorkloadHashKey::REFUSED_PUBLIC_KEYS;
 
 /**
  * Composition root (M2 Task 1; pipeline reordered in fix round 2, ADR-0011).
@@ -208,18 +209,26 @@ function buildWorkloadCounterStore(array $config, string $projectRoot): Workload
 
 /**
  * Resolve the HMAC key for workload client pseudonyms, fail-closed outside
- * explicit development (review round 1, Important 3).
+ * explicit development (review round 1, Important 3; encoding contract
+ * tightened in fix round 2, Important 7 / ADR-0012).
  *
  * Override sources, in priority order: the configured
  * workload.client_hash_key, the OPENWEALTH_WORKLOAD_HASH_KEY environment
  * variable, and the gitignored config/secrets.php (workload_hash_key).
  *
- * - environment 'development' (explicit only): the override, or the clearly
- *   labeled DEV_WORKLOAD_HASH_KEY when no override exists.
- * - any other environment (production default): a high-entropy override
- *   (at least 32 characters) is REQUIRED; the labeled development key is
- *   refused. Missing, empty, short or malformed configuration throws —
- *   the committed public key is never silently selected.
+ * - environment 'development' (explicit only): a contract-format override,
+ *   or the clearly labeled DEV_WORKLOAD_HASH_KEY when no override exists.
+ *   A malformed override throws — no silent fallback.
+ * - any other environment (production default): an override of EXACTLY 64
+ *   lowercase hex characters (32 bytes from random_bytes(32)) is REQUIRED;
+ *   the labeled development key and known-public material are refused.
+ *   Missing, empty, short or malformed configuration throws — the committed
+ *   public key is never silently selected.
+ *
+ * HONESTY RULE (ADR-0012): the format check is FORMAT/LENGTH validation
+ * only. Entropy cannot be proven from the encoded string; operators MUST
+ * generate keys with the CSPRNG generator (bin/generate-workload-key or
+ * WorkloadHashKey::generate()). Nothing here verifies entropy.
  *
  * @param array<string, mixed> $config full application config
  */
@@ -257,14 +266,35 @@ function resolveWorkloadHashKey(array $config, string $projectRoot): string
         }
     }
 
-    if ($environment === 'development') {
-        return $override ?? DEV_WORKLOAD_HASH_KEY;
-    }
-
-    if ($override === null || strlen($override) < 32 || in_array($override, REFUSED_PUBLIC_HASH_KEYS, true)) {
+    // Fix round 2 (Important 7 / ADR-0012): strict encoding contract.
+    // FORMAT/length validation only — entropy comes from the CSPRNG
+    // generator (bin/generate-workload-key), never from these checks.
+    $isDevelopment = $environment === 'development';
+    if ($override === null) {
+        if ($isDevelopment) {
+            // Only an explicit development configuration may use the clearly
+            // labeled non-production key.
+            return WorkloadHashKey::DEVELOPMENT_KEY;
+        }
         throw new \RuntimeException(
-            'workload.client_hash_key requires a high-entropy override (at least 32 characters, '
-            . 'not known-public key material) outside explicit development; failing closed'
+            'workload.client_hash_key requires a 64-lowercase-hex override (32 bytes from random_bytes(32); '
+            . 'generate with bin/generate-workload-key) outside explicit development; failing closed'
+        );
+    }
+    if (WorkloadHashKey::isLabeledDevelopmentKey($override)) {
+        if ($isDevelopment) {
+            return $override;
+        }
+        throw new \RuntimeException('the labeled development key is refused outside explicit development; failing closed');
+    }
+    if (in_array($override, WorkloadHashKey::REFUSED_PUBLIC_KEYS, true)) {
+        throw new \RuntimeException('known-public key material is refused; failing closed');
+    }
+    if (!WorkloadHashKey::isProductionFormat($override)) {
+        throw new \RuntimeException(
+            'workload.client_hash_key must be exactly 64 lowercase hex characters (32 bytes from random_bytes(32); '
+            . 'generate with bin/generate-workload-key). Format validation cannot prove entropy — operators must '
+            . 'use the CSPRNG generator (ADR-0012); failing closed'
         );
     }
     return $override;

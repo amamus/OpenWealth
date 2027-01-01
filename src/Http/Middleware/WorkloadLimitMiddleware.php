@@ -8,6 +8,7 @@ use OpenWealth\Http\Request;
 use OpenWealth\Http\Response;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
+use OpenWealth\Infrastructure\Security\WorkloadHashKey;
 
 /**
  * Every-request counter admission (M2 Task 1; prompt §60/§61; fix round 2,
@@ -54,15 +55,20 @@ final class WorkloadLimitMiddleware
             throw new \InvalidArgumentException('workload config section must be an array');
         }
 
-        // Keyed pseudonymity requires a high-entropy secret: short keys
-        // (including the previously committed public development key) are
-        // refused (review round 1, Important 3; encoding contract tightened
-        // in fix round 2, ADR-0012). Resolution and the production
-        // fail-closed rule live in the bootstrap (resolveWorkloadHashKey);
-        // this constructor enforces the floor.
+        // Encoding contract (fix round 2, Important 7 / ADR-0012): the key
+        // must be exactly 64 lowercase hex characters (32 bytes from
+        // random_bytes(32)) or the clearly labeled non-production development
+        // key. FORMAT/length validation only — entropy comes from the CSPRNG
+        // generator (bin/generate-workload-key), never from this check;
+        // formatting alone does not prove entropy for every possible string.
+        // Resolution and the production fail-closed rule live in the
+        // bootstrap (resolveWorkloadHashKey).
         $hashKey = $workload['client_hash_key'] ?? '';
-        if (!is_string($hashKey) || strlen($hashKey) < 32) {
-            throw new \InvalidArgumentException('workload.client_hash_key must be a high-entropy string of at least 32 characters');
+        if (!is_string($hashKey) || (!WorkloadHashKey::isProductionFormat($hashKey) && !WorkloadHashKey::isLabeledDevelopmentKey($hashKey))) {
+            throw new \InvalidArgumentException(
+                'workload.client_hash_key must be exactly 64 lowercase hex characters (32 bytes from random_bytes(32); '
+                . 'generate with bin/generate-workload-key) or the clearly labeled development key'
+            );
         }
         $this->clientHashKey = $hashKey;
 
