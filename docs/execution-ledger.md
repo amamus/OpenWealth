@@ -3,7 +3,7 @@
 - **Historical M1 branch:** `feat/milestone-1-foundation`
 - **Pre-Task-8 BASE:** `a716ac3ab640744b4f74cbbcf594e4d2fa27aee6`
 - **HEAD before cleanup commit `536c55ea1c91d48a4fb4607544a2bb276e5f8610`:** `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf`
-- **Updated:** 2026-12-31 (UTC), including the P01 release-candidate evidence below
+- **Updated:** 2027-01-01T15:29:31.533Z (UTC), including P01, M2 Task 2 publication reconciliation, and the local Task 4 candidate evidence below
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
@@ -636,3 +636,87 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   claim is made. PHP 8.3, actual no-intl/other-ICU hosts, real browsers, Apache/real SAPI,
   ALL-INKL, native admission/header behavior, measured resource use, M2 simulation, M3
   persistence, M4 entry, and independent external reviews remain open.
+
+## M2 Task 2 publication reconciliation (2027-01-01T15:29:31.533Z)
+
+- Fresh SSH live refs: feature `c57e852a0183d30df0fe1a3807af1fc18f538801`, main
+  `5109e60f3161a3ef1ad8be0257e1894a54e048df`, M4 feature
+  `f321d840844b7d13924f181baabdf7224666ff9b`. Log:
+  `/tmp/openwealth-live-refs-task4-final-docs.txt`, exit 0/stderr 0.
+- Task 2 content candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was independently
+  accepted. Documentation/publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801`
+  then passed clean-archive **251 tests/4496 assertions**, 96-file PHP lint, disclosure
+  scan, independent exact-HEAD review, and explicit **PUSH AUTHORIZATION: YES**. The
+  controller pushed exactly that SHA over SSH and verified the live feature ref.
+- Earlier statements that Task 2 was local or awaiting publication are historical
+  pre-push records, not the current state. Publication is feature-branch-only; main did
+  not change and no whole-M2/external/hosting acceptance is claimed. Full evidence:
+  gitignored SDD `task-2-publication-evidence.md` and
+  `/tmp/openwealth-task2-archive-full.txt`.
+
+## M2 Task 4 local candidate — not accepted or published
+
+Status at code HEAD `0ec68dbc7eda165729a6b27aedec39721b931f11`, followed by this
+unaccepted documentation candidate: slices 4A–4E and all interim-review remediations are
+implemented locally. No Task 4 SHA has been pushed. Engine `0.3.1` is a local PATCH
+candidate, not a released engine.
+
+### Slice evidence
+
+| Slice / commit | Focused RED → GREEN evidence | Full-suite evidence |
+|---|---|---|
+| 4A household/provenance through `24e2365` | Per-class RED/GREEN matrix in gitignored SDD `task-4-evidence.md`; household aggregate GREEN 7/39 and directory 42/159 at that increment | `task4-household-full.txt`: **312/4719**, exit 0/stderr 0 |
+| 4B property/acquisition through `b1ef2e4` | Acquisition derivation RED 8 tests/3 failures/5 errors → GREEN 8/31; Property directory at increment 41/189 | `task4-acquisition-derivation-full.txt`: **348/4891**, exit 0/stderr 0 |
+| 4C investments `58c62c1` | RED 15 tests/6 failures/9 errors → GREEN **15/65** | `task4-portfolio-full.txt`: **363/4956**, exit 0/stderr 0 |
+| 4D capacity `552c780` | RED 11 tests/1 failure/10 errors → GREEN **11/130**; independent Decimal fixture 5/5 | `task4-capacity-final-full.txt`: **374/5086**, exit 0/stderr 0 |
+| 4E primitives `4462c84` | AcquisitionInput 4/15 and InputLimits 3/7 GREEN | **381/5108**, exit 0/stderr 0 |
+| 4E snapshot `7dff59b` | Focused GREEN **5/31**; nested canonical round-trip | `task4-snapshot-full.txt`: **386/5139**, exit 0/stderr 0 |
+| 4E validator `01937b8` | Initial matrix GREEN **15/59** | `task4-validator-full.txt`: **401/5198**, exit 0/stderr 0 |
+| Validator format order `71357d6` | RED proved `invalid_reference` instead of intended `invalid_value` → GREEN **16/60** | `task4-validator-id-format-full.txt`: **402/5199**, exit 0/stderr 0 |
+
+Every log name in these tables is a suffix of the path prefix `/tmp/openwealth-`; the
+complete per-class RED/GREEN log matrix is preserved in gitignored SDD
+`task-4-evidence.md`. Every cited
+full-suite stderr file is empty and every cited PHP test file linted before execution.
+
+### Interim-review remediation evidence
+
+The read-only interim reviewer examined only `c57e852..552c780` (4A–4D), excluded later
+4E commits, and returned C1, I1–I3, and three Minor findings without acceptance. The
+following controller-run remediation is **not** independent final acceptance:
+
+| Finding / commit | Valid focused RED → GREEN | Full suite |
+|---|---|---|
+| C1 provenance `0860ca8` | Derivation RED 12 tests/21 assertions/3 failures/4 errors → GREEN **12/47**; validator RED 17/61/1 failure → GREEN **17/65**. Logs `task4-c1-derivation-red.txt`, `task4-c1-validator-red.txt` and corresponding GREEN files | `task4-c1-full-031.txt`: **407/5220**, exit 0/stderr 0 |
+| I1 aggregate rounding `1bb5f1c` | Derivation RED **14/60/2 errors** → GREEN **14/74**; validator RED **18/66/1 failure** → GREEN **18/68**. Logs `task4-i1-derivation-red.txt`, `task4-i1-validator-red.txt` and GREEN files | `task4-i1-full-final.txt`: **410/5250**, exit 0/stderr 0 |
+| I2 fixation/metadata `45ef3f6` | Capacity RED **16/136/7 failures** → GREEN **16/178**; result invariants RED **4/4/4 failures** → GREEN **4/17**. Logs `task4-i2-capacity-red.txt`, `task4-i2-result-red.txt` and GREEN files | `task4-i2-full.txt`: **419/5315**, exit 0/stderr 0 |
+| I3 JSON boundary `504368d` | Four class-absent RED errors/0 assertions → GREEN **4/34**. Logs `task4-i3-json-red.txt` and `task4-i3-json-green.txt` | `task4-i3-full.txt`: **423/5349**, exit 0/stderr 0 |
+| Minors `d4adb7e` | Housing RED **7/30/1 failure** → GREEN **7/32**; Asset RED **7/20/1 failure** → GREEN **7/20**; validator RED **19/69/1 failure** → GREEN **19/69** | `task4-minors-full.txt`: **426/5354**, exit 0/stderr 0 |
+
+Engine `0.3.1` had a separate valid RED (`task4-engine-031-red.txt`: expected 0.3.1,
+actual 0.3.0) and GREEN (`task4-engine-031-green.txt`: 1 test/2 assertions). C1 introduced
+the provenance matrix; I1 accepts `forwardMatch || reverseMatch` without claiming a
+universal inverse; I2 uses actual fixation probes and state-specific result evidence;
+I3 keeps Domain types strict and normalizes only schema-declared JSON float fields.
+
+### Current verification and remaining gate
+
+- Focused directories: Household **44/163**, Property **51/247**, Investment **15/65**,
+  Model **47/172**, Mortgage **36/965**, all exit 0/stderr 0. Logs:
+  `/tmp/openwealth-task4-final-*-directory.txt`.
+- `derive_reference_values.py`: exit 0/stderr 0, including exact Decimal aggregate
+  reverse-only/neither-direction boundaries (`task4-minors-reference.txt`).
+- `derive_mortgage_capacity_reference_values.py`: **5/5**, exit 0/stderr 0
+  (`task4-minors-capacity-reference.txt`).
+- `verify_annuity.py`: exit 0/stderr 0 (`task4-minors-verify-annuity.txt`).
+- `verify_mortgage_capacity.py`: **5/5**, exit 0/stderr 0; PHP/Decimal residual delta **0**
+  and month-6 delta **0** (`task4-minors-verify-capacity.txt`). The documented 12-cent
+  cross-runtime tolerance remains for other runtimes and every delta is printed.
+- Full working-tree suite: **426 tests/5354 assertions, exit 0/stderr 0**
+  (`task4-minors-full.txt`). This is local PHP 8.6.1 CLI evidence only.
+
+A fresh independent final Task 4 reviewer must inspect the exact documentation HEAD.
+Clean-archive lint/full-suite/fixture/disclosure checks and explicit exact-SHA publication
+authorization remain outstanding. Only then may the reviewed feature increment be pushed;
+Task 8 → 3 → 5 → 6 → 7 → 9 follows acceptance. The six Task 1 Minors, Task 2 legacy-
+harness disclosure Minor, M3/M4 entry gates, and every external/hosting gate remain open.

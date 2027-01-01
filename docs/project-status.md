@@ -1,10 +1,18 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01T14:56:09.777Z (UTC), Task 4 local slices 4A–4D verified at 374 tests/5086 assertions; engine `0.3.0` candidate documented
-- **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main was re-verified before this Task 2 documentation update and did not change.
-- **M2 branch:** the pre-publication live check recorded `feat/milestone-2-initial-usable-application` at Task 1 documentation HEAD `2814f30765fe3941b01196fa45751f5412166d6d`. Task 2 candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was local at review time and received **ACCEPT TASK 2 CANDIDATE — 0 Critical, 0 Important, 0 new Minor** from independent reviewer turn 2; all three turn-1 Important findings were closed and Task 4 handoff was approved. Candidate suite: **251 tests/4496 assertions, exit 0**. Publication remains exact-HEAD evidence/review gated.
-- **Task state:** Task 1 and Task 2 candidate acceptances and the Task 4 handoff are feature-branch-only; Tasks 4 onward and M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain deferred. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
-- **Task 4 local progress:** slices 4A–4D now have canonical household/property/investment inputs, acquisition derivation, and bounded MortgageCapacity. The actual working-tree full suite passed **374 tests/5086 assertions, exit 0, stderr 0**; MortgageCapacity passed **11/130**, and both existing and new independent fixture derivations exited 0. Engine `0.3.0` is a local candidate, not a published release. InputSnapshot/aggregate field-code validation, final clean-archive Task 4 verification, independent review, and publication remain outstanding.
+- **Updated:** 2027-01-01T15:29:31.533Z (UTC), Task 4 code/remediation candidate verified at **426 tests/5354 assertions**; engine `0.3.1` remains a local candidate
+- **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main, M2 feature, and M4 feature refs were re-verified over SSH at the update timestamp; main did not change.
+- **M2 branch:** Tasks 1 and 2 are published **feature-branch-only**. Task 2 content candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was independently accepted; documentation/publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801` then passed clean-archive **251 tests/4496 assertions**, received explicit push authorization, and is the current live `feat/milestone-2-initial-usable-application` HEAD. No Task 4 commit has been pushed.
+- **Task state:** Task 4 implementation and interim-review remediation are local and unaccepted; binding order continues only after Task 4 acceptance with Task 8 → 3 → 5 → 6 → 7 → 9. M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain open. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
+- **Task 4 local progress:** slices 4A–4E and the interim C1/I1–I3/Minor remediations exist through code HEAD `0ec68dbc7eda165729a6b27aedec39721b931f11` plus this documentation candidate. The actual working-tree full suite passed **426 tests/5354 assertions, exit 0, stderr 0**. Engine `0.3.1` is not published. Fresh final independent Task 4 review, exact documentation-HEAD clean-archive verification, and publication remain outstanding.
+
+Task 4 focused evidence includes AcquisitionDerivation **14/74**, InputSnapshotValidator
+**19/69**, MortgageCapacity **16/178**, MortgageCapacityResult **4/17**, JSON codec
+**4/34**, Household directory **44/163**, Property directory **51/247**, Investment
+directory **15/65**, and Model directory **47/172**. Independent reference and capacity derivations,
+`verify_annuity.py`, and `verify_mortgage_capacity.py` all exited 0 with empty stderr;
+the PHP/Decimal residual and month-6 deltas were both exactly **0**. These are local
+PHP 8.6.1 CLI results, not target-host or independent final-review evidence.
 
 M1 delivered monthly financial primitives. The §72 integrated household simulation
 is confirmed for M2 under D-M2.1. The master design remains a draft; this decision
@@ -94,16 +102,16 @@ target-host verification.
 
 ## Next action
 
-M2 Task 4 continues locally with slice 4E InputSnapshot and aggregate field-code
-validation. Continue M2 only in the
-reviewed dependency order `1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`, with strict TDD, one
-focused target per invocation, full regression, and independent task reviews. Publish
-only exact HEADs with independent acceptance and current live-ref/clean-archive evidence;
-any documentation HEAD later than `09d4002` needs its own publication review.
-Feature-branch publication is not `main` or whole-M2 acceptance. M4 remains blocked until
-integrated/verified M2 simulation and M3 versioned persistence exist. P01’s deferred
-Minor line-anchoring observation remains assigned to final-review triage; M3+ decisions
-and M9 external gates remain separate.
+M2 Task 4 code and interim-review remediation are complete locally, but Task 4 is not
+accepted. Next verify the exact documentation HEAD from a clean archive, run lint/full
+suite/fixture/disclosure checks, and obtain a fresh independent final review before any
+authorised feature-branch push. Continue M2 only in the reviewed dependency order
+`1 → 2 → 4 → 8 → 3 → 5 → 6 → 7 → 9`, with strict TDD, one focused target per invocation,
+full regression, and independent task reviews. Publish only exact HEADs with independent
+acceptance and current live-ref/clean-archive evidence. Feature-branch publication is not
+`main` or whole-M2 acceptance. M4 remains blocked until integrated/verified M2 simulation
+and M3 versioned persistence exist. P01’s deferred Minor line-anchoring observation remains
+assigned to final-review triage; M3+ decisions and M9 external gates remain separate.
 
 ### M2 entry requirements
 

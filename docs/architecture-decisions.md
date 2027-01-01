@@ -901,10 +901,13 @@ with your recommanded option". No authority to merge to `main` was inferred.
 
 ## ADR-0017 — General decimal parsing and request-scoped locale negotiation (M2 Task 2)
 
-**Status:** Candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` accepted by independent
-reviewer turn 2 on 2027-01-01 with 0 Critical, 0 Important, and 0 new Minor findings.
-Task 4 handoff approved. Publication remains subject to exact-HEAD clean-archive/live-ref
-verification and review; this is not `main`, whole-M2, M4, or external/hosting acceptance.
+**Status:** Content candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was accepted by
+independent reviewer turn 2 with 0 Critical, 0 Important, and 0 new Minor findings.
+Documentation/publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801` subsequently
+passed clean-archive **251 tests/4496 assertions** and 96-file PHP lint, received independent
+exact-HEAD acceptance and explicit push authorization, and was pushed feature-only. Live
+feature `c57e852` and main `5109e60f3161a3ef1ad8be0257e1894a54e048df` were re-verified at
+2027-01-01T15:29:31.533Z. This is not `main`, whole-M2, M4, or external/hosting acceptance.
 
 1. **General decimals and money are distinct boundaries.** `parseDecimal()` returns an
    arbitrary-precision canonical string without floats or the monetary envelope.
@@ -950,6 +953,69 @@ verification and review; this is not `main`, whole-M2, M4, or external/hosting a
    /whole-session output and raw failure printers are not claimed fixed. PHP 8.3, actual
    no-intl/other-ICU hosts, real browsers, Apache/real SAPI, ALL-INKL, and independent
    external reviews remain open.
+
+## ADR-0018 — Canonical input provenance, aggregate rounding, fixation capacity, and JSON boundary (M2 Task 4)
+
+**Status:** Local code candidate `0ec68dbc7eda165729a6b27aedec39721b931f11` plus this
+unaccepted documentation candidate. Full working-tree suite: **426 tests/5354 assertions,
+exit 0/stderr 0** on local PHP 8.6.1. Engine `0.3.1` is a local PATCH candidate. The
+interim reviewer’s C1/I1–I3/Minor findings were remediated with focused RED/GREEN evidence,
+but fresh final independent Task 4 acceptance, exact-HEAD clean-archive verification, and
+publication remain outstanding.
+
+1. **Canonical snapshot and completeness are explicit.** Schema version 1 preserves exact
+   keys, collection order, technical identities, integer-cent money, and four provenance
+   states. Structural errors and missing information remain distinct. Raw `isComplete()`
+   describes the submitted snapshot, not calculation readiness: an unknown derivation
+   target keeps the raw snapshot incomplete even when a separate deterministic derivation
+   succeeds. Derived values never overwrite or reclassify original provenance.
+2. **Acquisition provenance follows field role.** Confirmed/estimated required costs are
+   added with checked integer arithmetic; unknown required values remain incomplete;
+   `not_applicable` itemised costs skip only their own contribution. Unused alternate-basis
+   fields must be `not_applicable`: unknown is incomplete and a known value conflicts.
+   An applicable target may be unknown (derive separately), or known (compare without
+   overwrite), but not `not_applicable`. `derivedField` is non-null only when an unknown
+   target was actually derived. Two unknown values under `sourceDirection=both` do not
+   permit unilateral derivation.
+3. **Aggregate consistency is directional but not a universal inverse.** Two known values
+   are accepted when `totalBudgetFromPrice(price) === budget` OR
+   `priceFromTotalBudget(budget).priceCents === price`. The exact integer identity
+   `price + costs = budget` remains mandatory and a pair matching neither direction
+   conflicts. At rate `0.08`, price `92592594` and budget `100000001` match in reverse
+   although forward gives `100000002`; derived outputs at `99999999`, `100000000`, and
+   `100000001` were revalidated and independently checked with exact Decimal arithmetic.
+4. **Fixation capacity uses proofs, not implied successor rates.** A one-cent probe through
+   fixation propagates proven infeasibility by monotonicity. An unlowered natural
+   `payment × term` bound cannot be repaid within shorter fixation because actual payments
+   total at most `payment × fixation`; it therefore remains `fixation_limited` after the
+   one-cent probe. A policy/envelope-lowered upper bound is also probed: if repaid,
+   monotonicity proves all smaller allowed principals and returns `policy_capped` or
+   `envelope_capped` without a successor assumption; policy has deterministic precedence.
+   Otherwise the result remains fixation-limited. No natural-bound optimal or fabricated
+   beyond-fixation next-cent branch exists.
+5. **Capacity metadata has state-specific evidence.** `searchIterations` counts actual
+   completed candidate evaluations, including probes; an over-bound attempt throws before
+   incrementing. `evaluatedThroughMonth` is the
+   maximum month in actual entries across every evaluation, including discarded binary-
+   search candidates; null means no evaluation retained an entry. Caps require a repaid
+   proven maximum, `optimal` an actual failed next-cent evaluation, `infeasible` failed
+   one-cent evidence, and `fixation_limited` real probe metadata without a maximum/next-
+   cent claim. Contradictory manually constructed results are rejected.
+6. **JSON normalization stays outside Domain.** `Infrastructure\Input\JsonSnapshotCodec`
+   converts integer JSON tokens to float only for schema-declared float fields; integer
+   scalars and money remain strict. Encoding uses `JSON_THROW_ON_ERROR |
+   JSON_PRESERVE_ZERO_FRACTION`, preserving `0.0`, `1.0`, and `500.0`. Default decode
+   bounds are 65,536 bytes and depth 32; malformed, oversized, deep, non-object, and
+   unencodable inputs fail without echoing payloads. Semantic validation remains in
+   `InputSnapshotValidator`.
+7. **Minor invariants and evidence limits.** Expected rental growth is strictly greater
+   than `-1.0`; immediate acquisition equity rejects a `not_applicable` recorded value,
+   while unknown remains unknown. Focused evidence includes AcquisitionDerivation 14/74,
+   InputSnapshotValidator 19/69, MortgageCapacity 16/178, CapacityResult 4/17, and JSON
+   integration 4/34. Independent derivations and annuity/capacity verification exited 0;
+   PHP/Decimal residual and month-6 deltas were both 0. These are not PHP 8.3, real-SAPI,
+   browser, ALL-INKL, or independent external results. Six Task 1 Minors and the Task 2
+   legacy-harness disclosure Minor remain open.
 
 ## Review rulings log
 
