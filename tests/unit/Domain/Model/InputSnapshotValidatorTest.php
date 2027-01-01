@@ -350,6 +350,18 @@ final class InputSnapshotValidatorTest extends TestCase
         );
     }
 
+    public function testAggregateValidatorAcceptsCanonicalReverseRoundingMatch(): void
+    {
+        $data = CanonicalSnapshotFixtures::validData();
+        $data['acquisition']['value'] = $this->aggregateAcquisition(100000001, 92592594);
+
+        $result = $this->validator()->validate($data);
+
+        $this->assertSame([], $result->issues());
+        $this->assertTrue($result->isValid());
+        $this->assertTrue($result->isComplete());
+    }
+
     public function testAcquisitionTargetProvenanceAndConflictFieldAreValidated(): void
     {
         $notApplicableTarget = CanonicalSnapshotFixtures::validData();
@@ -501,10 +513,10 @@ final class InputSnapshotValidatorTest extends TestCase
     }
 
     /** @return array<string, mixed> */
-    private function aggregateAcquisition(int $budget): array
+    private function aggregateAcquisition(int $budget, int $price = 92592593): array
     {
         $data = CanonicalSnapshotFixtures::acquisitionData();
-        $data['purchasePriceCents'] = ['value' => 92592593, 'provenance' => 'confirmed'];
+        $data['purchasePriceCents'] = ['value' => $price, 'provenance' => 'confirmed'];
         $data['totalBudgetCents'] = ['value' => $budget, 'provenance' => 'confirmed'];
         $data['sourceDirection'] = ['value' => 'both', 'provenance' => 'confirmed'];
         $data['costBasis'] = ['value' => 'aggregate_rate', 'provenance' => 'confirmed'];

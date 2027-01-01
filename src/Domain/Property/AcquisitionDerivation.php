@@ -123,30 +123,35 @@ final class AcquisitionDerivation
         $derivedField = null;
         if ($source === 'purchase_price') {
             $price = $acquisition->purchasePriceCents->requireKnownCents();
-            $budget = $this->calculator->totalBudgetFromPrice($price, $rate);
+            $target = $acquisition->totalBudgetCents;
+            $this->assertApplicableTarget($target);
+            if ($target->provenance === Provenance::Unknown) {
+                $budget = $this->calculator->totalBudgetFromPrice($price, $rate);
+                $derivedField = 'totalBudgetCents';
+            } else {
+                $budget = $target->requireKnownCents();
+                $this->assertAggregateConsistent($price, $budget, $rate);
+            }
             // The M1 rate is non-negative and rounding is monotonic, so budget >= price.
             $costs = $budget - $price;
-            $derivedField = $this->derivedFieldForTarget(
-                $acquisition->totalBudgetCents,
-                $budget,
-                'totalBudgetCents'
-            );
         } elseif ($source === 'total_budget') {
             $budget = $acquisition->totalBudgetCents->requireKnownCents();
-            $derived = $this->calculator->priceFromTotalBudget($budget, $rate);
-            $price = $derived['priceCents'];
-            $costs = $derived['costsCents'];
-            $derivedField = $this->derivedFieldForTarget(
-                $acquisition->purchasePriceCents,
-                $price,
-                'purchasePriceCents'
-            );
+            $target = $acquisition->purchasePriceCents;
+            $this->assertApplicableTarget($target);
+            if ($target->provenance === Provenance::Unknown) {
+                $derived = $this->calculator->priceFromTotalBudget($budget, $rate);
+                $price = $derived['priceCents'];
+                $costs = $derived['costsCents'];
+                $derivedField = 'purchasePriceCents';
+            } else {
+                $price = $target->requireKnownCents();
+                $this->assertAggregateConsistent($price, $budget, $rate);
+                $costs = $budget - $price;
+            }
         } elseif ($source === 'both') {
             $price = $acquisition->purchasePriceCents->requireKnownCents();
             $budget = $acquisition->totalBudgetCents->requireKnownCents();
-            if ($this->calculator->totalBudgetFromPrice($price, $rate) !== $budget) {
-                throw new AcquisitionConflictException('Dual acquisition sources are inconsistent');
-            }
+            $this->assertAggregateConsistent($price, $budget, $rate);
             $costs = $budget - $price;
         } else {
             throw new \InvalidArgumentException('Unsupported acquisition source direction');
@@ -164,14 +169,31 @@ final class AcquisitionDerivation
         );
     }
 
+    private function assertAggregateConsistent(int $price, int $budget, float $rate): void
+    {
+        if ($this->calculator->totalBudgetFromPrice($price, $rate) === $budget) {
+            return;
+        }
+        $reverse = $this->calculator->priceFromTotalBudget($budget, $rate);
+        if ($reverse['priceCents'] === $price) {
+            return;
+        }
+        throw new AcquisitionConflictException('Acquisition source values are inconsistent');
+    }
+
+    private function assertApplicableTarget(MoneyInput $target): void
+    {
+        if ($target->provenance === Provenance::NotApplicable) {
+            throw new \InvalidArgumentException('An applicable derivation target cannot be not applicable');
+        }
+    }
+
     private function derivedFieldForTarget(
         MoneyInput $target,
         int $expectedCents,
         string $field
     ): ?string {
-        if ($target->provenance === Provenance::NotApplicable) {
-            throw new \InvalidArgumentException('An applicable derivation target cannot be not applicable');
-        }
+        $this->assertApplicableTarget($target);
         if ($target->provenance === Provenance::Unknown) {
             return $field;
         }

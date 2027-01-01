@@ -121,3 +121,39 @@ costs = 100_000_000 - price
 print("price cents:", price, "=> EUR", price / 100)
 print("costs cents:", costs, "=> EUR", costs / 100)
 print("round-trip budget from price:", rhu_cents(price * 1.08))
+
+print()
+print("== Aggregate canonical rounding consistency boundaries (exact Decimal) ==")
+rate = Decimal("0.08")
+factor = Decimal("1") + rate
+
+
+def decimal_price_from_budget(budget: int) -> int:
+    return int((Decimal(budget) / factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def decimal_budget_from_price(price: int) -> int:
+    return int((Decimal(price) * factor).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def decimal_consistent(price: int, budget: int) -> bool:
+    return decimal_budget_from_price(price) == budget or decimal_price_from_budget(budget) == price
+
+
+boundary_values = {}
+for budget in (99_999_999, 100_000_000, 100_000_001):
+    reverse_price = decimal_price_from_budget(budget)
+    forward_budget = decimal_budget_from_price(reverse_price)
+    boundary_values[budget] = (reverse_price, forward_budget)
+    print("budget", budget, "reverse price", reverse_price, "forward budget", forward_budget,
+          "consistent", decimal_consistent(reverse_price, budget))
+    assert decimal_consistent(reverse_price, budget)
+
+assert boundary_values[99_999_999] == (92_592_592, 99_999_999)
+assert boundary_values[100_000_000] == (92_592_593, 100_000_000)
+assert boundary_values[100_000_001] == (92_592_594, 100_000_002)
+assert decimal_budget_from_price(92_592_594) == 100_000_002
+assert decimal_price_from_budget(100_000_001) == 92_592_594
+assert decimal_consistent(92_592_594, 100_000_001)
+assert not decimal_consistent(92_592_593, 100_000_001)
+print("reverse-only match and neither-direction conflict references verified")

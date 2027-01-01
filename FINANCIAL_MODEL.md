@@ -206,10 +206,23 @@ therefore retains its source direction, while two known consistent sources may u
 `sourceDirection=both`.
 
 For the aggregate-rate basis, the service composes `AcquisitionCostCalculator` rather
-than duplicating its formula. Dual aggregate sources use `totalBudgetFromPrice` as the
-consistency check. Derived results record source direction, derived field, cost basis,
-engine version, and input schema version separately from the original inputs. They have
-no market-value field, so acquisition/transaction costs cannot become market value.
+than duplicating its formula. Two known values are consistent when either canonical
+rounded direction reproduces the supplied counterpart:
+
+```text
+forward_match = totalBudgetFromPrice(price, rate) === budget
+reverse_match = priceFromTotalBudget(budget, rate).priceCents === price
+consistent    = forward_match || reverse_match
+```
+
+This direction-independent relation lets derived outputs be revalidated even when the
+opposite rounded direction differs by one cent. For example, price `92592594` and budget
+`100000001` at rate `0.08` match in reverse although the forward result is `100000002`.
+This is not a universal inverse round-trip claim. The exact identity
+`price + costs = budget` is always enforced, and a pair matching neither direction raises
+`AcquisitionConflictException`. Derived results record source direction, derived field,
+cost basis, engine version, and input schema version separately from the original inputs.
+They have no market-value field, so acquisition/transaction costs cannot become market value.
 
 ## 9. Independent reference fixtures
 
@@ -237,6 +250,10 @@ five capacity references with `Decimal`: the 12-month/month-6 residuals, early p
 zero-rate one-cent boundary, positive-rate one-cent boundary, and infeasible one-cent
 case. `ReferenceFixtureTest` consumes the shared M1 file so the engine and fixtures
 cannot drift silently. The tolerances in section 2 apply; exact invariants remain exact.
+The same independent derivation also checks aggregate consistency at budgets
+`99999999`, `100000000`, and `100000001` with exact `Decimal` arithmetic, including the
+reverse-only match at price `92592594` and the neither-direction conflict at price
+`92592593` for budget `100000001`.
 
 The second Python check independently sums discounted instalments at 80 decimal
 digits and compares the PHP quote and every posted field, including near-zero

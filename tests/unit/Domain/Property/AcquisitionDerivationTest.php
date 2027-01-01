@@ -118,6 +118,61 @@ final class AcquisitionDerivationTest extends TestCase
         );
     }
 
+    public function testAggregateConsistencyAcceptsEitherCanonicalRoundingDirection(): void
+    {
+        $both = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+            'purchasePriceCents' => ['value' => 92592594, 'provenance' => 'confirmed'],
+            'totalBudgetCents' => ['value' => 100000001, 'provenance' => 'confirmed'],
+            'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
+        ])));
+
+        $this->assertSame(92592594, $both->purchasePriceCents);
+        $this->assertSame(100000001, $both->totalBudgetCents);
+        $this->assertSame(7407407, $both->costsCents);
+        $this->assertSame(100000001, $both->purchasePriceCents + $both->costsCents);
+        $this->assertNull($both->derivedField);
+
+        $knownTarget = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+            'purchasePriceCents' => ['value' => 92592594, 'provenance' => 'confirmed'],
+            'totalBudgetCents' => ['value' => 100000001, 'provenance' => 'confirmed'],
+            'sourceDirection' => ['value' => 'purchase_price', 'provenance' => 'confirmed'],
+        ])));
+        $this->assertNull($knownTarget->derivedField);
+        $this->assertSame(92592594, $knownTarget->purchasePriceCents);
+        $this->assertSame(100000001, $knownTarget->totalBudgetCents);
+        $this->assertSame(7407407, $knownTarget->costsCents);
+    }
+
+    public function testAggregateDerivedOutputsRevalidateAtRoundingBoundaries(): void
+    {
+        foreach ([99999999, 100000000, 100000001] as $budget) {
+            $derived = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+                'purchasePriceCents' => ['value' => null, 'provenance' => 'unknown'],
+                'totalBudgetCents' => ['value' => $budget, 'provenance' => 'confirmed'],
+                'sourceDirection' => ['value' => 'total_budget', 'provenance' => 'confirmed'],
+            ])));
+            $this->assertSame('purchasePriceCents', $derived->derivedField);
+
+            $revalidated = $this->derivation()->derive(Acquisition::fromArray(self::aggregateData([
+                'purchasePriceCents' => [
+                    'value' => $derived->purchasePriceCents,
+                    'provenance' => 'confirmed',
+                ],
+                'totalBudgetCents' => ['value' => $budget, 'provenance' => 'confirmed'],
+                'sourceDirection' => ['value' => 'both', 'provenance' => 'confirmed'],
+            ])));
+
+            $this->assertSame($derived->purchasePriceCents, $revalidated->purchasePriceCents);
+            $this->assertSame($budget, $revalidated->totalBudgetCents);
+            $this->assertSame($derived->costsCents, $revalidated->costsCents);
+            $this->assertSame(
+                $budget,
+                $revalidated->purchasePriceCents + $revalidated->costsCents
+            );
+            $this->assertNull($revalidated->derivedField);
+        }
+    }
+
     public function testUnknownSourceOrCostIsIncompleteInsteadOfZero(): void
     {
         $this->assertThrows(
