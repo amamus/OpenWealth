@@ -535,9 +535,9 @@ try {
     $sequence = is_array($state) && isset($state['client_sequence'])
         ? $state['client_sequence']
         : working_state_value($body, 'client_sequence');
-    $snapshotJson = is_array($state) && array_key_exists('snapshot_json', $state)
-        ? $state['snapshot_json']
-        : ($rawWorking['snapshot_json'] ?? null);
+    // Canonical bytes are inspected only at the private native/test boundary,
+    // never through the store's public result DTO.
+    $snapshotJson = $rawWorking['snapshot_json'] ?? null;
     $snapshot = is_array($state) && isset($state['snapshot']) && $state['snapshot'] instanceof OpenWealth\Domain\Model\InputSnapshot
         ? $state['snapshot']
         : null;
@@ -581,6 +581,10 @@ try {
     }
     if (($requestJob['two_genuine_generations'] ?? false) === true) {
         $result['generationRotated'] = $generationRotated;
+    }
+    if (($requestJob['observe_public_dto'] ?? false) === true) {
+        $result['publicSnapshotJsonExcluded'] = !is_array($state)
+            || !array_key_exists('snapshot_json', $state);
     }
     if (($requestJob['previous_handler_probe'] ?? false) === true) {
         $result['previousHandlerRestored'] = $previousHandlerCalls === 1;

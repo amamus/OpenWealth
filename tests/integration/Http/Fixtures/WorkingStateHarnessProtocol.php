@@ -50,6 +50,7 @@ final class WorkingStateHarnessProtocol
         'snapshotPresent' => 'bool',
         'snapshotValid' => 'bool',
         'snapshotComplete' => 'bool',
+        'publicSnapshotJsonExcluded' => 'bool',
         'canonicalMatch' => 'bool',
         'floatTypesPreserved' => 'bool',
         'provenancePreserved' => 'bool',

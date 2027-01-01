@@ -35,7 +35,7 @@ final class WorkingStateStore
     }
 
     /**
-     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, client_sequence: int, locale: string, commit: string}
      */
     public function read(Request $request, mixed $clientSequence): array
     {
@@ -50,7 +50,7 @@ final class WorkingStateStore
      * The provider guard proves Task 1 admission, not CSRF validation; route
      * composition must place non-GET controllers after CsrfMiddleware.
      *
-     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, client_sequence: int, locale: string, commit: string}
      */
     public function readForSimulation(
         Request $request,
@@ -69,7 +69,6 @@ final class WorkingStateStore
                 'revision' => $current['revision'],
                 'mode' => $current['mode'],
                 'snapshot' => $current['snapshot'],
-                'snapshot_json' => $current['snapshot_json'],
                 'locale' => $current['locale'],
             ];
             return $this->result($copy, $sequence, 'COMPLETE');
@@ -82,7 +81,7 @@ final class WorkingStateStore
      * Compare-and-swap a canonical snapshot and/or mode, then explicitly close
      * the admitted native session so the commit outcome is not left to shutdown.
      *
-     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, client_sequence: int, locale: string, commit: string}
      */
     public function write(
         Request $request,
@@ -145,7 +144,6 @@ final class WorkingStateStore
                 'revision' => $revision,
                 'mode' => $newMode,
                 'snapshot' => $newSnapshot,
-                'snapshot_json' => $newJson,
                 'locale' => $this->locales->locale(),
             ], $sequence, 'COMPLETE');
         } finally {
@@ -157,7 +155,7 @@ final class WorkingStateStore
      * Locale-only mutation through the shared LocaleNegotiator. The canonical
      * snapshot bytes and revision are preserved; null never means clear here.
      *
-     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, client_sequence: int, locale: string, commit: string}
      */
     public function selectLocale(
         Request $request,
@@ -318,8 +316,8 @@ final class WorkingStateStore
     }
 
     /**
-     * @param array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, locale: string} $state
-     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     * @param array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json?: ?string, locale: string} $state
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, client_sequence: int, locale: string, commit: string}
      */
     private function result(array $state, int $sequence, string $commit): array
     {
@@ -327,7 +325,6 @@ final class WorkingStateStore
             'revision' => $state['revision'],
             'mode' => $state['mode'],
             'snapshot' => $state['snapshot'],
-            'snapshot_json' => $state['snapshot_json'],
             'client_sequence' => $sequence,
             'locale' => $state['locale'],
             'commit' => $commit,

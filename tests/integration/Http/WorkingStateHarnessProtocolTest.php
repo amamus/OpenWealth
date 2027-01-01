@@ -155,6 +155,7 @@ final class WorkingStateHarnessProtocolTest extends TestCase
                 'fresh' => false,
                 'distinctRequestObjects' => true,
                 'generationRotated' => true,
+                'publicSnapshotJsonExcluded' => true,
             ],
         ];
     }

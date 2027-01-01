@@ -74,6 +74,45 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testPublicResultOmitsRawSnapshotJsonWhileCanonicalRoundTripPasses(): void
+    {
+        $this->assertStoreApi();
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = (new JsonSnapshotCodec())->encode($data);
+            $this->request($env, $jar, 'GET', '/csrf-form');
+            $evidence = [
+                'expected_snapshot' => $data,
+                'expected_json' => $json,
+                'observe_public_dto' => true,
+            ];
+
+            $write = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => $json,
+                'mode' => 'quick',
+                'expected_revision' => 0,
+                'client_sequence' => 1,
+            ], $evidence);
+            $this->assertTrue($write['canonicalMatch'] ?? false, 'private native bytes must still match canonically');
+            $this->assertTrue($write['floatTypesPreserved'] ?? false);
+            $this->assertTrue($write['provenancePreserved'] ?? false);
+            $this->assertTrue($write['publicSnapshotJsonExcluded'] ?? false, 'public write DTO must exclude raw snapshot_json');
+
+            $read = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 2,
+            ], $evidence);
+            $this->assertSame(1, $read['revision'] ?? null);
+            $this->assertTrue($read['canonicalMatch'] ?? false, 'public read must still restore the canonical snapshot');
+            $this->assertTrue($read['floatTypesPreserved'] ?? false);
+            $this->assertTrue($read['provenancePreserved'] ?? false);
+            $this->assertTrue($read['publicSnapshotJsonExcluded'] ?? false, 'public read DTO must exclude raw snapshot_json');
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testValidIncompleteAndModeOnlyInitialStateSurviveWithoutClear(): void
     {
         $this->assertStoreApi();
