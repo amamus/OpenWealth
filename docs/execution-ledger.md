@@ -749,3 +749,122 @@ and main remains `5109e60f3161a3ef1ad8be0257e1894a54e048df`. Next: commit this s
 verify its exact HEAD from a fresh clean archive (content, lint/strict tags, full suite, all
 fixtures, trailers, diff/disclosure/diagnostic scans), and obtain fresh final acceptance plus
 explicit exact-SHA push authorization. Task 8 → 3 → 5 → 6 → 7 → 9 starts only after acceptance.
+
+## M2 Task 8 anonymous working-state storage redo — local storage-only increment
+
+**Authority and scope:** assigned worktree `.worktrees/m2-task8-test-first-redo`, branch
+`fix/m2-task8-test-first-redo`, exact base
+`b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`. Controller baseline: **461 tests/5529
+assertions, exit 0/stderr 0**. Storage code/test HEAD:
+`d75494770878abf27ed35d00f872d738fe42e931`. This is a clean implementation from the
+written storage requirements and current base source, not whole Task 8 or whole M2.
+No push, merge, deploy, history rewrite, engine formula, or `EngineVersion` change occurred.
+
+### Chronological slice evidence
+
+All log names below are under `/tmp/openwealth-task8-redo-`; corresponding stderr and exit
+sidecars were preserved. Every cited GREEN/control/full run had exit 0 and empty stderr.
+Earlier implementation attempts and harness-only corrections remain in the gitignored
+`task-8-tdd-redo-evidence.md`; they are not substituted for final chronological evidence.
+
+| Slice / behavior | RED or explicitly labeled control | GREEN and full suite | Local commit |
+|---|---|---|---|
+| 01 — recursive redacted harness protocol | `slice-01-red.txt`: **5 tests/2 assertions/2 failures/3 errors, exit 1**; protocol class absent | `slice-01-green.txt`: **5/26**; `slice-01-full.txt`: **466/5555** | `15f1817f41f2e6e7464e5a33245c39464bdc4794` |
+| 02 — bounded canonical snapshot boundary | `slice-02-red.txt`: **5/6/2 failures/3 errors, exit 1**; `WorkingStateCodec` and decode-bound getter absent | `slice-02-green.txt`: **5/51**; existing JSON **6/57**; `slice-02-full.txt`: **471/5606** | `41a6c3e9caf7ce6695c3b323c6fa2d5bdbfd52d5` |
+| 03 — checked revision/client sequence and pure freshness | `slice-03-red.txt`: **4/0/2 failures/2 errors, exit 1**; revision guard absent | `slice-03-green.txt`: **4/52**; `slice-03-full.txt`: **475/5658** | `a8e2b6efa81ecf93bfb229e8570138ee597efb00` |
+| 04 — native store, CAS/mode/locale and shared composition | final `slice-04-red3.txt`: **11/11/11 failures, exit 1**; store API absent (earlier RED attempts also preserved) | `slice-04-green.txt`: **11/148**; `slice-04-full.txt`: **486/5806** | `7810db7004edee65d26800d4c58372b3ca1d1998` |
+| 05 — pre-expiry rejection plus admission/cookie/expiry/isolation/logout/canary controls | `slice-05-red.txt`: **21/281/2 failures, exit 1**; intended activity-mutation ordering failures | `slice-05-green.txt`: **21/285**; protocol **5/27**; `slice-05-full.txt`: **496/5946** | `ae87f61fde41e690348c13c32be209e975e518d7` |
+| 06 — simulation copy, checked close and failure containment | `slice-06-red.txt`: **29/325/8 failures, exit 1**; `readForSimulation` absent | `slice-06-green.txt`: **29/403**; protocol **5/27**; `slice-06-full.txt`: **504/6064** | `0b9f1b0dbc268f745e3fc153d19e3a36b5717510` |
+| 07 — real separate-process stale-response proof | **Verification-only; no production change and no RED claimed.** `slice-07-control-attempt1.txt` and `slice-07-control.txt`: **30/432**, each exit 0/stderr 0 | `slice-07-full.txt`: **505/6093** | `256a297af668c1bce98ca7b4fa1dd173334501e3` |
+| 08 — legacy registrar and default native-close compatibility | **Verification-only; no production change and no RED claimed.** `slice-08-control-attempt1.txt` and `slice-08-control.txt`: **32/451**, each exit 0/stderr 0 | `slice-08-full.txt`: **507/6112** | `d75494770878abf27ed35d00f872d738fe42e931` |
+
+Slice 05 protocol evidence was `slice-05-protocol-red.txt` **5/25/1 error, exit 1** →
+`slice-05-protocol-green.txt` **5/27**. Slice 06 protocol evidence was
+`slice-06-protocol-red.txt` **5/25/1 error, exit 1** → `slice-06-protocol-green.txt`
+**5/27**. No mutation testing was performed; chronological TDD is not represented as
+mutation testing.
+
+### Implemented and verified storage behavior
+
+- Task 1 private native files sessions remain authoritative: private 0700 store outside
+  `public/`, strict cookie-only mode, Secure/HttpOnly/SameSite=Strict configuration,
+  idle 1800 seconds, absolute 28800 seconds, cleanup batch 100 and inclusive expiry.
+  Top-level keys are limited to Task 1 timestamps/CSRF, locale and one working state;
+  nested keys are exactly revision/mode/snapshot_json. The production store does not
+  start/reopen sessions, change handlers or directly access session files.
+- One shared validator/codec/store graph provides bounded 65,536-byte/depth-32 decode,
+  aggregate `isValid()` validation, `InputSnapshot` restoration, strict canonical array
+  and byte comparison, and encode → bounded decode before commit. Complete and valid-
+  incomplete/unknown/provenanced input retain floats and provenance without zero
+  substitution. Null snapshot/mode preserves; no clear exists; mode-only initial state
+  is allowed. Structural, unknown-key, oversized and non-canonical writes fail closed.
+- Non-GET CAS runs after CSRF middleware; the provider guard proves admission only.
+  Expected revision is revalidated under the native lock. Actual snapshot OR mode
+  mutation increments once with checked arithmetic; identical writes and locale-only
+  switches preserve revision. Revision/client-sequence cap is 9007199254740991. The pure
+  freshness predicate requires candidate revision AND client sequence equality with the
+  latest-known pair; it is not server-currency proof across tabs.
+- `readForSimulation()` copies validated request-local state and closes in `finally` on
+  every admitted exit before the spy. CSRF admission is revoked before close; one shared
+  store permits one explicit close per request and rejects retry/manual reopen. Close
+  false/throw/warning maps to fixed-safe UNKNOWN, prevents simulation and restores the
+  scoped diagnostic handler without retaining raw text. Native close serializes the
+  whole admitted session, including Task 1 activity/CSRF/locale changes.
+- In the real separate-process proof, A remained blocked inside its simulation spy after
+  checked close at revision 1 while B committed revision 2 with the same isolated
+  cookie/CSRF. A's local response evaluated stale; only revision 2/canonical B bytes
+  remained, with one session file and zero backups.
+- The shared store is registrar argument four; legacy three-argument closures remain
+  compatible and default composition uses real `NativeSessionClose`. Domain classes and
+  engine code were not changed. New focused tests use the new redacted harness with
+  private pipes, exact recursive stdout allowlist, sensitive-key defenses and count-only
+  canary results. No new test directly invokes or relies on legacy `session_harness.php`
+  or `pipeline_harness.php`; any indirect execution by pre-existing full-suite tests is
+  not remediation evidence, and the Task 2 legacy-harness disclosure Minor remains open.
+
+### Pre-documentation verification at 2027-01-01T18:30:14.438Z UTC
+
+Local runtime was **PHP 8.6.1 CLI**. Every valid focused/full/fixture command below exited
+0 with empty stderr; logs use the same redo prefix and have exit/stderr sidecars.
+
+| Target | Result | Stdout log |
+|---|---|---|
+| `tests/integration/Http/WorkingStateHarnessProtocolTest.php` | **5 tests/27 assertions** | `final-pre-docs-protocol.txt` |
+| `tests/integration/Infrastructure/Session/WorkingStateCodecTest.php` | **5/51** | `final-pre-docs-codec.txt` |
+| `tests/unit/Infrastructure/Session/WorkingStateRevisionTest.php` | **4/52** | `final-pre-docs-revision.txt` |
+| `tests/integration/Http/WorkingStateTest.php` | **32/451** | `final-pre-docs-working-state.txt` |
+| `tests/integration/Infrastructure/Input/JsonSnapshotCodecTest.php` | **6/57** | `final-pre-docs-json.txt` |
+| literal `php bin/test` | **507 tests/6112 assertions** | `final-pre-docs-full.txt` |
+
+One wrapper attempt incorrectly ran `php bin/test bin/test`;
+`final-pre-docs-full-invalid-target.txt` records the intended runner rejection **0 tests/
+0 assertions/1 error, exit 1** because `bin/test` is outside `tests/`. It is preserved as
+an invalid command attempt, not product RED/GREEN evidence. The corrected literal full
+command above is the valid result.
+
+| Fixture | Observed result | Stdout log |
+|---|---|---|
+| `python3 tests/fixtures/derive_reference_values.py` | Exit 0/stderr 0; printed reverse-only/neither-direction, forward-overflow/reverse-match and extreme-rate references verified | `final-pre-docs-fixture-derive-reference.txt` |
+| `python3 tests/fixtures/derive_mortgage_capacity_reference_values.py` | **5/5** independent capacity checks; exit 0/stderr 0 | `final-pre-docs-fixture-derive-mortgage.txt` |
+| `python3 tests/fixtures/verify_annuity.py` | Nine printed comparison rows, every printed delta **0**; exit 0/stderr 0 | `final-pre-docs-fixture-verify-annuity.txt` |
+| `python3 tests/fixtures/verify_mortgage_capacity.py` | **5/5** cross-runtime capacity checks; residual/month-6 deltas **0/0**; exit 0/stderr 0 | `final-pre-docs-fixture-verify-mortgage.txt` |
+
+These fixture reruns are regression evidence only; no engine behavior or fixture source
+changed. They are local CLI results, not independent financial acceptance.
+
+### Explicit limits and deferrals
+
+- Real browser timer debounce, wire-cookie/real-browser behavior and real end-to-end
+  anonymous calculation remain deferred to Tasks 3/5/9. Whole Task 8 and whole M2 are
+  not claimed complete, and this increment does not waive the existing Task 4 gate.
+- Task 1 pre-controller C/COMPLETE telemetry does not include controller-phase native
+  close. `RouteWorkload` bounds simulation work, not native session I/O. Native close
+  serializes the whole admitted session, not only working-state bytes.
+- The pre-expiry guard applies to `/working-state/` and requests resuming `working_state`;
+  legacy Task 1 routes without working state keep their previous behavior. Canary scans
+  are isolated and count-only, not host-wide forensic proof. Strict cookie evidence is
+  native INI/configuration evidence, not actual wire/browser proof.
+- Local PHP 8.6.1 CLI evidence is not PHP 8.3, real-SAPI, Apache, ALL-INKL, hosting,
+  production-readiness, security-certification or GDPR evidence. No subagent review tool
+  was available; final review is implementer self-review, not independent acceptance.
+  No independent acceptance or push authorization is claimed.

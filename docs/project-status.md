@@ -1,10 +1,11 @@
 # OpenWealth Project Status
 
-- **Updated:** 2027-01-01T16:30:21.236Z (UTC), Task 4 code/test candidate `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` verified at **461 tests/5529 assertions**; engine `0.3.1` remains an unpublished local candidate
+- **Updated:** 2027-01-01T18:30:14.438Z (UTC), including the separate M2 Task 8 **storage-only** redo at code/test HEAD `d75494770878abf27ed35d00f872d738fe42e931`, verified at **507 tests/6112 assertions**; Task 4 remains local/unaccepted at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df` with engine `0.3.1` unpublished
 - **Current main:** `5109e60f3161a3ef1ad8be0257e1894a54e048df` includes the reviewed M2–M9 plans and published P01 engine 0.1.1. Live main, M2 feature, and M4 feature refs were re-verified over SSH at the update timestamp; main did not change.
 - **M2 branch:** Tasks 1 and 2 are published **feature-branch-only**. Task 2 content candidate `09d40022931e9092b14d830bd807848cc0f0f3d7` was independently accepted; documentation/publication HEAD `c57e852a0183d30df0fe1a3807af1fc18f538801` then passed clean-archive **251 tests/4496 assertions**, received explicit push authorization, and is the current live `feat/milestone-2-initial-usable-application` HEAD. No Task 4 commit has been pushed.
 - **Task state:** Task 4 implementation and final-review remediation are local and unaccepted. Fresh reviewer `/root/m2-task4-final-reviewer` rejected exact HEAD `4977260b35ff8ecb73670489b541ac206f219e2a` with **0 Critical / 4 Important / 1 Minor** and **PUSH AUTHORIZATION: NO**; that SHA must never be pushed. Important 1–3 and the Minor have focused remediations. Independent review of Important 4 capacity commit `0db21403a77cb428eebaf33ea4ce3cdddb07a428` returned **CLOSURE: YES** with no Critical/Important findings; its two Minor contract observations were remediated at `fa43f5ad1c1bf5bad34c14d6c7be619b4fdad2df`. This is not final Task 4 acceptance. Binding order continues only after Task 4 acceptance with Task 8 → 3 → 5 → 6 → 7 → 9. M3–M9 remain unfinished, with no whole-M2, `main`, or external/hosting acceptance claimed. Six Task 1 Minor items and the Task 2 legacy-harness disclosure Minor remain open. The original M2 baseline was **56 tests/934 assertions**, and D-M2.1–D-M2.5 were owner-confirmed at `2026-12-31T23:47:28.988Z`.
 - **Task 4 local progress:** slices 4A–4E, interim C1/I1–I3/Minor remediations, and final-review fixes exist through `810be7f`, `6c00d2c`, `18503d1`, `0db2140`, `3440bac`, `06b0a1a`, and `fa43f5a`, plus this documentation candidate. The full suite passed **461 tests/5529 assertions, exit 0, stderr 0**. Engine `0.3.1` is not published. Exact documentation-HEAD clean-archive verification, fresh final Task 4 acceptance, and publication remain outstanding.
+- **M2 Task 8 storage-only redo:** eight local commits on `fix/m2-task8-test-first-redo` implement and verify only anonymous native-session working-state storage, canonical snapshot restoration, revision/CAS/freshness guards, simulation close containment, and a separate-process stale-response proof. Slices 07/08 are labeled immediate-pass verification controls, not RED evidence. No whole-Task-8/M2 acceptance, independent review, push, or merge is claimed.
 
 Task 4 focused evidence includes AcquisitionDerivation **18/87**, AcquisitionCostCalculator
 **6/18**, InputSnapshotValidator **21/84**, MoneyInput **10/30**, MortgageCapacity **17/195**,
@@ -101,7 +102,62 @@ target-host verification.
 | 8. Fixtures, model documentation, project state | Done at task level; documentation review fixes applied | `1dd6f9c968ebeb7a0c6328b00b6ace2379431d45`, fix `cccd203687b4f5dc2d9556c60233925eef6b74ee` |
 | 9. Amortisation engine hardening | Done, review-clean after fix rounds 1–2 (review rulings 12–13) | `d4dfe0c06be9afe3749b3a07a44adae1ee8ed3bf`, `4d0ab07b6636cf66167200c22e91ec1d2909ec63`, `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf` |
 
+## M2 Task 8 anonymous working-state storage redo — local storage increment only
+
+The assigned clean worktree started at exact base
+`b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`; the controller baseline was **461
+tests/5529 assertions**. Storage code/test HEAD is
+`d75494770878abf27ed35d00f872d738fe42e931`; ADR-0019 and the execution ledger record the
+actual behavior and chronological evidence. The implementation reuses Task 1 private
+native files sessions and strict cookie configuration, restricts session keys, composes
+one canonical validator/codec/store graph, and leaves Domain and engine code unchanged.
+
+Verified behavior includes complete and valid-incomplete canonical round trips; float,
+provenance and unknown-value preservation; mode/locale switches and mode-only initial
+state; null-preserve/no-clear semantics; stale CAS and no-op revisions; checked revision
+and client-sequence caps; oversized/non-canonical/unknown-key rejection; admission/CSRF
+ordering; cross-client isolation; inclusive idle/absolute expiry; logout and retired-
+cookie cleanup; count-only canary/no-backup scans; close-on-stale/corrupt exits; fixed-
+safe close failure/warning UNKNOWN outcomes; failed-close retry and manual-reopen
+rejection; legacy three-argument registrar compatibility; and default native-close
+composition. A real separate-process proof commits revision 2 while revision-1 process
+A is blocked after its checked close inside the simulation spy; A's response is stale
+and only revision 2 remains.
+
+Pre-documentation verification on local **PHP 8.6.1 CLI** at
+`2027-01-01T18:30:14.438Z` (UTC):
+
+- Focused protocol **5 tests/27 assertions**, working-state codec **5/51**, revision
+  **4/52**, native integration **32/451**, and existing JSON codec **6/57**; every target
+  exited 0 with empty stderr.
+- Full `php bin/test`: **507 tests/6112 assertions, exit 0/stderr 0**. An earlier wrapper
+  mistakenly supplied `bin/test` as a test target; that invalid 0-test runner error is
+  preserved separately and is not counted as product evidence.
+- All four fixture scripts exited 0 with empty stderr. Mortgage derivation reported
+  **5/5** independent capacity checks; annuity verification printed **nine zero-delta
+  rows**; mortgage verification reported **5/5** cross-runtime checks with residual and
+  month-6 deltas **0/0**. Reference derivation verified its printed reverse-only/
+  neither-direction, forward-overflow/reverse-match, and extreme-rate boundaries.
+
+This is **not whole Task 8 or whole M2**. Real browser timer debounce, wire-cookie/
+real-browser behavior, and real end-to-end anonymous calculation remain deferred to
+Tasks 3/5/9. The freshness predicate is not server-currency proof across tabs. Task 1
+pre-controller C/COMPLETE telemetry excludes controller-phase native close; `RouteWorkload`
+bounds simulation work, not native session I/O. Native close serializes the whole
+admitted session, including Task 1 activity/CSRF changes. Canary evidence is limited to
+isolated count-only scans, not a host-wide forensic proof. New focused tests use the new
+redacted harness; the existing legacy-harness disclosure Minor remains open.
+
+No mutation testing was performed. No subagent review tool was available, so the final
+review is implementer self-review rather than independent acceptance. These are local
+CLI results, not PHP 8.3, real-SAPI, browser, Apache, ALL-INKL, production-readiness,
+hosting, security-certification, or GDPR claims. No push or merge is authorized.
+
 ## Next action
+
+The separate Task 8 storage-only redo does not satisfy whole Task 8, waive the Task 4
+acceptance gate, or authorize Tasks 3/5/9, publication, or a push. Its exact documentation
+HEAD still requires independent review if publication is later requested.
 
 M2 Task 4 code and final-review remediation are complete locally, but Task 4 is not
 accepted and rejected HEAD `4977260` must not be pushed. With independent Important 4

@@ -1047,6 +1047,106 @@ clean-archive verification, and publication remain outstanding.
    acceptance, or independent external results. Six Task 1 Minors and the Task 2
    legacy-harness disclosure Minor remain open.
 
+## ADR-0019 — Anonymous native-session working-state storage only (M2 Task 8 storage increment)
+
+**Status:** Local architecture and verification record for branch
+`fix/m2-task8-test-first-redo`, exact base `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`.
+Storage code/test commits end at `d75494770878abf27ed35d00f872d738fe42e931`; this ADR is
+part of the separate local documentation increment. At `2027-01-01T18:30:14.438Z` (UTC),
+the pre-documentation full suite passed **507 tests/6112 assertions, exit 0/stderr 0** on
+local PHP 8.6.1 CLI. This is not independent Task 8 acceptance, whole-M2 acceptance,
+production/hosting verification, or push authorization.
+
+1. **Scope is deliberately storage-only.** The increment adds anonymous working-state
+   storage, canonical restoration, revision/CAS guards, a pure response-freshness
+   predicate, and simulation-lock release. It does not claim the plan's whole Task 8
+   acceptance evidence: real anonymous end-to-end calculation, real browser timer
+   debounce, and wire-cookie/real-browser behavior remain deferred to Tasks 3/5/9.
+   No engine formula or `EngineVersion` changed.
+2. **Task 1 remains the native-session authority.** The store reuses the private native
+   files store outside `public/`, mode 0700, strict cookie-only mode, and
+   Secure/HttpOnly/SameSite=Strict configuration. Reused defaults are idle 1800 seconds,
+   absolute 28800 seconds, cleanup batch 100, with inclusive expiry boundaries. Session
+   top-level keys are limited to `created_at`, `last_activity`, `csrf_token`, `locale`,
+   and one `working_state`; the nested value is exactly `revision`, `mode`, and
+   `snapshot_json`. Task 1 owns timestamps, expiry, logout and CSRF admission;
+   `CsrfTokenProvider` owns CSRF and `LocaleNegotiator` owns locale. The production store
+   never starts/reopens a session, changes handlers, or directly accesses session files.
+   Unknown top-level/nested keys fail before working-state mutation. A read-only
+   pre-expiry guard opts in `/working-state/` and requests resuming `working_state`;
+   legacy Task 1 routes without that state retain their previous path.
+3. **Canonical bytes and missing information are distinct.** One shared
+   `InputSnapshotValidator` / `InputLimits` / `AcquisitionDerivation` /
+   `JsonSnapshotCodec` / `WorkingStateCodec` / `WorkingStateStore` graph is composed in
+   `src/bootstrap.php`. JSON defaults remain 65,536 bytes and depth 32. Every nonempty
+   snapshot read performs bounded decode, aggregate `isValid()` validation (not
+   `isComplete()`), `InputSnapshot` restoration, and strict canonical array plus byte
+   comparison. Encoding is checked by encode → bounded decode → strict comparison before
+   commit. Complete and valid-incomplete/unknown/provenanced inputs retain float types
+   and provenance without unknown-to-zero substitution. Structural errors, unknown keys,
+   oversized otherwise-valid writes, and codec-accepted non-canonical bytes fail closed.
+   Null snapshot/mode preserves rather than clears; mode-only initial state with a null
+   snapshot is allowed.
+4. **CAS and freshness have separate meanings.** Snapshot/mode CAS belongs to non-GET
+   controllers after `CsrfMiddleware`; the provider guard proves Task 1 admission, not
+   CSRF validation. Expected revision is revalidated while the admitted native lock is
+   held and mismatch returns a fixed-safe conflict before working-state mutation. Every
+   actual snapshot OR mode mutation increments revision exactly once with checked
+   arithmetic; identical writes and locale-only switches preserve it. Revision and
+   client sequence are capped at 9007199254740991 for exact JavaScript transport;
+   overflow and invalid values fail closed. The pure freshness predicate requires both
+   candidate revision AND client sequence to equal the client's latest known pair. It is
+   not server-currency proof across tabs and does not implement browser debounce.
+5. **Simulation receives a copy only after checked close.** `readForSimulation()`
+   validates and copies request-local state, optionally rejects a stale expected
+   revision, and closes in `finally` on every admitted exit before any simulation spy.
+   CSRF request admission is revoked before every close attempt. A request-scoped
+   `WeakMap` permits at most one explicit close through the shared store and rejects
+   same-request retry/write even after manual native reopen or provider restoration. A
+   later new admitted request may write with the same cookie/CSRF/expected revision.
+   Close false/throw/warning maps to fixed-safe `close_failed` or `close_warning` with
+   UNKNOWN outcome, prevents simulation, and never reflects raw diagnostic text; the
+   scoped diagnostic handler is restored in `finally`. Native close serializes the WHOLE
+   admitted session, including Task 1 activity/CSRF/locale changes, not only
+   `working_state` bytes.
+6. **The concurrency proof is real but bounded.** In isolated native files, process A
+   emitted `simulation_entered` at revision 1 only after its checked close and remained
+   blocked inside the simulation spy. Separate process B used the same isolated
+   cookie/CSRF and committed revision 2 while A remained blocked. A's request-local
+   revision-1 response evaluated `fresh=false` against latest-known revision 2/sequence
+   3; a final independent read proved that only revision 2 and its canonical bytes
+   remained, with one session file and zero backups. This proves lock release and the
+   pure stale-response predicate across PHP processes, not real-browser behavior.
+7. **Telemetry and I/O limits remain explicit.** Task 1 pre-controller C/COMPLETE
+   telemetry does not include controller-phase native close. `RouteWorkload` bounds
+   simulation work, not native session I/O. No measured native-I/O, real-SAPI, Apache,
+   PHP 8.3, ALL-INKL, or production-host claim follows from these CLI tests.
+8. **Composition and disclosure controls are part of the increment.** The shared store
+   is registrar argument four; existing three-argument closure registrars remain
+   compatible, and default composition uses the real `NativeSessionClose`. Domain
+   classes remain free of HTTP/session/persistence/user-facing text. New focused tests
+   use only the new redacted child/parent harness: private jobs, credentials and canaries
+   travel over private pipes; stdout uses one exact recursive allowlist; sensitive keys,
+   arbitrary strings, oversized lines and invalid integers are refused; raw stderr is
+   never printed, only byte counts and fixed categories. Canary scans report counts only,
+   never paths or content. No new test directly invokes or relies on legacy
+   `session_harness.php` or `pipeline_harness.php`; any indirect execution by pre-existing
+   full-suite tests is not remediation evidence, and the Task 2 legacy-harness disclosure
+   Minor remains open.
+9. **Evidence is chronological and locally bounded.** Focused pre-documentation results
+   were protocol **5/27**, working-state codec **5/51**, revision **4/52**, native
+   integration **32/451**, and existing JSON codec **6/57**, all exit 0/stderr 0; full
+   suite **507/6112**, exit 0/stderr 0. All four independent fixture scripts exited 0
+   with empty stderr: reference derivations verified their printed boundary references;
+   mortgage derivation reported 5/5 capacity checks; annuity verification printed nine
+   zero-delta rows; mortgage verification reported 5/5 cross-runtime checks with zero
+   residual and month-6 deltas. Logs use `/tmp/openwealth-task8-redo-` and chronological
+   RED/GREEN/control evidence is recorded in the gitignored Task 8 redo evidence file.
+   Slices 07 and 08 were immediate-pass verification controls, not fabricated RED runs.
+   No mutation testing was performed. No subagent review tool was available; the final
+   diff review is implementer self-review, not independent acceptance. Nothing was
+   pushed or merged.
+
 ## Review rulings log
 
 M1 was executed task-by-task under review; review and dispatch decisions were recorded
