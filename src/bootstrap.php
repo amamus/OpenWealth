@@ -93,10 +93,10 @@ function mergeConfig(array $base, array $override): array
 }
 
 /**
- * Read AT MOST $maxBytes + 1 bytes from a stream. The +1 byte lets the
- * request-limit stage detect oversize (strlen > max_body_bytes) while the
- * read itself stays bounded — no unbounded allocation ever happens
- * (review round 1, Critical 1).
+ * Read AT MOST $maxBytes + 1 bytes from an application-owned stream. The +1
+ * byte lets the request-limit stage detect oversize (strlen > max_body_bytes)
+ * while this read stays bounded (review round 1, Critical 1). This does not
+ * bound or prevent SAPI parsing/allocation before the front controller.
  *
  * Fix round 2, Minor 1: an I/O fault must NEVER silently become a valid
  * empty body — on current PHP a failed underlying read surfaces as a notice
@@ -127,8 +127,9 @@ function readBounded($stream, int $maxBytes): string
 }
 
 /**
- * Read the raw request body with a hard bound BEFORE anything is allocated.
- * Wrong-typed or non-positive http.max_body_bytes fails closed instead of
+ * Read the raw request body with an application-owned hard bound. SAPI
+ * parsing may already have occurred. Wrong-typed or non-positive
+ * http.max_body_bytes fails closed instead of
  * being silently replaced with a default (review round 1, Important 4).
  *
  * @param array<string, mixed> $config full application config (uses 'http')
@@ -457,9 +458,9 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
  * through routing" was false and is removed):
  *   1. configuration load/merge and fail-closed composition validation
  *      (no side effects),
- *   2. BOUNDED raw-body read (at most http.max_body_bytes + 1 bytes) — this
- *      read precedes admission; admission does not precede literally all
- *      work,
+ *   2. BOUNDED application raw-body read (at most http.max_body_bytes + 1
+ *      bytes) — this read precedes admission; admission does not precede
+ *      literally all work, and prior SAPI parsing requires host post_max_size,
  *   3. exactly ONE counter admission (WorkloadLimitMiddleware, outermost
  *      kernel stage) — before ANY session side effect,
  *   4. ONE shared budget C covering validation, coordination, cleanup,
@@ -498,10 +499,16 @@ function run(array $server, array $query, array $post, ?string $rawBody, string 
             $config = mergeConfig($config, $configOverride);
         }
         if ($rawBody === null) {
-            // Bounded read of php://input happens here, before allocation.
+            // Bounded application read; SAPI parsing may already have occurred.
             $rawBody = readRawBody($config);
         }
-        $request = Request::fromGlobals($server, $query, $post, $rawBody);
+        $request = Request::fromGlobals(
+            $server,
+            $query,
+            $post,
+            $rawBody,
+            isset($_FILES) && is_array($_FILES) && $_FILES !== []
+        );
         return createKernel($config, $projectRoot, $registerRoutes)->handle($request);
     } catch (\Throwable) {
         return safeErrorResponse($projectRoot, $config, $server, $query, $post, $rawBody ?? '');

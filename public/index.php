@@ -9,9 +9,10 @@ declare(strict_types=1);
 
 require dirname(__DIR__) . '/src/bootstrap.php';
 
-// The raw body is read inside run() with a hard bound (at most
-// http.max_body_bytes + 1 bytes) BEFORE any allocation; passing null
-// triggers that bounded read. No unbounded file_get_contents('php://input').
+// The application-owned raw read inside run() is hard-bounded to at most
+// http.max_body_bytes + 1 bytes; passing null triggers that read. PHP may
+// already have parsed and allocated form/multipart input before this file,
+// so the host post_max_size configuration is a separate required bound.
 OpenWealth\emit(OpenWealth\run(
     $_SERVER,
     $_GET,

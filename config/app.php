@@ -42,6 +42,8 @@ return [
         'cookie_samesite' => 'Strict',
     ],
     'http' => [
+        // Application-owned bound only; align the actual host post_max_size
+        // using config/host/php.ini and docs/hosting-security.md.
         'max_body_bytes' => 65536,
         'max_json_depth' => 32,
     ],

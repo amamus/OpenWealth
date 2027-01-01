@@ -23,7 +23,7 @@ return [
     // TranslatorTest::testEveryClientFacingErrorCodeHasEquivalentDeAndEnEntries.
     'csrf.token_missing' => 'Your session token is missing. Please reload the page and try again.',
     'csrf.token_invalid' => 'Your session token is invalid. Please reload the page and try again.',
-    'http.body_too_large' => 'The request is too large.',
+    'http.body_too_large' => 'The request body is too large or its size cannot be verified.',
     'http.json_depth_exceeded' => 'The request is nested too deeply.',
     'http.invalid_json' => 'The request contains invalid JSON.',
     'http.not_found' => 'The requested page was not found.',

@@ -39,6 +39,7 @@ python3 tests/fixtures/verify_annuity.py
 - Financial model: `FINANCIAL_MODEL.md`
 - Architecture: `ARCHITECTURE.md`
 - Threat model: `THREAT_MODEL.md`
+- Hosting request limits and SAPI boundaries: `docs/hosting-security.md`
 - Project status / traceability / decisions: `docs/`
 - Contributor/agent instructions: `AGENTS.md`
 

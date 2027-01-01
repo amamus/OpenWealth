@@ -23,7 +23,7 @@ return [
     // TranslatorTest::testEveryClientFacingErrorCodeHasEquivalentDeAndEnEntries.
     'csrf.token_missing' => 'Ihr Sitzungstoken fehlt. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
     'csrf.token_invalid' => 'Ihr Sitzungstoken ist ungültig. Bitte laden Sie die Seite neu und versuchen Sie es erneut.',
-    'http.body_too_large' => 'Die Anfrage ist zu groß.',
+    'http.body_too_large' => 'Der Anfrageinhalt ist zu groß oder seine Größe kann nicht überprüft werden.',
     'http.json_depth_exceeded' => 'Die Anfrage ist zu tief verschachtelt.',
     'http.invalid_json' => 'Die Anfrage enthält ungültiges JSON.',
     'http.not_found' => 'Die angeforderte Seite wurde nicht gefunden.',

@@ -11,7 +11,8 @@ namespace OpenWealth\Http;
  * remoteAddr and header for workload admission; slice 1C added query and
  * isSecure for routing and HTTPS enforcement; fix round 1 added queryString
  * (safe redirect preservation) and withBody (JSON decoding inside the
- * ordered request-limit stage).
+ * ordered request-limit stage). Parsed-file presence is retained as a boolean
+ * only, so raw-body-unavailable detection never needs upload temporary paths.
  */
 final class Request
 {
@@ -28,6 +29,7 @@ final class Request
         private readonly array $bodyParams,
         private readonly string $rawBody,
         private readonly string $queryString,
+        private readonly bool $hasParsedFiles,
     ) {
     }
 
@@ -36,7 +38,7 @@ final class Request
      * @param array<string, mixed> $query
      * @param array<string, mixed> $body
      */
-    public static function fromGlobals(array $server, array $query, array $body, string $rawBody): self
+    public static function fromGlobals(array $server, array $query, array $body, string $rawBody, bool $hasParsedFiles = false): self
     {
         $method = strtoupper(trim((string)($server['REQUEST_METHOD'] ?? 'GET')));
         if ($method === '') {
@@ -56,7 +58,7 @@ final class Request
         // before the value reaches a Location header.
         $rawQuery = parse_url($uri, PHP_URL_QUERY);
         $queryString = is_string($rawQuery) ? $rawQuery : '';
-        return new self($method, $path, $server, $query, $body, $rawBody, $queryString);
+        return new self($method, $path, $server, $query, $body, $rawBody, $queryString, $hasParsedFiles);
     }
 
     public function method(): string
@@ -78,6 +80,12 @@ final class Request
     public function rawBody(): string
     {
         return $this->rawBody;
+    }
+
+    /** Whether SAPI-parsed fields or files exist while the raw stream may be unavailable. */
+    public function hasParsedInput(): bool
+    {
+        return $this->bodyParams !== [] || $this->hasParsedFiles;
     }
 
     /**
@@ -106,7 +114,8 @@ final class Request
             $this->queryParams,
             $body,
             $this->rawBody,
-            $this->queryString
+            $this->queryString,
+            $this->hasParsedFiles
         );
     }
 

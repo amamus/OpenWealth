@@ -249,6 +249,46 @@ final class FrontControllerPipelineTest extends TestCase
         }
     }
 
+    public function testConsumedMultipartLogoutIsRejectedEvenWithValidCsrf(): void
+    {
+        try {
+            $sessionStorage = $this->tempDir();
+            $override = $this->override($sessionStorage, $this->tempDir());
+            $flow = $this->runHarness([
+                'harness' => 'csrf_pipeline',
+                'config_override' => $override,
+                'workflow' => [
+                    ['method' => 'GET', 'path' => '/csrf-form', 'jar_ref' => 'A', 'token_ref' => 'A'],
+                    [
+                        'method' => 'POST',
+                        'path' => '/logout',
+                        'session_id' => '@A',
+                        'use_token' => 'A',
+                        'token_target' => 'header',
+                        'server' => [
+                            'CONTENT_TYPE' => 'multipart/form-data; boundary=probe',
+                            'CONTENT_LENGTH' => '50',
+                        ],
+                        'post' => ['payload' => 'small'],
+                    ],
+                ],
+            ]);
+
+            $this->assertNull($flow['threw'], json_encode($flow['threw']));
+            $this->assertCount(2, $flow['workflow']);
+            [$form, $logout] = $flow['workflow'];
+            $this->assertSame(200, $form['status']);
+            $this->assertSame(413, $logout['status']);
+            $this->assertSame('http.body_too_large', $this->errorCode($logout['body']));
+            $this->assertSame('raw_body_unavailable', $logout['headers']['X-Request-Body-Rejection'] ?? null);
+            $this->assertFalse(str_contains($logout['body'], 'Sitzungsdaten wurden gelöscht'));
+            $this->assertTrue($logout['jar_files']['A'] ?? false, 'request-limit rejection must happen before the logout controller');
+            $this->assertSecurityHeaders($logout['headers']);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testCompositionFailuresAreContainedByASafeOuterBoundary(): void
     {
         try {

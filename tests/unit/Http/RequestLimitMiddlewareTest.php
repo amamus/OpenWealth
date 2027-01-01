@@ -121,6 +121,173 @@ final class RequestLimitMiddlewareTest extends TestCase
         $this->assertSame(1, $calls);
     }
 
+    public function testMultipartWithUnavailableRawBodyIsRejectedEvenWithinDeclaredLimit(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', ['payload' => 'small'], [
+                'CONTENT_TYPE' => 'multipart/form-data; boundary=probe',
+                'CONTENT_LENGTH' => '50',
+            ]),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'raw_body_unavailable');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testMultipartFileInputWithUnavailableRawBodyIsRejected(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', [], [
+                'CONTENT_TYPE' => 'multipart/form-data; boundary=probe',
+                'CONTENT_LENGTH' => '50',
+            ], true),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'raw_body_unavailable');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testDeclaredOversizeIsRejectedWithoutRawBytes(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', [], [
+                'CONTENT_TYPE' => 'multipart/form-data; boundary=probe',
+                'CONTENT_LENGTH' => '101',
+            ]),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'declared_overflow');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testPositiveDeclaredLengthWithEmptyRawBodyIsRejected(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', [], [
+                'CONTENT_TYPE' => 'application/json',
+                'CONTENT_LENGTH' => '1',
+            ]),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'content_length_mismatch');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testInvalidContentLengthIsRejected(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', [], ['CONTENT_LENGTH' => '1, 1']),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'invalid_content_length');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testConflictingTransferEncodingAndContentLengthAreRejected(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('abc', [], [
+                'CONTENT_LENGTH' => '3',
+                'HTTP_TRANSFER_ENCODING' => 'chunked',
+            ]),
+            $this->spy($calls)
+        );
+
+        $this->assertBodyRejection($response, 'conflicting_framing');
+        $this->assertSame(0, $calls);
+    }
+
+    public function testContentLengthMustMatchAvailableRawBytes(): void
+    {
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        foreach (['2', '4'] as $declared) {
+            $response = $middleware->handle(
+                $this->framedRequest('abc', [], ['CONTENT_LENGTH' => $declared]),
+                $this->spy($calls)
+            );
+            $this->assertBodyRejection($response, 'content_length_mismatch');
+        }
+        $this->assertSame(0, $calls);
+    }
+
+    public function testChunkedStreamedBodyUsesActualByteCount(): void
+    {
+        // Immediate-pass status control: streamed max+1 enforcement already
+        // works when the raw stream is available; no Content-Length is needed.
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $next = $this->spy($calls);
+
+        $response = $middleware->handle(
+            $this->framedRequest(str_repeat('a', 100), [], ['HTTP_TRANSFER_ENCODING' => 'chunked']),
+            $next
+        );
+        $this->assertSame(200, $response->status());
+        $this->assertSame(1, $calls);
+
+        $response = $middleware->handle(
+            $this->framedRequest(str_repeat('a', 101), [], ['HTTP_TRANSFER_ENCODING' => 'chunked']),
+            $next
+        );
+        $this->assertErrorCode($response, 413, 'http.body_too_large');
+        $this->assertSame(1, $calls);
+    }
+
+    public function testZeroLengthEmptyBodyRemainsAllowed(): void
+    {
+        // Immediate-pass control for a genuinely empty, consistently framed body.
+        $middleware = new RequestLimitMiddleware($this->config(100, 32));
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', [], ['CONTENT_LENGTH' => '0']),
+            $this->spy($calls)
+        );
+
+        $this->assertSame(200, $response->status());
+        $this->assertSame(1, $calls);
+    }
+
+    public function testSizeUnprovenMessageDoesNotClaimKnownOverflow(): void
+    {
+        $root = dirname(__DIR__, 3);
+        $translator = new \OpenWealth\Infrastructure\I18n\Translator('en-GB', $root . '/translations');
+        $middleware = new RequestLimitMiddleware($this->config(100, 32), $translator);
+        $calls = 0;
+        $response = $middleware->handle(
+            $this->framedRequest('', ['payload' => 'small'], [
+                'CONTENT_TYPE' => 'multipart/form-data; boundary=probe',
+                'CONTENT_LENGTH' => '50',
+            ]),
+            $this->spy($calls)
+        );
+
+        $this->assertErrorCode($response, 413, 'http.body_too_large');
+        $decoded = json_decode($response->body(), true);
+        $this->assertSame(
+            'The request body is too large or its size cannot be verified.',
+            is_array($decoded) ? ($decoded['error']['message'] ?? null) : null
+        );
+        $this->assertSame(0, $calls);
+    }
+
     /**
      * Fix round 1 (Important 8): with a translator wired, rejections carry the
      * localized equivalent message from the external dictionaries alongside
@@ -154,6 +321,22 @@ final class RequestLimitMiddlewareTest extends TestCase
     private function config(int $maxBodyBytes, int $maxJsonDepth): array
     {
         return ['http' => ['max_body_bytes' => $maxBodyBytes, 'max_json_depth' => $maxJsonDepth]];
+    }
+
+    /** @param array<string, mixed> $server */
+    private function framedRequest(string $rawBody, array $body, array $server, bool $hasParsedFiles = false): Request
+    {
+        return Request::fromGlobals(
+            array_merge([
+                'REQUEST_METHOD' => 'POST',
+                'REQUEST_URI' => '/calculate',
+                'REMOTE_ADDR' => '203.0.113.7',
+            ], $server),
+            [],
+            $body,
+            $rawBody,
+            $hasParsedFiles
+        );
     }
 
     private function jsonRequest(string $rawBody): Request
@@ -207,5 +390,11 @@ final class RequestLimitMiddlewareTest extends TestCase
         $this->assertSame($status, $response->status(), 'unexpected status; body: ' . $response->body());
         $decoded = json_decode($response->body(), true);
         $this->assertSame($code, is_array($decoded) ? ($decoded['error']['code'] ?? null) : null, 'unexpected code; body: ' . $response->body());
+    }
+
+    private function assertBodyRejection(Response $response, string $reason): void
+    {
+        $this->assertErrorCode($response, 413, 'http.body_too_large');
+        $this->assertSame($reason, $response->headers()['X-Request-Body-Rejection'] ?? null);
     }
 }
