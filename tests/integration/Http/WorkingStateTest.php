@@ -13,6 +13,7 @@ use OpenWealth\Infrastructure\Session\WorkingStateStore;
 use OpenWealth\Tests\Framework\CanonicalSnapshotFixtures;
 use OpenWealth\Tests\Framework\TestCase;
 use OpenWealth\Tests\Integration\Http\Fixtures\WorkingStateHarnessClient;
+use OpenWealth\Tests\Integration\Http\Fixtures\WorkingStateInteractiveHarness;
 
 final class WorkingStateTest extends TestCase
 {
@@ -984,6 +985,84 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testSeparateProcessCommitWinsWhileSimulationResponseIsStale(): void
+    {
+        $this->assertSimulationApi();
+        $env = $this->environment();
+        $interactive = null;
+        try {
+            $jar = [];
+            $dataA = CanonicalSnapshotFixtures::validData();
+            $dataA['properties'][0]['label'] = 'revision-one';
+            $jsonA = $this->establishSnapshot($env, $jar, $dataA);
+            $dataB = $dataA;
+            $dataB['properties'][0]['label'] = 'revision-two';
+            $jsonB = (new JsonSnapshotCodec())->encode($dataB);
+
+            $interactive = new WorkingStateInteractiveHarness();
+            $interactive->start($this->makeJob(
+                $env,
+                $jar,
+                'POST',
+                '/working-state/simulate',
+                ['expected_revision' => 1, 'client_sequence' => 2],
+                [
+                    'expected_snapshot' => $dataA,
+                    'expected_json' => $jsonA,
+                    'block_simulation' => true,
+                ]
+            ));
+            $event = $interactive->readMessage();
+            $this->assertSame('event', $event['type'] ?? null);
+            $this->assertSame('simulation_entered', $event['event'] ?? null);
+            $this->assertSame(1, $event['revision'] ?? null);
+            $this->assertTrue($event['lockReleased'] ?? false, 'A must finish checked close before blocking in spy');
+            $this->assertTrue($interactive->isRunning(), 'A must remain blocked inside simulation spy');
+
+            $writeB = $this->request($env, $jar, 'POST', '/working-state/write', [
+                'snapshot_json' => $jsonB,
+                'mode' => 'expert',
+                'expected_revision' => 1,
+                'client_sequence' => 3,
+            ], ['expected_snapshot' => $dataB, 'expected_json' => $jsonB]);
+            $this->assertSame(2, $writeB['revision'] ?? null, 'B commits revision 2 while A is blocked');
+            $this->assertSame('COMPLETE', $writeB['commit'] ?? null);
+            $this->assertSame(1, $writeB['closeCalls'] ?? null);
+            $this->assertFalse($writeB['sessionActive'] ?? true);
+            $this->assertTrue($interactive->isRunning(), 'B must not release or terminate A');
+
+            $interactive->send([
+                'action' => 'release',
+                'latest_revision' => 2,
+                'latest_client_sequence' => 3,
+            ]);
+            $final = $interactive->finish();
+            $jar = $final['credentials'];
+            $messageA = $final['message'];
+            $responseA = $messageA['result'] ?? [];
+            $this->assertSame('OK', $messageA['status'] ?? null);
+            $this->assertSame(1, $responseA['revision'] ?? null, 'A retains its request-local revision-1 copy');
+            $this->assertSame('quick', $responseA['mode'] ?? null);
+            $this->assertSame(1, $responseA['spyCalls'] ?? null);
+            $this->assertTrue($responseA['lockReleased'] ?? false);
+            $this->assertFalse($responseA['fresh'] ?? true, 'A revision-1 response must be stale against B revision 2');
+            $this->assertTrue($responseA['canonicalMatch'] ?? false, 'A copy remains internally canonical');
+            $this->assertFalse(WorkingStateRevision::isFresh(1, 2, 2, 3), 'independent literal stale-pair check');
+
+            $current = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 4,
+            ], ['expected_snapshot' => $dataB, 'expected_json' => $jsonB]);
+            $this->assertSame(2, $current['revision'] ?? null, 'only revision 2 remains');
+            $this->assertSame('expert', $current['mode'] ?? null);
+            $this->assertTrue($current['canonicalMatch'] ?? false, 'only B canonical bytes remain');
+            $this->assertSame(1, $current['sessionFileCount'] ?? null, 'no revision copy or backup remains');
+            $this->assertSame(0, $current['backupCount'] ?? null);
+        } finally {
+            $interactive?->abort();
+            $this->cleanupTempDirs();
+        }
+    }
+
     private function assertSimulationApi(): void
     {
         $this->assertStoreApi();
@@ -1039,7 +1118,7 @@ final class WorkingStateTest extends TestCase
      * @param array<string, mixed> $options
      * @return array<string, mixed>
      */
-    private function request(array $env, array &$jar, string $method, string $path, array $body = [], array $options = []): array
+    private function makeJob(array $env, array $jar, string $method, string $path, array $body = [], array $options = []): array
     {
         $request = array_merge([
             'method' => $method,
@@ -1057,7 +1136,19 @@ final class WorkingStateTest extends TestCase
                 'value' => $options['canary_value'],
             ];
         }
-        $out = WorkingStateHarnessClient::request($job);
+        return $job;
+    }
+
+    /**
+     * @param array<string, mixed> $env
+     * @param array<string, mixed> $jar
+     * @param array<string, mixed> $body
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    private function request(array $env, array &$jar, string $method, string $path, array $body = [], array $options = []): array
+    {
+        $out = WorkingStateHarnessClient::request($this->makeJob($env, $jar, $method, $path, $body, $options));
         $jar = $out['credentials'];
         $message = $out['message'];
         $result = $message['result'] ?? [];

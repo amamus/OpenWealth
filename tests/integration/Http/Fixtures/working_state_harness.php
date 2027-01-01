@@ -13,6 +13,7 @@ use OpenWealth\Http\Router;
 use OpenWealth\Infrastructure\I18n\Translator;
 use OpenWealth\Infrastructure\Session\SessionClosePort;
 use OpenWealth\Infrastructure\Session\WorkingStateException;
+use OpenWealth\Infrastructure\Session\WorkingStateRevision;
 use OpenWealth\Infrastructure\Session\WorkingStateStore;
 use OpenWealth\Tests\Integration\Http\Fixtures\WorkingStateHarnessProtocol;
 
@@ -275,6 +276,7 @@ try {
     $storeCalls = 0;
     $simulationCalls = 0;
     $lockReleasedAtSpy = false;
+    $freshResponse = null;
     $previousHandlerCalls = 0;
     $nativeExpected = null;
     $nativeId = null;
@@ -324,7 +326,7 @@ try {
         ?WorkingStateStore $store,
     ) use (
         $job, $invoke, $close, &$storeShared, &$simulationCalls, &$lockReleasedAtSpy,
-        &$resultReasonOverride, &$resultCommitOverride
+        &$freshResponse, &$resultReasonOverride, &$resultCommitOverride
     ): void {
         $storeShared = $store instanceof WorkingStateStore;
         if (!$storeShared) {
@@ -344,12 +346,12 @@ try {
         }, RouteWorkload::nonCalculation());
 
         $router->add('POST', '/working-state/simulate', static function (Request $request) use (
-            $store, $invoke, $job, $close, &$simulationCalls, &$lockReleasedAtSpy
+            $store, $invoke, $job, $close, &$simulationCalls, &$lockReleasedAtSpy, &$freshResponse
         ): Response {
             working_state_inject($job, $_SESSION);
             $body = $request->body();
             return $invoke(static function () use (
-                $store, $request, $body, $close, &$simulationCalls, &$lockReleasedAtSpy
+                $store, $request, $body, $job, $close, &$simulationCalls, &$lockReleasedAtSpy, &$freshResponse
             ): array {
                 $state = $store->readForSimulation(
                     $request,
@@ -358,6 +360,30 @@ try {
                 );
                 $simulationCalls++;
                 $lockReleasedAtSpy = session_status() === PHP_SESSION_NONE && $close->calls === 1;
+                if (($job['request']['block_simulation'] ?? false) === true) {
+                    echo WorkingStateHarnessProtocol::encode([
+                        'protocol' => WorkingStateHarnessProtocol::PROTOCOL,
+                        'type' => 'event',
+                        'event' => 'simulation_entered',
+                        'revision' => $state['revision'],
+                        'lockReleased' => $lockReleasedAtSpy,
+                    ]), "\n";
+                    flush();
+                    $releaseLine = fgets(STDIN);
+                    if (!is_string($releaseLine)) {
+                        throw new \RuntimeException('Private simulation release is missing');
+                    }
+                    $release = json_decode($releaseLine, true, 8, JSON_THROW_ON_ERROR);
+                    if (!is_array($release) || ($release['action'] ?? null) !== 'release') {
+                        throw new \InvalidArgumentException('Private simulation release is invalid');
+                    }
+                    $freshResponse = WorkingStateRevision::isFresh(
+                        $state['revision'],
+                        $state['client_sequence'],
+                        $release['latest_revision'] ?? null,
+                        $release['latest_client_sequence'] ?? null
+                    );
+                }
                 return $state;
             });
         }, RouteWorkload::nonCalculation());
@@ -485,6 +511,9 @@ try {
         'topLevelKeyCount' => count($_SESSION),
         'workingStateKeyCount' => count($rawWorking),
     ];
+    if (is_bool($freshResponse)) {
+        $result['fresh'] = $freshResponse;
+    }
     if (($requestJob['previous_handler_probe'] ?? false) === true) {
         $result['previousHandlerRestored'] = $previousHandlerCalls === 1;
     }
