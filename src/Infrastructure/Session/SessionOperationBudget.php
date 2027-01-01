@@ -64,6 +64,7 @@ final class SessionOperationBudget
         'is_dir' => 1,
         'is_file' => 1,
         'fileperms' => 1,
+        'file_get_contents' => 1,
         'runtime_uid' => 1,
         'fileowner' => 1,
         'is_writable' => 1,
@@ -281,7 +282,7 @@ final class SessionOperationBudget
             'clearstatcache',
             'stat',
             'hash_file',
-            'is_file',
+            'file_get_contents',
         ];
     }
 

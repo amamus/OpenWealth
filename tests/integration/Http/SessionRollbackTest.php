@@ -154,6 +154,42 @@ final class SessionRollbackTest extends TestCase
         }
     }
 
+    public function testPostUnlinkAbsenceCheckErrorIsUnknownNotRolledBack(): void
+    {
+        $sessionStorage = $this->tempDir();
+        $workloadStorage = $this->tempDir();
+        try {
+            $override = $this->override($sessionStorage, $workloadStorage);
+            $control = $this->createControlFile($sessionStorage);
+            $out = $this->runHarness([
+                'mode' => 'run',
+                'config_override' => $override,
+                'spy_route' => true,
+                'fault' => 'boundary_unlock,post_unlink_absence_read',
+                'probe_mutation' => 'PROBE-ABSENCE-CHECK-ERROR',
+                'server' => $this->server('GET', '/spy'),
+            ]);
+
+            $this->assertNull($out['threw'], json_encode($out['threw']));
+            $this->assertSame(503, $out['status']);
+            $this->assertSame(0, $out['spy_calls']);
+            $this->assertSame(1, $out['session_start_calls']);
+            $this->assertFalse($out['session_active']);
+            $newFile = $sessionStorage . '/sess_' . $out['session_id'];
+            $this->assertFalse(is_file($newFile), 'the real unlink succeeded; only the absence proof is indeterminate');
+            $this->assertControlUnchanged($control);
+            $this->assertFalse($out['probe_mutation_present']);
+            $this->assertPostStartTaxonomy($out, 'io_unlock', 'UNKNOWN', 'NEW', 'identity');
+            $this->assertSame(1, $this->eventCount($out, 'session_abort'));
+            $this->assertSame(1, $this->eventCount($out, 'unlink'));
+            $this->assertSame(1, $this->eventCount($out, 'cookie_expire'));
+            $this->assertSame(1, $this->eventCount($out, 'absence_read'));
+            $this->assertForbiddenEvents($out, ['session_destroy', 'session_regenerate_id']);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testNewSessionSimultaneousUnlinkFailureReportsFailed(): void
     {
         $sessionStorage = $this->tempDir();

@@ -317,11 +317,11 @@ final class SessionRollback
             if (!$deleted) {
                 $failures[] = 'io_unlink';
             } else {
-                $this->accountIdentity($budget, 'is_file');
-                if (@is_file($file)) {
-                    $unknown[] = 'identity';
-                } else {
+                $absence = $this->absenceStatus($budget, $file);
+                if ($absence === true) {
                     $absent = true;
+                } else {
+                    $unknown[] = 'identity';
                 }
             }
         }
@@ -339,6 +339,41 @@ final class SessionRollback
             return $this->result(self::STATUS_ROLLED_BACK, null, [], self::CLASS_NEW);
         }
         return $this->combinedResult($failures, $unknown, self::CLASS_NEW);
+    }
+
+    /**
+     * Return true only for proven absence, false for a readable remaining file,
+     * and null for every indeterminate outcome. A bounded read distinguishes an
+     * explicit no-such-file/not-directory failure from silent or unexpected
+     * errors. Warning text is inspected only inside this scoped handler and is
+     * never logged or emitted; unrecognized/localized reasons fail closed.
+     */
+    private function absenceStatus(SessionOperationBudget $budget, string $file): ?bool
+    {
+        $this->accountIdentity($budget, 'file_get_contents');
+        $warnings = [];
+        set_error_handler(static function (int $errno, string $errstr) use (&$warnings): bool {
+            $warnings[] = $errstr;
+            return true;
+        });
+        try {
+            $contents = file_get_contents($file, false, null, 0, 1);
+        } catch (\Throwable) {
+            return null;
+        } finally {
+            restore_error_handler();
+        }
+
+        if (is_string($contents)) {
+            return false;
+        }
+        if (count($warnings) !== 1) {
+            return null;
+        }
+        if (preg_match('/Failed to open stream: (No such file or directory|Not a directory)$/', $warnings[0]) !== 1) {
+            return null;
+        }
+        return true;
     }
 
     /** @param array<string, mixed> $started */

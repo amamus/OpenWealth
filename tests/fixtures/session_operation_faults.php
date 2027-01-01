@@ -111,6 +111,15 @@ namespace OpenWealth\Infrastructure\Session {
         return \is_file($filename);
     }
 
+    function file_get_contents(string $filename, bool $use_include_path = false, $context = null, int $offset = 0, ?int $length = null): string|false
+    {
+        ow_session_record_event('absence_read');
+        if (ow_session_fault('post_unlink_absence_read')) {
+            return false;
+        }
+        return \file_get_contents($filename, $use_include_path, $context, $offset, $length);
+    }
+
     function filemtime(string $filename): int|false
     {
         if (ow_session_fault('filemtime')) {
