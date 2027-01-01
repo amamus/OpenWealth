@@ -20,6 +20,31 @@ final class CsrfTokenProvider
     private const SESSION_KEY = 'csrf_token';
 
     private bool $requestScope = false;
+    private ?object $requestGeneration = null;
+
+    /**
+     * Rotate the kernel-owned generation exactly once at genuine handle start.
+     * Scope entry/exit and manual native reopen never call this method.
+     *
+     * @internal Called only by Kernel::handle().
+     */
+    public function beginRequest(): object
+    {
+        if ($this->requestScope) {
+            throw new \LogicException('CSRF request scope is already active');
+        }
+        $this->requestGeneration = new \stdClass();
+        return $this->requestGeneration;
+    }
+
+    /** @internal Return the current generation without requiring active scope. */
+    public function requestGeneration(): object
+    {
+        if ($this->requestGeneration === null) {
+            throw new \LogicException('CSRF request generation requires Kernel::handle()');
+        }
+        return $this->requestGeneration;
+    }
 
     /** @internal Called only by the admitted session boundary. */
     public function enterRequestScope(): void

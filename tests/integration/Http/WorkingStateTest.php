@@ -7,6 +7,7 @@ use OpenWealth\Domain\Model\InputLimits;
 use OpenWealth\Domain\Model\InputSnapshotValidator;
 use OpenWealth\Domain\Property\AcquisitionCostCalculator;
 use OpenWealth\Domain\Property\AcquisitionDerivation;
+use OpenWealth\Http\CsrfTokenProvider;
 use OpenWealth\Infrastructure\Input\JsonSnapshotCodec;
 use OpenWealth\Infrastructure\Session\WorkingStateRevision;
 use OpenWealth\Infrastructure\Session\WorkingStateStore;
@@ -925,7 +926,7 @@ final class WorkingStateTest extends TestCase
         }
     }
 
-    public function testManualNativeReopenCannotRestoreSameRequestWrite(): void
+    public function testManualNativeReopenCannotRestoreWriteWithDistinctRequestInSameGeneration(): void
     {
         $this->assertSimulationApi();
         $env = $this->environment();
@@ -938,6 +939,7 @@ final class WorkingStateTest extends TestCase
                 'client_sequence' => 2,
             ]);
             $this->assertSame('session_closed', $out['_category'] ?? null);
+            $this->assertTrue($out['distinctRequestObjects'] ?? false, 'probe must use a genuinely distinct Request instance');
             $this->assertTrue($out['manualReopenRejected'] ?? false, 'manual native reopen must not restore write admission');
             $this->assertSame(1, $out['closeCalls'] ?? null);
             $this->assertTrue($out['sessionActive'] ?? false, 'test must prove rejection even after manual reopen');
@@ -980,6 +982,67 @@ final class WorkingStateTest extends TestCase
             $this->assertTrue($write['presentedIdAccepted'] ?? false, 'same cookie is replayed');
             $this->assertTrue($write['csrfPreserved'] ?? false, 'same CSRF token is preserved');
             $this->assertTrue($write['canonicalMatch'] ?? false);
+        } finally {
+            $this->cleanupTempDirs();
+        }
+    }
+
+    public function testGenuineLaterKernelGenerationCanWriteInSameProcess(): void
+    {
+        $this->assertSimulationApi();
+        $this->assertTrue(
+            method_exists(CsrfTokenProvider::class, 'beginRequest'),
+            'CsrfTokenProvider::beginRequest is missing'
+        );
+        $this->assertTrue(
+            method_exists(CsrfTokenProvider::class, 'requestGeneration'),
+            'CsrfTokenProvider::requestGeneration is missing'
+        );
+        $env = $this->environment();
+        try {
+            $jar = [];
+            $data = CanonicalSnapshotFixtures::validData();
+            $json = $this->establishSnapshot($env, $jar, $data);
+            $out = $this->request($env, $jar, 'POST', '/working-state/simulate', [
+                'expected_revision' => 1,
+                'client_sequence' => 2,
+            ], [
+                'two_genuine_generations' => true,
+                'second_request' => [
+                    'method' => 'POST',
+                    'path' => '/working-state/write',
+                    'session_id' => $jar['session_id'],
+                    'csrf_token' => $jar['csrf_token'],
+                    'body' => [
+                        'snapshot_json' => null,
+                        'mode' => 'expert',
+                        'expected_revision' => 1,
+                        'client_sequence' => 3,
+                    ],
+                ],
+                'expected_snapshot' => $data,
+                'expected_json' => $json,
+                'expected_new_admission' => true,
+            ]);
+
+            $this->assertSame(200, $out['httpStatus'] ?? null);
+            $this->assertSame(2, $out['revision'] ?? null, 'a genuine later kernel generation may write revision 2');
+            $this->assertTrue($out['generationRotated'] ?? false, 'Kernel::handle() must rotate the generation object');
+            $this->assertTrue($out['distinctRequestObjects'] ?? false, 'the two handles must receive distinct Request objects');
+            $this->assertTrue($out['newAdmissionWriteAccepted'] ?? false);
+            $this->assertTrue($out['presentedIdAccepted'] ?? false, 'both generations use the same cookie');
+            $this->assertTrue($out['csrfPreserved'] ?? false, 'both generations use the same CSRF token');
+            $this->assertTrue($out['canonicalMatch'] ?? false);
+            $this->assertSame(2, $out['storeCalls'] ?? null, 'both real controllers must execute');
+            $this->assertSame(2, $out['closeCalls'] ?? null, 'each generation closes exactly once');
+            $this->assertFalse($out['sessionActive'] ?? true);
+
+            $read = $this->request($env, $jar, 'GET', '/working-state/read', [
+                'client_sequence' => 4,
+            ], ['expected_snapshot' => $data, 'expected_json' => $json]);
+            $this->assertSame(2, $read['revision'] ?? null);
+            $this->assertSame('expert', $read['mode'] ?? null);
+            $this->assertTrue($read['canonicalMatch'] ?? false);
         } finally {
             $this->cleanupTempDirs();
         }

@@ -153,6 +153,8 @@ final class WorkingStateHarnessProtocolTest extends TestCase
                 'nativeCloseSerializedWholeSession' => true,
                 'csrfPreserved' => true,
                 'fresh' => false,
+                'distinctRequestObjects' => true,
+                'generationRotated' => true,
             ],
         ];
     }

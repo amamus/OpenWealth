@@ -68,6 +68,10 @@ final class Kernel
     public function handle(Request $request): Response
     {
         try {
+            // A genuine handle start rotates the shared generation exactly once.
+            // Provider scope restoration inside a controller never rotates it.
+            $this->csrfTokens->beginRequest();
+
             // Bounded header/default reset before admission; no session access.
             // This also prevents a reused kernel retaining the previous locale.
             $this->locales->beginRequest($request->header('Accept-Language'));

@@ -78,6 +78,8 @@ final class WorkingStateHarnessProtocol
         'crossClientIsolated' => 'bool',
         'retiredCookieRejected' => 'bool',
         'fresh' => 'bool',
+        'distinctRequestObjects' => 'bool',
+        'generationRotated' => 'bool',
         'lockReleased' => 'bool',
         'manualReopenRejected' => 'bool',
         'previousHandlerRestored' => 'bool',

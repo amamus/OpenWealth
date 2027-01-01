@@ -62,6 +62,31 @@ function working_state_value(array $body, string $key): mixed
 }
 
 /**
+ * Build a genuinely distinct request inside the isolated test process.
+ *
+ * @param array<string, mixed> $requestJob
+ * @param array<string, mixed> $body
+ */
+function working_state_request(array $requestJob, array $body, string $rawBody): Request
+{
+    $server = [
+        'REQUEST_METHOD' => is_string($requestJob['method'] ?? null) ? $requestJob['method'] : 'GET',
+        'REQUEST_URI' => is_string($requestJob['path'] ?? null) ? $requestJob['path'] : '/',
+        'REMOTE_ADDR' => '127.0.0.1',
+        'HTTPS' => 'on',
+        'SERVER_PORT' => '443',
+    ];
+    if ($rawBody !== '') {
+        $server['CONTENT_TYPE'] = 'application/json';
+        $server['CONTENT_LENGTH'] = (string)strlen($rawBody);
+    }
+    if (is_string($requestJob['csrf_token'] ?? null) && $requestJob['csrf_token'] !== '') {
+        $server['HTTP_X_CSRF_TOKEN'] = $requestJob['csrf_token'];
+    }
+    return Request::fromGlobals($server, [], $body, $rawBody);
+}
+
+/**
  * @param array<string, mixed> $job
  * @param array<string, mixed> $session
  */
@@ -251,21 +276,7 @@ try {
 
     $body = is_array($requestJob['body'] ?? null) ? $requestJob['body'] : [];
     $rawBody = $body === [] ? '' : json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
-    $server = [
-        'REQUEST_METHOD' => is_string($requestJob['method'] ?? null) ? $requestJob['method'] : 'GET',
-        'REQUEST_URI' => is_string($requestJob['path'] ?? null) ? $requestJob['path'] : '/',
-        'REMOTE_ADDR' => '127.0.0.1',
-        'HTTPS' => 'on',
-        'SERVER_PORT' => '443',
-    ];
-    if ($rawBody !== '') {
-        $server['CONTENT_TYPE'] = 'application/json';
-        $server['CONTENT_LENGTH'] = (string)strlen($rawBody);
-    }
-    if (is_string($requestJob['csrf_token'] ?? null) && $requestJob['csrf_token'] !== '') {
-        $server['HTTP_X_CSRF_TOKEN'] = $requestJob['csrf_token'];
-    }
-    $request = Request::fromGlobals($server, [], $body, $rawBody);
+    $request = working_state_request($requestJob, $body, $rawBody);
 
     $close = new WorkingStateHarnessClose(is_string($requestJob['close_fault'] ?? null) ? $requestJob['close_fault'] : 'none');
     $domainResult = null;
@@ -282,6 +293,9 @@ try {
     $nativeId = null;
     $resultReasonOverride = null;
     $resultCommitOverride = null;
+    $distinctRequestObjects = false;
+    $generationRotated = false;
+    $providerShared = null;
 
     $invoke = static function (callable $operation) use (
         &$domainResult, &$domainError, &$beforeSession, &$afterSession, &$storeCalls,
@@ -326,9 +340,11 @@ try {
         ?WorkingStateStore $store,
     ) use (
         $job, $invoke, $close, &$storeShared, &$simulationCalls, &$lockReleasedAtSpy,
-        &$freshResponse, &$resultReasonOverride, &$resultCommitOverride
+        &$freshResponse, &$resultReasonOverride, &$resultCommitOverride,
+        &$distinctRequestObjects, &$providerShared
     ): void {
         $storeShared = $store instanceof WorkingStateStore;
+        $providerShared = $csrfTokens;
         if (!$storeShared) {
             throw new \RuntimeException('Shared working-state store was not composed');
         }
@@ -413,7 +429,7 @@ try {
         }, RouteWorkload::nonCalculation());
 
         $router->add('POST', '/working-state/reopen', static function (Request $request) use (
-            $store, $invoke, $csrfTokens
+            $store, $invoke, $csrfTokens, $job, &$distinctRequestObjects
         ): Response {
             $body = $request->body();
             $store->readForSimulation(
@@ -425,8 +441,10 @@ try {
                 throw new \RuntimeException('Manual native reopen failed in test driver');
             }
             $csrfTokens->enterRequestScope();
+            $distinctRequest = working_state_request($job['request'], $body, $request->rawBody());
+            $distinctRequestObjects = $distinctRequest !== $request;
             return $invoke(static fn (): array => $store->write(
-                $request,
+                $distinctRequest,
                 null,
                 'expert',
                 working_state_value($body, 'expected_revision'),
@@ -486,6 +504,27 @@ try {
     $kernel = OpenWealth\createKernel($config, $repoRoot, $kernelRegistrar, $closeArgument);
     $response = $kernel->handle($request);
 
+    if (($requestJob['two_genuine_generations'] ?? false) === true) {
+        if (!$providerShared instanceof CsrfTokenProvider) {
+            throw new \RuntimeException('Shared CSRF provider was not composed');
+        }
+        $firstGeneration = $providerShared->requestGeneration();
+        $secondJob = $requestJob['second_request'] ?? null;
+        if (!is_array($secondJob)) {
+            throw new \InvalidArgumentException('Private second request is missing');
+        }
+        $secondBody = is_array($secondJob['body'] ?? null) ? $secondJob['body'] : [];
+        $secondRawBody = $secondBody === [] ? '' : json_encode(
+            $secondBody,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES
+        );
+        $secondRequest = working_state_request($secondJob, $secondBody, $secondRawBody);
+        $distinctRequestObjects = $secondRequest !== $request;
+        $response = $kernel->handle($secondRequest);
+        $secondGeneration = $providerShared->requestGeneration();
+        $generationRotated = $firstGeneration !== $secondGeneration;
+    }
+
     $state = is_array($domainResult) ? $domainResult : null;
     $rawWorking = isset($_SESSION['working_state']) && is_array($_SESSION['working_state'])
         ? $_SESSION['working_state']
@@ -522,6 +561,7 @@ try {
         'manualReopenRejected' => ($requestJob['path'] ?? null) === '/working-state/reopen'
             && $domainError instanceof WorkingStateException
             && $domainError->reason() === 'session_closed'
+            && $distinctRequestObjects
             && session_status() === PHP_SESSION_ACTIVE
             && $close->calls === 1,
         'rawWarningReflected' => false,
@@ -533,6 +573,14 @@ try {
     }
     if (is_bool($freshResponse)) {
         $result['fresh'] = $freshResponse;
+    }
+    if (($requestJob['path'] ?? null) === '/working-state/reopen'
+        || ($requestJob['two_genuine_generations'] ?? false) === true
+    ) {
+        $result['distinctRequestObjects'] = $distinctRequestObjects;
+    }
+    if (($requestJob['two_genuine_generations'] ?? false) === true) {
+        $result['generationRotated'] = $generationRotated;
     }
     if (($requestJob['previous_handler_probe'] ?? false) === true) {
         $result['previousHandlerRestored'] = $previousHandlerCalls === 1;

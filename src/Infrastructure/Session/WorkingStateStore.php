@@ -21,8 +21,8 @@ final class WorkingStateStore
     private const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
 
     private readonly SessionClosePort $closePort;
-    /** @var \WeakMap<Request, true> */
-    private \WeakMap $closedRequests;
+    /** @var \WeakMap<object, true> */
+    private \WeakMap $closedGenerations;
 
     public function __construct(
         private readonly WorkingStateCodec $codec,
@@ -31,7 +31,7 @@ final class WorkingStateStore
         ?SessionClosePort $closePort = null,
     ) {
         $this->closePort = $closePort ?? new NativeSessionClose();
-        $this->closedRequests = new \WeakMap();
+        $this->closedGenerations = new \WeakMap();
     }
 
     /**
@@ -39,7 +39,7 @@ final class WorkingStateStore
      */
     public function read(Request $request, mixed $clientSequence): array
     {
-        $this->assertAdmitted($request);
+        $this->assertAdmitted();
         $sequence = WorkingStateRevision::assertClientSequence($clientSequence);
         return $this->result($this->currentState(), $sequence, 'NOT_ATTEMPTED');
     }
@@ -57,7 +57,7 @@ final class WorkingStateStore
         mixed $expectedRevision,
         mixed $clientSequence,
     ): array {
-        $this->assertAdmitted($request);
+        $generation = $this->assertAdmitted();
         try {
             $current = $this->currentState();
             $sequence = WorkingStateRevision::assertClientSequence($clientSequence);
@@ -74,7 +74,7 @@ final class WorkingStateStore
             ];
             return $this->result($copy, $sequence, 'COMPLETE');
         } finally {
-            $this->close($request);
+            $this->close($generation);
         }
     }
 
@@ -91,7 +91,7 @@ final class WorkingStateStore
         mixed $expectedRevision,
         mixed $clientSequence,
     ): array {
-        $this->assertAdmitted($request);
+        $generation = $this->assertAdmitted();
         try {
             if (in_array($request->method(), self::SAFE_METHODS, true)) {
                 throw new WorkingStateException('method_not_allowed');
@@ -149,7 +149,7 @@ final class WorkingStateStore
                 'locale' => $this->locales->locale(),
             ], $sequence, 'COMPLETE');
         } finally {
-            $this->close($request);
+            $this->close($generation);
         }
     }
 
@@ -165,7 +165,7 @@ final class WorkingStateStore
         mixed $expectedRevision,
         mixed $clientSequence,
     ): array {
-        $this->assertAdmitted($request);
+        $generation = $this->assertAdmitted();
         try {
             if (in_array($request->method(), self::SAFE_METHODS, true)) {
                 throw new WorkingStateException('method_not_allowed');
@@ -187,7 +187,7 @@ final class WorkingStateStore
             $current['locale'] = $this->locales->locale();
             return $this->result($current, $sequence, 'COMPLETE');
         } finally {
-            $this->close($request);
+            $this->close($generation);
         }
     }
 
@@ -208,9 +208,14 @@ final class WorkingStateStore
         $this->currentState();
     }
 
-    private function assertAdmitted(Request $request): void
+    private function assertAdmitted(): object
     {
-        if (isset($this->closedRequests[$request])) {
+        try {
+            $generation = $this->csrfTokens->requestGeneration();
+        } catch (\Throwable) {
+            throw new WorkingStateException('admission_required');
+        }
+        if (isset($this->closedGenerations[$generation])) {
             throw new WorkingStateException('session_closed');
         }
         try {
@@ -221,6 +226,7 @@ final class WorkingStateStore
         if (session_status() !== PHP_SESSION_ACTIVE) {
             throw new WorkingStateException('admission_required');
         }
+        return $generation;
     }
 
     /** @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, locale: string} */
@@ -321,14 +327,15 @@ final class WorkingStateStore
         ];
     }
 
-    private function close(Request $request): void
+    private function close(object $generation): void
     {
-        if (isset($this->closedRequests[$request])) {
+        if (isset($this->closedGenerations[$generation])) {
             throw new WorkingStateException('session_closed');
         }
         // Mark before the attempt so failure can never be retried in this
-        // request, even if native state remains uncertain.
-        $this->closedRequests[$request] = true;
+        // generation, even if native state remains uncertain. WeakMap keys do
+        // not retain obsolete generations or require an unbounded history.
+        $this->closedGenerations[$generation] = true;
 
         // Revoke Task 1 admission BEFORE every close attempt. The boundary's
         // own finally remains idempotent; no token can be issued after this.
