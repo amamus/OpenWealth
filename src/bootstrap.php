@@ -555,7 +555,7 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
  * @param array<string, mixed> $query
  * @param array<string, mixed> $post
  * @param array<string, mixed>|null $configOverride merged over the file config (tests)
- * @param null|callable(Router, Translator, CsrfTokenProvider): void $registerRoutes
+ * @param null|callable(Router, Translator, CsrfTokenProvider, WorkingStateStore): void $registerRoutes optional additional routes; argument four carries the shared store and legacy three-argument callbacks remain compatible
  */
 function run(array $server, array $query, array $post, ?string $rawBody, string $projectRoot, ?array $configOverride = null, ?callable $registerRoutes = null): Response
 {

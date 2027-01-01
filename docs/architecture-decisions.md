@@ -1051,10 +1051,10 @@ clean-archive verification, and publication remain outstanding.
 
 **Status:** Local architecture and verification record for branch
 `fix/m2-task8-test-first-redo`, exact base `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`.
-Storage code/test commits end at `d75494770878abf27ed35d00f872d738fe42e931`; this ADR is
-part of the separate local documentation increment. At `2027-01-01T18:30:14.438Z` (UTC),
-the pre-documentation full suite passed **507 tests/6112 assertions, exit 0/stderr 0** on
-local PHP 8.6.1 CLI. This is not independent Task 8 acceptance, whole-M2 acceptance,
+Storage code/test commits end at `eb699012c5757f9a3a806bdec4877445d029f5be`; this ADR is
+part of the separate local documentation increment. At `2027-01-01T19:08:10.691Z` (UTC),
+the remediated full suite passed **518 tests/6288 assertions, exit 0/stderr 0** on local
+PHP 8.6.1 CLI. This is not independent Task 8 acceptance, whole-M2 acceptance,
 production/hosting verification, or push authorization.
 
 1. **Scope is deliberately storage-only.** The increment adds anonymous working-state
@@ -1073,8 +1073,11 @@ production/hosting verification, or push authorization.
    `CsrfTokenProvider` owns CSRF and `LocaleNegotiator` owns locale. The production store
    never starts/reopens a session, changes handlers, or directly accesses session files.
    Unknown top-level/nested keys fail before working-state mutation. A read-only
-   pre-expiry guard opts in `/working-state/` and requests resuming `working_state`;
-   legacy Task 1 routes without that state retain their previous path.
+   guard opts in `/working-state/` and requests resuming `working_state`; it runs
+   AFTER fresh/corrupt/future/expired cleanup but BEFORE activity touch, CSRF, or
+   controller execution. Exact `POST /logout` skips only this guard so valid-CSRF
+   destruction can clean corrupt state; expiry, CSRF, and destruction checks remain.
+   Legacy Task 1 routes without that state retain their previous path.
 3. **Canonical bytes and missing information are distinct.** One shared
    `InputSnapshotValidator` / `InputLimits` / `AcquisitionDerivation` /
    `JsonSnapshotCodec` / `WorkingStateCodec` / `WorkingStateStore` graph is composed in
@@ -1100,10 +1103,13 @@ production/hosting verification, or push authorization.
 5. **Simulation receives a copy only after checked close.** `readForSimulation()`
    validates and copies request-local state, optionally rejects a stale expected
    revision, and closes in `finally` on every admitted exit before any simulation spy.
-   CSRF request admission is revoked before every close attempt. A request-scoped
-   `WeakMap` permits at most one explicit close through the shared store and rejects
-   same-request retry/write even after manual native reopen or provider restoration. A
-   later new admitted request may write with the same cookie/CSRF/expected revision.
+   CSRF request admission is revoked before every close attempt. A generation-scoped
+   `WeakMap<object,true>` is keyed by the shared provider generation rotated only at
+   genuine `Kernel::handle()` start. It permits at most one explicit close per generation
+   and rejects retry/write with any Request object in that generation, even after manual
+   native reopen or provider restoration. A later genuine kernel generation may write
+   with the same cookie/CSRF/expected revision; obsolete generations are not retained in
+   an unbounded history.
    Close false/throw/warning maps to fixed-safe `close_failed` or `close_warning` with
    UNKNOWN outcome, prevents simulation, and never reflects raw diagnostic text; the
    scoped diagnostic handler is restored in `finally`. Native close serializes the WHOLE
@@ -1133,7 +1139,7 @@ production/hosting verification, or push authorization.
    `session_harness.php` or `pipeline_harness.php`; any indirect execution by pre-existing
    full-suite tests is not remediation evidence, and the Task 2 legacy-harness disclosure
    Minor remains open.
-9. **Evidence is chronological and locally bounded.** Focused pre-documentation results
+9. **Initial evidence is chronological and locally bounded.** Initial pre-remediation focused results
    were protocol **5/27**, working-state codec **5/51**, revision **4/52**, native
    integration **32/451**, and existing JSON codec **6/57**, all exit 0/stderr 0; full
    suite **507/6112**, exit 0/stderr 0. All four independent fixture scripts exited 0
@@ -1143,9 +1149,36 @@ production/hosting verification, or push authorization.
    residual and month-6 deltas. Logs use `/tmp/openwealth-task8-redo-` and chronological
    RED/GREEN/control evidence is recorded in the gitignored Task 8 redo evidence file.
    Slices 07 and 08 were immediate-pass verification controls, not fabricated RED runs.
-   No mutation testing was performed. No subagent review tool was available; the final
-   diff review is implementer self-review, not independent acceptance. Nothing was
-   pushed or merged.
+   No mutation testing was performed. The initial implementer self-review was not
+   independent acceptance. Independent review of `ab80dfc` subsequently accepted the
+   chronology but rejected storage with two Important and four Minor findings; item 10
+   records the local remediation. Nothing was pushed or merged.
+
+10. **Independent-review remediation is local and separately verified.** The `ab80dfc`
+    verdict was chronological TDD YES, storage NO, whole Task 8 NO, push NO. All six
+    findings were reproduced or confirmed against current source; none was disputed.
+    Slice 10 (`cd40f32`) binds closure to a kernel-owned generation and proves both a
+    distinct-Request same-generation bypass RED and a two-handle/one-process later-
+    generation GREEN control. Slice 11 (`451b1ef`) makes expiry cleanup precede
+    validation without an activity touch, then rechecks expiry before touching activity;
+    idle/absolute expired-corrupt state regenerates while surviving unexpired corrupt
+    state is still rejected with timestamps preserved. Slice 12 (`52d2a04`) skips only
+    the working-state guard for exact `POST /logout`: valid-CSRF corrupt logout destroys
+    state and retired cookies cannot resurrect it, while invalid/missing CSRF remains a
+    403 without destruction. Slice 13 (`2214b7d`) maps non-array superglobals to fixed
+    `invalid_state` in the real store and composed bootstrap guards; these direct guard
+    probes are not claimed as a native-file/full-kernel non-array route. Slice 14
+    (`eb69901`) removes raw `snapshot_json` from public results and uses private
+    native/test-boundary canonical evidence plus boolean exclusion proofs. Remediated
+    focused integration is **43 tests/627 assertions** and full suite **518/6288**, all
+    exit 0/stderr 0. Slice 15 corrects `run()` registrar PHPDoc and records these limits.
+    **M3 remains explicitly deferred:** production controller-phase
+    `WorkingStateException` → Response mapping for CAS/admission/close UNKNOWN is NOT
+    implemented or verified in this storage-only increment and is a mandatory entry item
+    for Tasks 3/5 before real controllers are exposed. Harness catches and pre-expiry
+    headers are not proof of that mapping. Fresh exact-SHA independent review remains
+    required; no remediation acceptance, whole-Task-8/M2 claim, or push authorization is
+    made.
 
 ## Review rulings log
 

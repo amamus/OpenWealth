@@ -3,7 +3,7 @@
 - **Historical M1 branch:** `feat/milestone-1-foundation`
 - **Pre-Task-8 BASE:** `a716ac3ab640744b4f74cbbcf594e4d2fa27aee6`
 - **HEAD before cleanup commit `536c55ea1c91d48a4fb4607544a2bb276e5f8610`:** `8cd6e3d5855a75d441d1e06da6d7a19a761fbecf`
-- **Updated:** 2027-01-01T15:29:31.533Z (UTC), including P01, M2 Task 2 publication reconciliation, and the local Task 4 candidate evidence below
+- **Updated:** 2027-01-01T19:08:10.691Z (UTC), including P01, M2 Task 2 publication reconciliation, local Task 4 evidence, and M2 Task 8 independent-review remediation in slices 10–15 below
 
 This is the committed project-state ledger required by master design section 15. Unless
 stated otherwise, verification evidence below comes from `php bin/test` run in the isolated
@@ -11,6 +11,8 @@ worktree. Entries are chronological history: for M2 Task 1, **ADR-0015 and the r
 entries below are the current contract**. ADR-0014 remains valid for request-scoped CSRF
 but its temporal/rollback/online-budget wording is amended by ADR-0015; both supersede
 earlier cleanup-only-budget, END-only-COMPLETE and pre-handle-token wording explicitly.
+For the M2 Task 8 storage increment, **ADR-0019 as amended by slices 10–15 below is the
+current local contract**; earlier storage entries are initial chronological history.
 
 ## Milestone 1 tasks
 
@@ -755,8 +757,9 @@ explicit exact-SHA push authorization. Task 8 → 3 → 5 → 6 → 7 → 9 star
 **Authority and scope:** assigned worktree `.worktrees/m2-task8-test-first-redo`, branch
 `fix/m2-task8-test-first-redo`, exact base
 `b17ab7bd55be24ca6d8e671ae3a3735d1fc0775e`. Controller baseline: **461 tests/5529
-assertions, exit 0/stderr 0**. Storage code/test HEAD:
-`d75494770878abf27ed35d00f872d738fe42e931`. This is a clean implementation from the
+assertions, exit 0/stderr 0**. Initial storage code/test HEAD:
+`d75494770878abf27ed35d00f872d738fe42e931`; remediated code/test HEAD:
+`eb699012c5757f9a3a806bdec4877445d029f5be` (slices 10–14 below). This is a clean implementation from the
 written storage requirements and current base source, not whole Task 8 or whole M2.
 No push, merge, deploy, history rewrite, engine formula, or `EngineVersion` change occurred.
 
@@ -852,7 +855,7 @@ command above is the valid result.
 These fixture reruns are regression evidence only; no engine behavior or fixture source
 changed. They are local CLI results, not independent financial acceptance.
 
-### Explicit limits and deferrals
+### Initial limits and current precedence notes
 
 - Real browser timer debounce, wire-cookie/real-browser behavior and real end-to-end
   anonymous calculation remain deferred to Tasks 3/5/9. Whole Task 8 and whole M2 are
@@ -860,11 +863,91 @@ changed. They are local CLI results, not independent financial acceptance.
 - Task 1 pre-controller C/COMPLETE telemetry does not include controller-phase native
   close. `RouteWorkload` bounds simulation work, not native session I/O. Native close
   serializes the whole admitted session, not only working-state bytes.
-- The pre-expiry guard applies to `/working-state/` and requests resuming `working_state`;
-  legacy Task 1 routes without working state keep their previous behavior. Canary scans
-  are isolated and count-only, not host-wide forensic proof. Strict cookie evidence is
-  native INI/configuration evidence, not actual wire/browser proof.
+- The working-state guard applies to `/working-state/` and requests resuming
+  `working_state` after expiry cleanup and before rechecked activity touch/CSRF/controller;
+  exact `POST /logout` skips only that guard. Legacy Task 1 routes without working state
+  keep their previous behavior. Canary scans are isolated and count-only, not host-wide
+  forensic proof. Strict cookie evidence is native INI/configuration evidence, not actual
+  wire/browser proof.
 - Local PHP 8.6.1 CLI evidence is not PHP 8.3, real-SAPI, Apache, ALL-INKL, hosting,
-  production-readiness, security-certification or GDPR evidence. No subagent review tool
-  was available; final review is implementer self-review, not independent acceptance.
-  No independent acceptance or push authorization is claimed.
+  production-readiness, security-certification or GDPR evidence. Initial implementer
+  self-review was not independent acceptance; independent review rejected `ab80dfc`
+  storage, and fresh exact-SHA review of the remediation remains outstanding. No
+  remediation acceptance or push authorization is claimed.
+
+## M2 Task 8 independent-review remediation — slices 10–15
+
+**Verdict and disposition:** independent review of
+`ab80dfc72c67b2122aa8112bfa6a3279aba4f20e` returned chronological TDD **YES**, storage
+**NO**, whole Task 8 **NO**, push **NO**, with two Important and four Minor findings.
+Every finding was verified against current source and reproduced where feasible; none was
+disputed. `ab80dfc` must not be pushed. Remediated code/test HEAD is
+`eb699012c5757f9a3a806bdec4877445d029f5be`; fresh exact-SHA independent review remains
+required and no remediation acceptance is claimed.
+
+### Chronological remediation evidence
+
+All log stems are under `/tmp/openwealth-task8-redo-` and have stdout/stderr/exit
+sidecars. Every final RED exited 1 for the intended behavior/feature reason with empty
+stderr; every GREEN/full run exited 0 with empty stderr. Earlier setup corrections remain
+preserved and are not substituted for final RED evidence.
+
+| Slice / finding | Intended RED or documentation status | GREEN / independent control | Full suite | Local commit |
+|---|---|---|---|---|
+| 10 — I1 generation identity | Protocol `slice-10-protocol-red`: **5/25/1E** → GREEN **5/27**. Final `slice-10-red`: **33/451/2F**; distinct-Request bypass and missing `beginRequest` | `slice-10-green`: **33/474**. Distinct Request in one generation rejected; two genuine `Kernel::handle()` generations in one process rotate and allow revision 2 | `slice-10-full`: **508/6135** | `cd40f32bb12d5b1a39b0a9b5bfd41a49e1163b6e` |
+| 11 — I2 expiry precedence | `slice-11-red`: **35/488/2F**; idle and absolute expired-corrupt state returned 422 before cleanup | `slice-11-green`: **35/508**. Both regenerate with old file absent/no resurrection; original unexpired timestamp controls stay green. `slice-11-session-boundary`: **20/448** | `slice-11-full`: **510/6169** | `451b1efbf2a894b1a586fb656f1975d36de53c39` |
+| 12 — I2 logout/CSRF precedence | `slice-12-red`: **40/550/4F**; valid corrupt logout blocked and invalid/missing CSRF received working-state 422 | `slice-12-green`: **40/596**. Valid-CSRF corrupt logout destroys; invalid/missing CSRF remains 403 without destruction; retired cookie and exact-path controls pass | `slice-12-full`: **515/6257** | `52d2a0475d5c3399ebd764fc662eee5961ac180e` |
+| 13 — M1 non-array category | Final `slice-13-red`: **42/599/2F**; store and composed bootstrap guard escaped fixed category. Attempt1 setup and attempt2 deprecation stderr are preserved separately | `slice-13-green`: **42/614**. Scalar/integer/object values map to `invalid_state` through direct real store and actual composed guard paths | `slice-13-full`: **517/6275** | `2214b7d2659acf7cb4d2106849edeaafdf216766` |
+| 14 — M2 public DTO | Protocol `slice-14-protocol-red`: **5/25/1E** → GREEN **5/27**. `slice-14-red`: **43/622/1F**; public write DTO exposed raw JSON while private canonical evidence passed | `slice-14-green`: **43/627**. Public write/read exclude `snapshot_json`; private canonical/float/provenance evidence remains green | `slice-14-full`: **518/6288** | `eb699012c5757f9a3a806bdec4877445d029f5be` |
+| 15 — M3 deferral + M4 PHPDoc + documents | Documentation-only; no fabricated RED | `slice-15-full`: **518/6288**, exit 0/stderr 0 before this ledger entry; final post-ledger verification is recorded below | **518/6288** | This documentation slice |
+
+### Current remediated contract and limits
+
+- **I1:** `CsrfTokenProvider` owns one generation object rotated only by genuine
+  `Kernel::handle()` start. Scope entry/exit and manual reopen do not rotate it.
+  `WorkingStateStore` captures that object at admission and uses `WeakMap<object,true>`
+  for closure markers. Distinct Request instances cannot bypass a closed generation;
+  a later genuine generation can write with the same cookie/CSRF/revision. No unbounded
+  generation-history array exists.
+- **I2 expiry:** `enforceExpiry(false)` performs fresh/corrupt/future/expired cleanup
+  without touching valid unexpired activity. The working-state guard runs next, then
+  `touchActivity()` rechecks inclusive boundaries through legacy default
+  `enforceExpiry()` before mutation. Expired-corrupt state is regenerated before
+  validation; surviving unexpired corrupt state is rejected with timestamps preserved.
+- **I2 logout:** only exact `POST /logout` skips the working-state guard. Expiry cleanup,
+  CSRF validation, and checked `destroyCurrentSession()` remain mandatory. Valid-CSRF
+  corrupt logout destroys state; invalid/missing CSRF is rejected without destruction;
+  retired cookies cannot resurrect it. Lookalike paths and wrong methods remain guarded.
+- **M1:** non-array superglobals map to fixed `invalid_state` before bootstrap
+  `array_key_exists` and store `array_keys`/`validateBeforeExpiry()`. Evidence uses direct
+  real store validation and the actual composed closure. **No native-file/full-kernel
+  non-array route was established**, no production fault hook was added, and no such
+  end-to-end claim is made.
+- **M2:** public store results contain restored InputSnapshot and fixed metadata only,
+  not raw `snapshot_json`. Private CAS/storage retains canonical bytes; the harness uses
+  private native/test-boundary comparisons and boolean exclusion evidence, never raw JSON
+  in stdout.
+- **M3:** production controller-phase `WorkingStateException` → Response mapping for
+  CAS/admission/close UNKNOWN is **NOT implemented or verified** in this storage-only
+  increment. It is a mandatory Tasks 3/5 entry item before real controllers are exposed.
+  Harness catches and pre-expiry headers are not proof of production mapping; this
+  explicit deferral is the chosen safe disposition.
+- **M4:** `run()` registrar PHPDoc now includes argument four `WorkingStateStore` and
+  retains the legacy three-argument compatibility note. ADR-0019, status, traceability,
+  and this ledger describe only actual local evidence and remaining deferrals.
+- Real browser timer debounce, wire-cookie/real-browser behavior, and real end-to-end
+  anonymous calculation remain deferred to Tasks 3/5/9. Whole Task 8/M2, target-host
+  evidence, independent remediation acceptance, and push authorization are not claimed.
+  No mutation testing was performed.
+
+### Post-ledger verification
+
+- `/tmp/openwealth-task8-redo-slice-15-final-full.txt`: **518 tests/6288 assertions**,
+  exit 0/stderr 0 after the remediation matrix was appended.
+- All four `slice-15-fixture-*` scripts exited 0 with empty stderr and explicit exit
+  sidecars: reference derivation printed three verified boundary markers; mortgage
+  derivation reported **5/5** capacity checks; annuity verification printed **9/9**
+  zero-delta rows; mortgage verification reported **5/5** cross-runtime checks with
+  residual/month-6 deltas **0/0**. These are regression checks only; no engine or fixture
+  source changed. A final commit-time full run and post-commit focused/fixture repeats
+  are preserved in the gitignored evidence and final return.
