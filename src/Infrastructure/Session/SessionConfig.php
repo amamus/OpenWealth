@@ -136,8 +136,10 @@ final class SessionConfig
         self::applyIniSetting('session.cookie_secure', $this->cookieSecure ? '1' : '0');
         self::applyIniSetting('session.cookie_httponly', $this->cookieHttponly ? '1' : '0');
         self::applyIniSetting('session.cookie_samesite', $this->cookieSamesite);
-        // Cleanup is application-owned and deterministic (SessionMiddleware),
-        // so the native garbage collector must never delete files during
+        // Cleanup is application-owned and deterministic (the bounded
+        // pre-session SessionCleanup pass, coordinated with session_start by
+        // SessionBoundaryMiddleware — fix round 3, ADR-0013), so the native
+        // garbage collector must never delete files during
         // session_start() outside the configured batch bound.
         self::applyIniSetting('session.gc_probability', '0');
         self::applyIniSetting('session.gc_divisor', '1');
@@ -235,9 +237,9 @@ final class SessionConfig
     }
 
     /**
-     * Maximum expired session files examined/removed per cleanup call.
-     * (Accessor beyond the minimum Task 1 contract; required by the
-     * session middleware's bounded cleanup.)
+     * Deletion cap for one cleanup pass (independent of the work budget C).
+     * Used by the pre-session boundary stage (SessionBoundaryMiddleware)
+     * and the operator recovery CLI.
      */
     public function cleanupBatch(): int
     {

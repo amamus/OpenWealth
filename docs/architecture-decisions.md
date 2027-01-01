@@ -176,13 +176,14 @@ option" by adopting the reviewer's root-cause architecture.
    controller/engine calls. The kernel decorates admission rejections explicitly so they
    carry the mandatory security/no-store headers.
 2. **Route classification comes only from explicit MATCHED-ROUTE metadata.**
-   `Router::add()` accepts an optional `RouteWorkload` (default: non-calculation for
-   backward compatibility). `RouteWorkload::nonCalculation()` declares a non-calculation
-   route; `RouteWorkload::calculation($extractor)` declares a calculation route with a
-   fail-closed `WorkDescriptorExtractor`. The router passes the matched metadata to the
-   before-handler hook; unknown paths (404) and wrong methods (405) return before the
-   hook and are never classified. Path-based classification (`non_calculation_paths`
-   config) is removed.
+   `Router::add()` accepts an optional `RouteWorkload`. `RouteWorkload::nonCalculation()`
+   declares a non-calculation route; `RouteWorkload::calculation($extractor)` declares a
+   calculation route with a fail-closed `WorkDescriptorExtractor`. (The omitted-metadata
+   default was amended in fix round 3 — see the amendment note at the end of this ADR:
+   it is now `unclassified()`, which the production hook rejects.) The router passes the
+   matched metadata to the before-handler hook; unknown paths (404) and wrong methods
+   (405) return before the hook and are never classified. Path-based classification
+   (`non_calculation_paths` config) is removed.
 3. **Descriptor validation is fail-closed on every method.** The
    `WorkloadDescriptorValidator` (invoked by the hook before CSRF) skips non-calculation
    routes; a calculation route whose extractor finds no required descriptor is rejected
@@ -227,6 +228,14 @@ kernel. Evidence: `FrontControllerPipelineTest::testOmittedRouteMetadataIsReject
 (GET+POST, zero controller calls, admission still consumed), validator cases in
 `WorkloadLimitTest::testMatchedRouteMetadataDrivesFailClosedValidation`; mutations S
 (Router default reverted) and T (validator branch removed) killed and restored.
+
+**Amendment (fix round 3, Risk A — re-review round 3 Important 1):** the pipeline order
+is further amended by **ADR-0013**: admission is now the OUTERMOST kernel stage, before
+ANY session side effect (session_start moved from composition time into the pipeline,
+after admission, before CSRF). Decision point 1's "before any rejection" is retained and
+strengthened to "before any rejection and before any session side effect"; the bounded
+raw-body read still precedes admission (admission does not precede literally all work —
+the exact order is documented in ADR-0013 and the bootstrap `run()` docblock).
 
 ## ADR-0012 — Workload HMAC key: CSPRNG generation + strict 64-lowercase-hex encoding contract (M2 Task 1 fix round 2)
 
@@ -277,6 +286,124 @@ override throws; contract-format overrides honoured from config/env/secrets),
 Recorded contract corrections: test override keys updated to 64 lowercase hex
 (`WorkloadLimitTest` helper, `FrontControllerPipelineTest::override()`,
 `BootstrapTest` dev/env/secrets overrides).
+
+**Amendment (fix round 3, re-review round 3 Minor 2):** the contract is now enforced
+uniformly across DIRECT consumers and override sources, not only the composition
+resolver: direct `WorkloadLimitMiddleware` construction refuses the labeled development
+key unless the config declares an explicit `app.environment === 'development'` (absent
+app section defaults to production), and a malformed, wrong-typed or empty
+`config/secrets.php` (or override candidate) THROWS instead of being converted to null
+and silently selecting the development key in development. Production still fails closed
+for a missing valid key. Evidence: `BootstrapTest::testMalformedSecretsFileThrowsInsteadOfSilentlySelectingDevelopmentKey`,
+`WorkloadLimitTest::testShortHashKeysAreRejected` (direct-construction development-key
+refusal outside explicit development); mutations U/V killed and restored.
+
+## ADR-0013 — Admission before all session side effects; bounded pre-session cleanup with explicit COMPLETE/SATURATED semantics; operator-invoked same-store recovery (M2 Task 1 fix round 3)
+
+**Status:** Accepted at `2027-01-01T02:30:00.000Z` (UTC). **Amends ADR-0011** (pipeline
+order) and implements the reviewer's clarified re-scope of the round-3 cleanup finding
+(`task-1-review-round-3-clarification.md` — the earlier rotation/sharding/cursor
+prescription was explicitly withdrawn as not portable under a fixed cap).
+**Source:** independent re-review round 3, Important findings 1 (Risk A — session creation
+and cleanup preceded admission) and 3 (capped cleanup passes could starve an expired tail
+forever while reporting successful-looking statistics), resolved under the standing owner
+instruction "do not ask again, go allways with your recommanded option" by adopting the
+reviewer's clarified contract.
+
+**Decision:**
+
+1. **Exact pipeline order (authoritative; supersedes any other wording):**
+   configuration load/merge + fail-closed composition validation (no side effects) →
+   BOUNDED raw-body read (at most `http.max_body_bytes + 1` bytes; this read precedes
+   admission — admission does not precede literally all work) → exactly ONE counter
+   admission (`WorkloadLimitMiddleware`, outermost kernel stage) → bounded PRE-SESSION
+   cleanup under the same-store coordination lock (`SessionBoundaryMiddleware`) →
+   `session_start` + session expiry (idle/absolute) → HTTPS enforcement → request limits
+   (size before parse, configured-depth JSON decode; these rejections return at that
+   stage and do NOT reach routing) → route matching (404/405) → matched-route descriptor
+   validation → CSRF → controller. Session remains initialized before CSRF.
+2. **Admission precedes ALL session side effects.** `session_start()` no longer runs at
+   composition time; composition only validates (`SessionConfig::validateStorage()`).
+   A request rejected at admission (429/503) creates NO session file and performs NO
+   cleanup; repeated early rejections still reach 429 with Retry-After; capacity remains
+   503; every rejection makes zero controller/engine calls.
+3. **One explicit operation budget C per cleanup pass** (`SessionCleanup`): every
+   iterator construction/rewind/advance/valid-lookahead (including the final
+   unsuccessful read that proves END)/current-read, stat, open, lock and unlink is
+   charged BEFORE it begins; release operations (close/unlock) are pre-reserved at
+   open/lock time so handles and locks can always be released within budget (reserves
+   refunded when the open/lock itself fails); no seek is ever performed. C is derived
+   as `session.cleanup_batch × SessionCleanup::WORK_UNITS_PER_ENTRY` (16) with CHECKED
+   arithmetic (overflowing batch values are refused at configuration validation).
+4. **COMPLETE only after proven END.** A pass returns COMPLETE only after the charged
+   final unsuccessful read proves end-of-directory AND the deletion cap never bound.
+   Budget or deletion-cap exhaustion before proven END returns explicit SATURATED with
+   truthful telemetry — never successful-looking capped/zero statistics, never silent
+   starvation. Online, SATURATED (or an unacquirable coordination lock) produces a
+   contained, localized 503 (`session.cleanup_saturated`, external de/en dictionaries)
+   with the mandatory security/no-store headers BEFORE `session_start`: no session file,
+   no controller call. Iterator/concurrency faults throw (fail closed) and are contained
+   by the kernel boundary as decorated 500s.
+5. **Cleanup → session_start is serialized** with a bounded nonblocking same-store
+   technical lock (`SessionCleanupLock`, file `.cleanup.lock` inside the already
+   approved private store, forced owner-only 0600 on every acquisition, EMPTY — no
+   session IDs, no planning data, no copies of session content; 5 attempts, 10 ms
+   apart). The lock is held across cleanup + `session_start` and released immediately
+   after; the native per-session file lock protects in-flight sessions from later
+   passes (locked files are skipped and counted truthfully). Unacquirable lock →
+   SATURATED/retry. NO safety is claimed under arbitrary EXTERNAL mutation of the store;
+   cooperating requests serialize via the lock, foreign processes are outside the threat
+   model.
+6. **Eventual recovery is operator-invoked, never automatic:**
+   `php bin/cleanup-sessions --max-work=B [--project-root=PATH]` runs ONE bounded pass
+   with the SAME validation (`SessionConfig::validateStorage`), SAME accounting
+   (`SessionCleanup`) and SAME lock (`SessionCleanupLock`) as the online stage. It
+   starts at the beginning — no cursor file, no seek, no second store, no planning-data
+   copies, no scheduler, no hosting claim. Exit 0 with COMPLETE only after proven END
+   (the deletion cap is unbounded for recovery so the operator-sized budget B is the
+   only bound); exit 3 with SATURATED when B or the lock is insufficient — the operator
+   increases B and reruns, which reaches any finite expired tail; exit 2 invalid
+   invocation, exit 4 configuration error, exit 5 I/O error. Output is stable
+   machine-readable JSON without paths, session IDs or financial data; exception
+   messages are never printed. Fresh, foreign, own, locked and active files are never
+   touched but consume accounted work; a further complete pass is idempotent. NO
+   automatic eventual-cleanup, scheduler, hosting or production-readiness claim is made.
+7. **Why not a cursor/rotation/sharding:** the reviewer's clarification showed a
+   persistent cursor with charged O(offset) seek consumes the whole budget before any
+   new entry once offset ≥ C (uncharged seek would make the total-work claim false; a
+   cursor file would be an excluded second store), and native files sessions do not
+   provide transparent time-shard lookup. Explicit saturation + operator-sized recovery
+   is the portable contract.
+
+**Rationale:** the controller probe reproduced five online passes with examined=100,
+removed=0 and the entire 105-file expired tail remaining (silent permanent starvation),
+and five requests where the two 429-rejected ones still created session files because
+`session_start()` ran at composition time. Both defects shared one cause: cleanup and
+session startup were coupled to the request path without an explicit completion
+contract or an admission-first order.
+
+**Evidence:** reviews `task-1-review-round-3.md`, clarification
+`task-1-review-round-3-clarification.md`, controller probes
+`task-1-controller-probes-round-3.md`; regressions
+`SessionBoundaryTest::testCleanupOperationBudgetBoundariesAreExact` (C−1/C/C+1 incl. the
+charged final read), `::testCleanupChargesEveryTraversedEntryBeforeFiltering`,
+`::testCleanupStarvationIsExplicitSaturationNotSilentSuccess` (five capped passes
+explicit SATURATED with truthful order-independent telemetry; sufficient budget removes
+the tail; idempotent), `::testCleanupIteratorFaultFailsClosed`,
+`::testCleanupMaxWorkArithmeticIsChecked`,
+`FrontControllerPipelineTest::testAdmissionPrecedesAllSessionSideEffects` (post-429: no
+session file, no cleanup, lock file 0600/empty), `::testCleanupSaturationRejectsContainedBeforeSessionStart`
+(503 + headers + localized text + no session start; recovery),
+`::testCleanupLockContentionSaturates`, `::testAdmissionRejectionPrecedesCleanupSaturation`
+(429 beats would-be 503), `CleanupCliTest` (small-B saturation exit 3, sufficient-B tail
+removal exit 0, preservation of fresh/foreign/locked/active, idempotence, concurrent-lock
+saturation, stable path-free output, exit 2/4 errors); mutation checks A–D (accounting),
+E (pipeline order swap), F (saturation ignored), G/K (lock weakened — killed in BOTH
+online and CLI consumers), I (lock mode), J (CLI exit code) killed and restored.
+Honest host limitations: the io_error CLI exit (5) and the host-locked ini read-back
+mismatch branch are implemented fail-closed but not deterministically triggerable on the
+development host (PHP 8.6.1 CLI, macOS/APFS); PHP 8.3, real-SAPI, Apache, cross-user/ACL
+and hosting properties remain unverified.
 
 ## Review rulings log
 

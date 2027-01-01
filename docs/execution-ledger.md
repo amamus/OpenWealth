@@ -188,10 +188,13 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   `WorkloadLimitTest` (pass-through pin replaced; direct unknown/nested/missing-scenario
   tests) and mutation check J.
 - **HMAC-key ruling (Important 3):** reviewer-recommended fail-closed behavior adopted:
-  production requires a high-entropy override (>= 32 chars, known-public keys refused);
-  only explicit `app.environment === 'development'` may use the clearly labeled
+  production requires an explicit override (at the time: >= 32 chars, known-public keys
+  refused); only explicit `app.environment === 'development'` may use the clearly labeled
   `DEV_WORKLOAD_HASH_KEY`. The committed public fallback key was removed from
-  `config/app.php`.
+  `config/app.php`. — **Wording corrected in fix round 3:** this round-1 description
+  predates ADR-0012; the binding contract is now the 64-lowercase-hex CSPRNG encoding
+  (format/length validation, NOT entropy measurement — see ADR-0012 and its fix-round-3
+  amendment).
 - **Error-rendering ruling (Important 8):** external equivalent de/en rendering chosen
   over a machine-only contract amendment; technical codes remain stable.
 - **Minor findings:** all three fixed with explicit declaration and tests (Minor 1 session
@@ -313,3 +316,81 @@ controller independently reproduced the focused result and cleanup at `602fc60` 
   claim replaced with the exact order statement; "high-entropy" wording removed
   from harness/test comments (ADR-0012 format-not-entropy ruling). Mutations U,
   V, W, X killed and restored. Suite 153/2414 exit 0.
+
+## M2 Task 1 fix round 3 (2027-01-01, FIX_BASE 65a27cd0b9e836d5937a83839ab09a64ae3ac296)
+
+- Independent re-review round 3: **no Critical open, 3 Important open, 5 Minor** —
+  verbatim report `task-1-review-round-3.md`, reviewer clarification
+  `task-1-review-round-3-clarification.md` (explicitly RE-SCOPES the cleanup
+  prescription: persistent cursor/charged-seek and rotation/sharding withdrawn as not
+  portable; explicit SATURATED + operator-invoked recovery adopted instead), controller
+  probes `task-1-controller-probes-round-3.md`. Slices R3-1 (Risk B unclassified
+  metadata) and R3-2 (round-3 minors) are recorded at the end of the round-2 section
+  above; commits 072b536a2d7cfe59bd530f6e34e9ab440ee1777c and
+  32cf3f903434ede2927e43f91b5ea10370c0045a.
+- **Slice R3-3 committed** (8eaaa9b1cc66e884e60bd1274ef3b4d552fa30e9 — Important 3,
+  clarified contract): new `SessionCleanup` — one explicit operation budget C
+  (cleanup_batch × 16, checked multiplication; overflow refused at configuration
+  validation), every iterator/stat/open/lock/unlink operation charged BEFORE it begins,
+  release operations pre-reserved at open/lock (refunded on failure), COMPLETE only
+  after the charged final unsuccessful read proves END and the deletion cap never bound,
+  otherwise explicit SATURATED with truthful telemetry; iterator faults throw (fail
+  closed), never zeroed success stats. Cleanup moved out of `SessionMiddleware` into the
+  pre-session stage (harness 'cleanup' action). RED: 7 failures + 1 error (missing
+  class/SATURATED semantics). GREEN: SessionBoundaryTest 18/392; suite 156/2523 exit 0.
+  Mutations A (rewind charge removed), B (deletion-cap check removed), C (iterator fault
+  returned success-looking COMPLETE), D (pre-filter stat charge removed) killed and
+  restored. Test-design correction recorded: APFS readdir order is hash-based, so the
+  starvation test asserts order-independent truthful telemetry instead of creation-order
+  prefix assumptions.
+- **Slice R3-4 committed** (e1071cceb86bf1845728f5af36cbc5b23070845f — Risk A): pipeline
+  reordered per ADR-0013 — every-request admission is now OUTERMOST (before ANY session
+  side effect); new `SessionBoundaryMiddleware` (bounded pre-session cleanup under the
+  bounded nonblocking same-store coordination lock, then session_start, then session
+  expiry); composition only validates (`validateStorage()`), `session_start()` no longer
+  runs at composition time. Post-429 and saturation requests create NO session file and
+  perform NO cleanup; saturation/unacquirable lock → contained localized 503
+  `session.cleanup_saturated` (de/en) with mandatory headers before session_start.
+  `run()` docblock now states the exact order and no longer claims request-limit
+  rejections reach routing. TranslatorTest also pins `workload.unclassified_route`
+  (coverage gap since R3-1). RED: 4 new pipeline tests failed for the intended reasons
+  (missing lock, no saturation 503, silent capped cleanup returning 200). GREEN:
+  pipeline 17/413; suite 160/2634 exit 0. Mutations E (admission/session order swap —
+  post-429 session start detected), F (saturation ignored), G (lock ignored), I (lock
+  mode 0644) killed and restored.
+- **Slice R3-5 committed** (070289d356efda093d94c1a1c6d8ae534c92fc56 — recovery CLI):
+  `bin/cleanup-sessions --max-work=B [--project-root=PATH]` — one bounded pass with the
+  SAME validation/accounting/lock as online cleanup (lock logic extracted into shared
+  `SessionCleanupLock`, used by both consumers). No cursor/seek/second store/planning
+  copies/scheduler/hosting claim. Exit 0 COMPLETE only after proven END (deletion cap
+  unbounded so B is the only bound); exit 3 SATURATED (increase B and rerun — finite
+  eventual recovery); exit 2 invalid invocation; exit 4 configuration error; exit 5 io
+  error (implemented fail-closed, honestly labeled not deterministically triggerable on
+  this host). Stable machine-readable JSON without paths/session IDs/financial data;
+  exception messages never printed. GREEN: CleanupCliTest 4/82; suite 164/2716 exit 0.
+  Mutations J (CLI saturation treated as success) and K (shared lock weakened — killed
+  in BOTH the CLI and pipeline consumers) killed and restored. Live CLI evidence recorded
+  in task-1-fix-round-3-report.md.
+- **Slice R3-6 (this entry + ADR-0013)**: new ADR-0013 (admission before all session
+  side effects; exact pipeline order; operation-budget C with COMPLETE/SATURATED
+  semantics; coordination lock contract and threat-model limits; operator-invoked
+  recovery with no automatic eventual-cleanup/scheduler/hosting/production-readiness
+  claim; why-not-cursor rationale); ADR-0011 amended (unclassified default already
+  recorded; stale "default: non-calculation" decision text corrected; Risk A pipeline
+  amendment pointer); ADR-0012 amended (direct-construction dev-key refusal + secrets.php
+  strictness); stale code docblocks corrected (bootstrap composition-root order,
+  safeErrorResponse scope, SessionConfig cleanup references); round-1 ledger "high-
+  entropy" wording corrected with a superseded-by-ADR-0012 note.
+- **Minor dispositions (re-review round 3):** Minor 1 stale pipeline/"rest of
+  pipeline"/"high-entropy" wording — FIXED (R3-2 + R3-4 + R3-6 sweeps; run() docblock now
+  states the exact order); Minor 2 non-uniform HMAC enforcement (direct construction +
+  secrets.php) — FIXED (R3-2); Minor 3 unchecked work-cap arithmetic — FIXED (R3-2
+  counter store + R3-3 SessionConfig cleanup_batch bound, boundary tests); Minor 4
+  session adverse-return paths (regenerate_id check + iterator-fault success-lookalike) —
+  FIXED (R3-2 + R3-3); Minor 5 legacy optional publicRoot counter constructor —
+  DEFERRED with the recorded reason (addendum-pinned compatibility contract; composition
+  root always supplies the root; pinning test carries the note) — unchanged from round 2.
+- **Deferred/host-limited (honest labeling):** CLI io_error exit 5 and the host-locked
+  ini read-back mismatch branch are implemented fail-closed but not deterministically
+  triggerable on PHP 8.6.1 CLI/macOS; PHP 8.3 runtime, real-SAPI behavior, Apache,
+  cross-user/ACL, deployed php.ini locks and hosting properties remain UNVERIFIED.

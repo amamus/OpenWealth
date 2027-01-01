@@ -46,10 +46,15 @@ const DEV_WORKLOAD_HASH_KEY = WorkloadHashKey::DEVELOPMENT_KEY;
 const REFUSED_PUBLIC_HASH_KEYS = WorkloadHashKey::REFUSED_PUBLIC_KEYS;
 
 /**
- * Composition root (M2 Task 1; pipeline reordered in fix round 2, ADR-0011).
- * Order: config/autoload → bounded raw-body read → session initialisation →
- * every-request counter admission → security headers/HTTPS redirect →
- * request limits (owns JSON decoding at the configured depth) → router
+ * Composition root (M2 Task 1; pipeline reordered in fix round 2, ADR-0011,
+ * and in fix round 3, Risk A / ADR-0013).
+ * Exact order: config/autoload → bounded raw-body read (precedes admission;
+ * admission does not precede literally all work) → every-request counter
+ * admission (outermost kernel stage, before ANY session side effect) →
+ * bounded pre-session cleanup under the same-store coordination lock →
+ * session_start + session expiry → security headers/HTTPS redirect →
+ * request limits (owns JSON decoding at the configured depth; its
+ * rejections return at that stage and do NOT reach routing) → router
  * (matching 404/405 first, then matched-route descriptor validation, then
  * CSRF) → controller. Composition failures are contained by
  * safeErrorResponse(); pipeline throwables by the kernel boundary, which
@@ -493,7 +498,9 @@ function run(array $server, array $query, array $post, ?string $rawBody, string 
 
 /**
  * Safe outer error boundary for failures that happen before or outside the
- * kernel (configuration loading, session initialisation, storage setup).
+ * kernel (configuration loading, storage setup, request building). Session
+ * initialisation now happens INSIDE the pipeline (fix round 3, Risk A), so
+ * its failures are contained by the kernel boundary instead.
  * Never discloses the underlying throwable: no paths, class names, SQL,
  * secrets or stack traces. Every branch decorates the response with the
  * mandatory security/no-store headers; the last-resort branch needs no
