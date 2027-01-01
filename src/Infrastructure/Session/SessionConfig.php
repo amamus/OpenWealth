@@ -293,6 +293,9 @@ final class SessionConfig
         self::account($budget, 'realpath', $reservePackage);
         $publicRoot = realpath($this->publicRoot);
         if ($publicRoot === false) {
+            if ($budget !== null) {
+                throw SessionOperationException::io('realpath');
+            }
             throw new \RuntimeException('session public root cannot be verified; failing closed');
         }
 
@@ -310,10 +313,16 @@ final class SessionConfig
         self::account($budget, 'realpath', $reservePackage);
         $storage = realpath($this->storagePath);
         if ($storage === false) {
+            if ($budget !== null) {
+                throw SessionOperationException::io('realpath');
+            }
             throw new \RuntimeException('session storage path does not exist; failing closed (no fallback location is used)');
         }
         self::account($budget, 'is_dir', $reservePackage);
         if (!is_dir($storage)) {
+            if ($budget !== null) {
+                throw SessionOperationException::io('is_dir');
+            }
             throw new \RuntimeException('session storage path must be a directory; failing closed');
         }
         if ($storage === $publicRoot || str_starts_with($storage, $publicRoot . DIRECTORY_SEPARATOR)) {
@@ -339,6 +348,9 @@ final class SessionConfig
         }
         self::account($budget, 'is_writable', $reservePackage);
         if (!is_writable($storage)) {
+            if ($budget !== null) {
+                throw SessionOperationException::io('is_writable');
+            }
             throw new \RuntimeException('session storage must be writable; failing closed');
         }
     }

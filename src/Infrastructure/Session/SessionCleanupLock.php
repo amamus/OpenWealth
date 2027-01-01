@@ -62,7 +62,12 @@ final class SessionCleanupLock
             if (!$budget->consumeReserved($package, 'flock')) {
                 return self::abortAttempt($budget, $package, $handle, 'budget', 0, $deferRefunds);
             }
-            if (flock($handle, LOCK_EX | LOCK_NB)) {
+            try {
+                $acquired = flock($handle, LOCK_EX | LOCK_NB);
+            } catch (\Throwable) {
+                return self::abortAttempt($budget, $package, $handle, 'io_flock', 1, $deferRefunds);
+            }
+            if ($acquired) {
                 return [
                     'handle' => $handle,
                     'reason' => null,

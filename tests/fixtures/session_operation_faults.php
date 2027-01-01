@@ -50,6 +50,13 @@ namespace OpenWealth\Infrastructure\Session {
         return true;
     }
 
+    function ow_session_operation_count(string $operation): int
+    {
+        $GLOBALS['OW_SESSION_OPERATION_COUNTS'] ??= [];
+        $GLOBALS['OW_SESSION_OPERATION_COUNTS'][$operation] = ($GLOBALS['OW_SESSION_OPERATION_COUNTS'][$operation] ?? 0) + 1;
+        return $GLOBALS['OW_SESSION_OPERATION_COUNTS'][$operation];
+    }
+
     function ow_session_probe_mutation(): void
     {
         $value = getenv('OW_SESSION_PROBE_MUTATION');
@@ -115,8 +122,14 @@ namespace OpenWealth\Infrastructure\Session {
     function fopen(string $filename, string $mode): mixed
     {
         $base = \basename($filename);
+        $lockOpenCount = 0;
+        if ($base === '.cleanup.lock') {
+            $GLOBALS['OW_SESSION_LOCK_OPEN_COUNT'] = ($GLOBALS['OW_SESSION_LOCK_OPEN_COUNT'] ?? 0) + 1;
+            $lockOpenCount = $GLOBALS['OW_SESSION_LOCK_OPEN_COUNT'];
+        }
         if (ow_session_fault('open')
             || (ow_session_fault('lock_open') && $base === '.cleanup.lock')
+            || ($base === '.cleanup.lock' && $lockOpenCount === 2 && ow_session_fault('rollback_lock_open'))
             || (ow_session_fault('cleanup_open') && str_starts_with($base, 'sess_'))
         ) {
             return false;
@@ -138,6 +151,11 @@ namespace OpenWealth\Infrastructure\Session {
 
     function flock(mixed $handle, int $operation): bool
     {
+        if (($operation & LOCK_EX) === LOCK_EX && ow_session_handle_has_prefix($handle, '.cleanup.lock')
+            && ow_session_fault('lock_flock_exception')
+        ) {
+            throw new \RuntimeException('test-only coordination lock exception');
+        }
         if (ow_session_fault('flock')) {
             return false;
         }
@@ -193,7 +211,8 @@ namespace OpenWealth\Infrastructure\Session {
 
     function realpath(string $path): string|false
     {
-        if (ow_session_fault('realpath')) {
+        $count = ow_session_operation_count('realpath');
+        if (ow_session_fault('realpath') || ($count === 3 && ow_session_fault('request_realpath'))) {
             return false;
         }
         return \realpath($path);
@@ -209,7 +228,8 @@ namespace OpenWealth\Infrastructure\Session {
 
     function is_dir(string $filename): bool
     {
-        if (ow_session_fault('is_dir')) {
+        $count = ow_session_operation_count('is_dir');
+        if (ow_session_fault('is_dir') || ($count === 2 && ow_session_fault('request_is_dir'))) {
             return false;
         }
         return \is_dir($filename);
@@ -217,7 +237,8 @@ namespace OpenWealth\Infrastructure\Session {
 
     function fileperms(string $filename): int|false
     {
-        if (ow_session_fault('fileperms')) {
+        $count = ow_session_operation_count('fileperms');
+        if (ow_session_fault('fileperms') || ($count === 2 && ow_session_fault('request_fileperms'))) {
             return false;
         }
         return \fileperms($filename);
@@ -225,7 +246,8 @@ namespace OpenWealth\Infrastructure\Session {
 
     function fileowner(string $filename): int|false
     {
-        if (ow_session_fault('fileowner')) {
+        $count = ow_session_operation_count('fileowner');
+        if (ow_session_fault('fileowner') || ($count === 2 && ow_session_fault('request_fileowner'))) {
             return false;
         }
         return \fileowner($filename);
@@ -233,7 +255,8 @@ namespace OpenWealth\Infrastructure\Session {
 
     function is_writable(string $filename): bool
     {
-        if (ow_session_fault('is_writable')) {
+        $count = ow_session_operation_count('is_writable');
+        if (ow_session_fault('is_writable') || ($count === 2 && ow_session_fault('request_is_writable'))) {
             return false;
         }
         return \is_writable($filename);
@@ -249,7 +272,8 @@ namespace OpenWealth\Infrastructure\Session {
 
     function ini_get(string $key): string|false
     {
-        if (ow_session_fault('ini_get')) {
+        $count = ow_session_operation_count('ini_get');
+        if (ow_session_fault('ini_get') || ($count === 2 && ow_session_fault('request_ini_get'))) {
             return false;
         }
         return \ini_get($key);

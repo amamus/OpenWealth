@@ -26,14 +26,19 @@ use OpenWealth\Infrastructure\Session\SessionRollback;
  *
  * The coordinated sequence remains acquire lock → bounded initial cleanup →
  * native session_start while holding the lock → checked release → expiry/CSRF/
- * controller. Pre-start failures remain SATURATED. Post-start identity or
- * coordination-release failures return a distinct contained 503, never enter
- * expiry/CSRF/controller, and use classification-aware preservation rollback.
- * RESUMED/UNCERTAIN sessions are never destroyed; PROVEN NEW deletion requires
- * identity verification under a valid rollback coordination lock. FAILED and
- * UNKNOWN are reported truthfully when native rollback or verification fails.
- * Automatic shutdown is not a success mechanism. PHP 8.3, real-SAPI, Apache,
- * cross-user/ACL, arbitrary external mutation and hosting remain unverified.
+ * controller. Pre-start failures return SATURATED before apply/start. Post-
+ * start identity, coordination-release and expiry failures return a distinct
+ * contained 503, prevent CSRF scope/controller execution, and attempt
+ * classification-aware rollback. COMPLETE requires every required pass, I/O
+ * operation and release to succeed. RESUMED/UNCERTAIN sessions are never
+ * destroyed; PROVEN NEW deletion requires identity verification under a valid
+ * rollback coordination lock. FAILED/UNKNOWN telemetry makes no unproven claim
+ * about final session/file state. Automatic shutdown is not a success mechanism.
+ *
+ * There is ONE explicit initial-lock release path after the guarded pre/start
+ * phase, not an ignored outer-finally release. Primary, release and rollback
+ * reasons are retained independently. PHP 8.3, real-SAPI, Apache, cross-user/
+ * ACL, arbitrary external mutation and hosting remain unverified.
  */
 final class SessionBoundaryMiddleware
 {
@@ -56,8 +61,8 @@ final class SessionBoundaryMiddleware
         try {
             return $this->handleWithBudget($request, $next, $budget);
         } finally {
-            // Response telemetry is captured at the decision point before
-            // these unused reserves are returned (ADR-0014/0015).
+            // Only unused-budget refunds remain here. Response telemetry was
+            // captured at the decision point; no lock release is ignored.
             $budget->refundUnused('apply_start');
             $budget->refundUnused(SessionOperationBudget::PACKAGE_IDENTITY);
             $budget->refundUnused(SessionOperationBudget::PACKAGE_ROLLBACK);
@@ -87,24 +92,28 @@ final class SessionBoundaryMiddleware
             $this->config->validateStorage($budget);
         } catch (SessionOperationException $e) {
             return $this->saturated($e->reason(), $this->telemetry($budget, $e->reason()));
+        } catch (\Throwable) {
+            return $this->saturated('io_error', $this->telemetry($budget, 'io_error', 1));
         }
 
         $lock = null;
         $releasePackage = null;
-        $released = false;
         $result = null;
-        $response = null;
-        $throwable = null;
         $presented = null;
         $started = null;
-        $postStartReason = null;
+        $primaryReason = null;
+        $ioFailures = 0;
+
+        // Guard every operation through actual post-start identity capture.
+        // The single explicit initial-lock release below is reached on every
+        // normal and exceptional path after an acquisition returned a handle.
         try {
             $acquisition = SessionCleanupLock::acquire($this->config->storagePath(), $budget);
             $lock = $acquisition['handle'];
             $releasePackage = $acquisition['release_package'];
             if ($lock === null) {
-                $reason = $acquisition['reason'] ?? 'lock';
-                $response = $this->saturated($reason, $this->telemetry($budget, $reason, $acquisition['io_failures']));
+                $primaryReason = (string)($acquisition['reason'] ?? 'lock');
+                $ioFailures = $acquisition['io_failures'];
             } else {
                 try {
                     // Classification precedes cleanup, apply/start, expiry and
@@ -112,7 +121,7 @@ final class SessionBoundaryMiddleware
                     $presented = $this->rollback->capturePresented($this->config, $budget);
                     $result = $this->cleanup->runWithBudget($budget, $this->config->cleanupBatch());
                     if ($result['status'] !== SessionCleanup::STATUS_COMPLETE) {
-                        $response = $this->saturated($result['reason'] ?? 'io_error', $result);
+                        $primaryReason = (string)($result['reason'] ?? 'io_error');
                     } else {
                         // Spend the pre-reserved apply/start package while still
                         // holding the coordination lock, then capture actual
@@ -120,114 +129,139 @@ final class SessionBoundaryMiddleware
                         $this->config->apply($budget);
                         $started = $this->rollback->captureStarted($this->config, $budget);
                         if (($started['complete'] ?? false) !== true) {
-                            $postStartReason = (string)($started['reason'] ?? 'identity');
+                            $primaryReason = (string)($started['reason'] ?? 'identity');
                         }
                     }
                 } catch (SessionOperationException $e) {
-                    if (is_array($started) || session_status() === PHP_SESSION_ACTIVE) {
-                        $postStartReason = $e->reason();
-                    } else {
-                        $response = $this->saturated(
-                            $e->reason(),
-                            is_array($result) ? $result : $this->telemetry($budget, $e->reason())
-                        );
-                    }
-                } catch (\Throwable $e) {
-                    if (is_array($started) || session_status() === PHP_SESSION_ACTIVE) {
-                        $postStartReason = 'io_error';
-                    } else {
-                        $throwable = $e;
-                    }
-                }
-
-                $release = SessionCleanupLock::release($lock, $budget, (string)$releasePackage);
-                $released = true;
-                $postStart = is_array($started) || session_status() === PHP_SESSION_ACTIVE;
-                if ($release['reason'] !== null) {
-                    if ($postStart) {
-                        $postStartReason ??= $release['reason'];
-                    } else {
-                        $response = $this->saturated(
-                            $release['reason'],
-                            is_array($result) ? $result : $this->telemetry($budget, $release['reason'], $release['io_failures'])
-                        );
-                        $throwable = null;
-                    }
-                }
-
-                if ($postStartReason !== null) {
-                    if (!is_array($presented)) {
-                        $presented = ['state' => 'UNCERTAIN', 'id' => null, 'file' => null];
-                    }
-                    if (!is_array($started)) {
-                        $started = [
-                            'complete' => false,
-                            'reason' => 'identity',
-                            'original_data' => $_SESSION ?? [],
-                        ];
-                    }
-                    $classification = $this->rollback->classify($presented, $started);
-                    try {
-                        $rollbackResult = $this->rollback->rollback(
-                            $this->config,
-                            $budget,
-                            $classification,
-                            $presented,
-                            $started
-                        );
-                    } catch (\Throwable) {
-                        $rollbackResult = [
-                            'status' => SessionRollback::STATUS_UNKNOWN,
-                            'reason' => 'rollback',
-                            'reasons' => ['rollback'],
-                            'classification' => $classification,
-                        ];
-                    }
-                    $response = $this->postStartFailure(
-                        $postStartReason,
-                        is_array($result) ? $result : $this->telemetry($budget, $postStartReason),
-                        $rollbackResult
-                    );
-                    $throwable = null;
+                    $primaryReason = $e->reason();
+                } catch (\Throwable) {
+                    $primaryReason = 'io_error';
+                    $ioFailures++;
                 }
             }
-
-            if ($throwable !== null) {
-                throw $throwable;
-            }
-            if ($response instanceof Response) {
-                return $response;
-            }
-
-            $response = $this->sessions->handle(
-                $request,
-                function (Request $inner) use ($next): Response {
-                    // SessionMiddleware has completed idle/absolute expiry.
-                    // Scope covers only the admitted downstream pipeline.
-                    $this->csrfTokens->enterRequestScope();
-                    try {
-                        return $next($inner);
-                    } finally {
-                        $this->csrfTokens->exitRequestScope();
-                    }
-                }
-            );
-            return $this->complete($response, is_array($result) ? $result : $this->telemetry($budget, null));
-        } finally {
-            if (is_resource($lock) && !$released && is_string($releasePackage)) {
-                SessionCleanupLock::release($lock, $budget, $releasePackage);
-            }
-            // The public wrapper refunds every unused reserve only after the
-            // response's decision-point telemetry has been captured.
+        } catch (SessionOperationException $e) {
+            $primaryReason = $e->reason();
+        } catch (\Throwable) {
+            $primaryReason = 'io_error';
+            $ioFailures++;
         }
+
+        $releaseReason = null;
+        $releaseReasons = [];
+        if (is_resource($lock) && is_string($releasePackage)) {
+            try {
+                $release = SessionCleanupLock::release($lock, $budget, $releasePackage);
+                $releaseReason = $release['reason'];
+                $releaseReasons = $release['reasons'];
+                $ioFailures += $release['io_failures'];
+            } catch (\Throwable) {
+                // Valid native handles should not throw, but a combined
+                // exceptional path must still retain a truthful reason.
+                $releaseReason = 'io_error';
+                $releaseReasons = ['io_error'];
+                $ioFailures++;
+            }
+        }
+        if ($primaryReason === null && $releaseReason !== null) {
+            $primaryReason = $releaseReason;
+        }
+
+        if ($primaryReason !== null) {
+            $telemetry = is_array($result) ? $result : $this->telemetry($budget, $primaryReason, $ioFailures);
+            $postStart = is_array($started) || session_status() === PHP_SESSION_ACTIVE;
+            if ($postStart) {
+                return $this->rollbackResponse(
+                    $budget,
+                    $primaryReason,
+                    $telemetry,
+                    $presented,
+                    $started,
+                    $releaseReason,
+                    $releaseReasons
+                );
+            }
+            return $this->saturated($primaryReason, $telemetry, $releaseReason, $releaseReasons);
+        }
+
+        // Expiry is intentionally after checked release and before CSRF scope.
+        // Its failure uses the amended post-start taxonomy and never reaches
+        // the downstream controller.
+        try {
+            $this->sessions->enforceExpiry();
+        } catch (\Throwable) {
+            return $this->rollbackResponse(
+                $budget,
+                'io_expiry',
+                is_array($result) ? $result : $this->telemetry($budget, 'io_expiry', 1),
+                $presented,
+                $started,
+                null,
+                []
+            );
+        }
+
+        $this->csrfTokens->enterRequestScope();
+        try {
+            $response = $next($request);
+        } finally {
+            $this->csrfTokens->exitRequestScope();
+        }
+        return $this->complete($response, is_array($result) ? $result : $this->telemetry($budget, null));
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     * @param array<string, mixed>|null $presented
+     * @param array<string, mixed>|null $started
+     * @param list<string> $releaseReasons
+     */
+    private function rollbackResponse(
+        SessionOperationBudget $budget,
+        string $reason,
+        array $result,
+        ?array $presented,
+        ?array $started,
+        ?string $releaseReason,
+        array $releaseReasons,
+    ): Response {
+        $presented ??= ['state' => 'UNCERTAIN', 'id' => null, 'file' => null];
+        $started ??= [
+            'complete' => false,
+            'reason' => 'identity',
+            'original_data' => $_SESSION ?? [],
+        ];
+        $classification = $this->rollback->classify($presented, $started);
+        try {
+            $rollback = $this->rollback->rollback(
+                $this->config,
+                $budget,
+                $classification,
+                $presented,
+                $started
+            );
+        } catch (\Throwable) {
+            $rollback = [
+                'status' => SessionRollback::STATUS_UNKNOWN,
+                'reason' => 'rollback',
+                'reasons' => ['rollback'],
+                'classification' => $classification,
+            ];
+        }
+        return $this->postStartFailure($reason, $result, $rollback, $releaseReason, $releaseReasons);
     }
 
     /**
      * @param array<string, mixed> $result
      * @param array{status: string, reason: ?string, reasons: list<string>, classification: string} $rollback
+     * @param list<string> $releaseReasons
      */
-    private function postStartFailure(string $reason, array $result, array $rollback): Response
-    {
+    private function postStartFailure(
+        string $reason,
+        array $result,
+        array $rollback,
+        ?string $releaseReason = null,
+        array $releaseReasons = [],
+    ): Response {
         $response = ErrorResponse::localized(503, 'session.post_start_failed', $this->translator)
             ->withHeader('X-Session-Cleanup-Status', 'FAILED')
             ->withHeader('X-Session-Failure-Phase', 'POST_START')
@@ -243,6 +277,12 @@ final class SessionBoundaryMiddleware
         }
         if ($rollback['reasons'] !== []) {
             $response = $response->withHeader('X-Session-Rollback-Reasons', implode(',', $rollback['reasons']));
+        }
+        if ($releaseReason !== null) {
+            $response = $response->withHeader('X-Session-Release-Reason', $releaseReason);
+        }
+        if ($releaseReasons !== []) {
+            $response = $response->withHeader('X-Session-Release-Reasons', implode(',', $releaseReasons));
         }
         return $response;
     }
@@ -266,16 +306,32 @@ final class SessionBoundaryMiddleware
         ];
     }
 
-    /** @param array<string, mixed> $result */
-    private function saturated(string $reason, array $result): Response
-    {
-        return ErrorResponse::localized(503, 'session.cleanup_saturated', $this->translator)
+    /**
+     * @param array<string, mixed> $result
+     * @param list<string> $releaseReasons
+     */
+    private function saturated(
+        string $reason,
+        array $result,
+        ?string $releaseReason = null,
+        array $releaseReasons = [],
+    ): Response {
+        $response = ErrorResponse::localized(503, 'session.cleanup_saturated', $this->translator)
             ->withHeader('X-Session-Cleanup-Status', SessionCleanup::STATUS_SATURATED)
+            ->withHeader('X-Session-Failure-Phase', 'PRE_START')
             ->withHeader('X-Session-Cleanup-Reason', $reason)
             ->withHeader('X-Session-Cleanup-Examined', (string)$result['examined'])
             ->withHeader('X-Session-Cleanup-End-Proven', $result['end_proven'] ? 'true' : 'false')
             ->withHeader('X-Session-Cleanup-Remaining-Work', (string)$result['remaining_work'])
-            ->withHeader('X-Session-Cleanup-Max-Work', (string)$result['max_work']);
+            ->withHeader('X-Session-Cleanup-Max-Work', (string)$result['max_work'])
+            ->withHeader('X-Session-Rollback-Status', 'NOT_REQUIRED');
+        if ($releaseReason !== null) {
+            $response = $response->withHeader('X-Session-Release-Reason', $releaseReason);
+        }
+        if ($releaseReasons !== []) {
+            $response = $response->withHeader('X-Session-Release-Reasons', implode(',', $releaseReasons));
+        }
+        return $response;
     }
 
     /** @param array<string, mixed> $result */
@@ -286,6 +342,7 @@ final class SessionBoundaryMiddleware
             ->withHeader('X-Session-Cleanup-Examined', (string)$result['examined'])
             ->withHeader('X-Session-Cleanup-End-Proven', $result['end_proven'] ? 'true' : 'false')
             ->withHeader('X-Session-Cleanup-Remaining-Work', (string)$result['remaining_work'])
-            ->withHeader('X-Session-Cleanup-Max-Work', (string)$result['max_work']);
+            ->withHeader('X-Session-Cleanup-Max-Work', (string)$result['max_work'])
+            ->withHeader('X-Session-Rollback-Status', 'NOT_REQUIRED');
     }
 }

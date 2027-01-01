@@ -97,6 +97,13 @@ $budget = new SessionOperationBudget($maxWork);
 try {
     $sessionConfig->validateStorage($budget);
 } catch (SessionOperationException $e) {
+    // ADR-0015 gives online request-time validation faults stable io_*
+    // reasons. Preserve the CLI's existing configuration-error contract for
+    // invalid/missing/unwritable storage instead of reclassifying it as a
+    // recoverable cleanup saturation.
+    if (in_array($e->reason(), ['io_realpath', 'io_is_dir', 'io_is_writable'], true)) {
+        $emit(['status' => 'ERROR', 'error' => 'configuration_error'], 4);
+    }
     $emit($telemetry($budget, $e->reason()), 3);
 } catch (\Throwable) {
     $emit(['status' => 'ERROR', 'error' => 'configuration_error'], 4);

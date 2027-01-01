@@ -18,10 +18,10 @@ namespace OpenWealth\Infrastructure\Session;
  * PROVEN NEW relies on the configured strict native files handler and the
  * cooperating coordination lock: no presented ID, or an absent presented file
  * followed by a different native ID. Arbitrary external mutation is outside
- * the threat model. New-file deletion requires checked abort, a newly issued
- * cookie only, a valid single-attempt coordination lock, identity/dev/inode/
- * hash verification immediately before unlink, checked unlink and absence,
- * and checked lock release. FAILED means a native operation returned false;
+ * the threat model. New-file deletion requires checked abort, a valid single-
+ * attempt coordination lock and identity/dev/inode/hash verification BEFORE
+ * any cookie/file mutation, newly issued cookie expiry only, checked unlink
+ * and absence, and checked lock release. FAILED means a native operation returned false;
  * UNKNOWN means identity/lock/final state could not be proven. Automatic
  * shutdown is never counted as rollback success.
  *
@@ -260,32 +260,10 @@ final class SessionRollback
     {
         $failures = [];
         $unknown = [];
-        $cookieName = $started['cookie_name'] ?? null;
-        $cookieParams = $started['cookie_params'] ?? null;
-        if (!is_string($cookieName) || $cookieName === '' || !is_array($cookieParams)) {
-            $unknown[] = 'identity';
-        } else {
-            $this->accountRollback($budget, 'headers_sent');
-            if (headers_sent()) {
-                $failures[] = 'cookie';
-            } else {
-                $this->accountRollback($budget, 'setcookie');
-                $expired = @setcookie($cookieName, '', [
-                    'expires' => time() - 42000,
-                    'path' => (string)($cookieParams['path'] ?? '/'),
-                    'domain' => (string)($cookieParams['domain'] ?? ''),
-                    'secure' => (bool)($cookieParams['secure'] ?? true),
-                    'httponly' => (bool)($cookieParams['httponly'] ?? true),
-                    'samesite' => (string)($cookieParams['samesite'] ?? 'Strict'),
-                ]);
-                if (!$expired) {
-                    $failures[] = 'cookie';
-                }
-            }
-        }
 
-        // A single pre-reserved attempt bounds rollback work. Failure to
-        // verify this lock forbids unlink and is explicitly UNKNOWN.
+        // Acquire and verify BEFORE any cookie/file mutation. A single
+        // pre-reserved attempt bounds rollback work. Failure to verify this
+        // lock or the identity forbids both cookie expiry and unlink.
         $acquisition = SessionCleanupLock::acquire(
             $config->storagePath(),
             $budget,
@@ -303,6 +281,32 @@ final class SessionRollback
         if (!$this->verifyStartedIdentity($budget, $started)) {
             $unknown[] = 'identity';
         } else {
+            $cookieName = $started['cookie_name'] ?? null;
+            $cookieParams = $started['cookie_params'] ?? null;
+            if (!is_string($cookieName) || $cookieName === '' || !is_array($cookieParams)) {
+                $unknown[] = 'identity';
+            } else {
+                $this->accountRollback($budget, 'headers_sent');
+                if (headers_sent()) {
+                    $failures[] = 'cookie';
+                } else {
+                    $this->accountRollback($budget, 'setcookie');
+                    $expired = @setcookie($cookieName, '', [
+                        'expires' => time() - 42000,
+                        'path' => (string)($cookieParams['path'] ?? '/'),
+                        'domain' => (string)($cookieParams['domain'] ?? ''),
+                        'secure' => (bool)($cookieParams['secure'] ?? true),
+                        'httponly' => (bool)($cookieParams['httponly'] ?? true),
+                        'samesite' => (string)($cookieParams['samesite'] ?? 'Strict'),
+                    ]);
+                    if (!$expired) {
+                        $failures[] = 'cookie';
+                    }
+                }
+            }
+
+            // Cookie handling does not mutate the file, so the identity proof
+            // above remains valid immediately before this checked unlink.
             $file = $started['file'];
             $this->accountRollback($budget, 'unlink');
             try {

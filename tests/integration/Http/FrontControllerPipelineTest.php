@@ -1124,6 +1124,12 @@ final class FrontControllerPipelineTest extends TestCase
                 $this->assertSame($case['end'], $out['headers']['X-Session-Cleanup-End-Proven'] ?? null, $label);
                 $this->assertSame((string)$case['remaining'], $out['headers']['X-Session-Cleanup-Remaining-Work'] ?? null, $label);
                 $this->assertSame((string)$case['budget'], $out['headers']['X-Session-Cleanup-Max-Work'] ?? null, $label);
+                $this->assertSame('NOT_REQUIRED', $out['headers']['X-Session-Rollback-Status'] ?? null, $label);
+                if ($case['status'] === 503) {
+                    $this->assertSame('PRE_START', $out['headers']['X-Session-Failure-Phase'] ?? null, $label);
+                } else {
+                    $this->assertFalse(isset($out['headers']['X-Session-Failure-Phase']), $label . ': success has no failure phase');
+                }
                 $this->assertSecurityHeaders($out['headers']);
                 $this->assertSame($case['spy'], $out['spy_calls'], $label);
                 $this->assertSame($case['active'], $out['session_active'], $label);

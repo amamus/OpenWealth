@@ -19,13 +19,14 @@ use OpenWealth\Infrastructure\Session\SessionConfig;
  * inactivity expires). Corrupt or legacy state (non-integer or missing
  * timestamps alongside other data) and semantically impossible future
  * timestamps are discarded entirely and the id regenerated — they are never
- * stamped fresh while preserving old data. A failed regeneration throws
- * (contained by the kernel boundary) instead of continuing with a stale id.
+ * stamped fresh while preserving old data. A failed regeneration throws;
+ * the admitted boundary maps it to a contained post-start 503 and attempts
+ * classification-aware rollback instead of continuing with a stale id.
  *
- * Expired-file cleanup is NOT performed here: since fix rounds 3–4
- * (ADR-0013/0014) it is a PRE-SESSION pass within the ONE shared end-to-end
+ * Expired-file cleanup is NOT performed here: since fix rounds 3–5
+ * (ADR-0013–0015) it is a PRE-SESSION pass within the ONE shared end-to-end
  * operation budget C (validation + coordination + cleanup + apply/start +
- * releases), coordinated with session_start by the boundary stage after
+ * identity/rollback reserves + releases), coordinated with session_start by the boundary stage after
  * counter admission and before any session file is created.
  */
 final class SessionMiddleware
@@ -35,6 +36,17 @@ final class SessionMiddleware
     }
 
     public function handle(Request $request, callable $next): Response
+    {
+        $this->enforceExpiry();
+        return $next($request);
+    }
+
+    /**
+     * Enforce idle/absolute expiry without invoking downstream code. The
+     * admitted boundary calls this separately so an expiry failure can be
+     * contained and rolled back before CSRF scope or controller execution.
+     */
+    public function enforceExpiry(): void
     {
         if (session_status() !== PHP_SESSION_ACTIVE) {
             throw new \LogicException('SessionMiddleware requires an active session; SessionConfig::apply() must run first');
@@ -65,8 +77,6 @@ final class SessionMiddleware
         } else {
             $_SESSION['last_activity'] = $now;
         }
-
-        return $next($request);
     }
 
     /**
@@ -98,9 +108,8 @@ final class SessionMiddleware
     private function discardAndRegenerate(int $now): void
     {
         $_SESSION = [];
-        // Fix round 3 (re-review Minor 4): a failed regeneration must fail
-        // closed — the kernel boundary contains the throw as a decorated 500 —
-        // instead of continuing with a stale session id.
+        // A failed regeneration must fail closed instead of continuing with
+        // a stale session id; the admitted boundary contains and rolls back.
         if (!session_regenerate_id(true)) {
             throw new \RuntimeException('session id regeneration failed; failing closed');
         }

@@ -157,6 +157,9 @@ try {
                     if (isset($job['spy_marker']) && is_string($job['spy_marker']) && $job['spy_marker'] !== '') {
                         $_SESSION['marker'] = $job['spy_marker'];
                     }
+                    if (isset($job['spy_last_activity_older']) && is_int($job['spy_last_activity_older']) && $job['spy_last_activity_older'] > 0) {
+                        $_SESSION['last_activity'] = time() - $job['spy_last_activity_older'];
+                    }
                     $body = !empty($job['spy_echo_body']) ? (string)json_encode($request->body()) : 'spy-ok';
                     return new OpenWealth\Http\Response(200, ['Content-Type' => 'text/plain'], $body);
                 };
