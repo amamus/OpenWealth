@@ -16,6 +16,7 @@ use OpenWealth\Infrastructure\Session\WorkingStateException;
 use OpenWealth\Infrastructure\Session\WorkingStateRevision;
 use OpenWealth\Infrastructure\Session\WorkingStateStore;
 use OpenWealth\Tests\Integration\Http\Fixtures\WorkingStateHarnessProtocol;
+use OpenWealth\Tests\Integration\Http\Fixtures\WorkingStateSecurityHeadersProof;
 
 final class WorkingStateHarnessClose implements SessionClosePort
 {
@@ -750,14 +751,14 @@ try {
         $result['controllerPhaseMapped'] = $controllerReached
             && !($domainError instanceof WorkingStateException)
             && $hasWorkingStateHeaders;
-        $csp = $responseHeaders['Content-Security-Policy'] ?? null;
-        $cacheControl = $responseHeaders['Cache-Control'] ?? null;
-        $result['securityHeadersPresent'] = is_string($csp) && str_contains($csp, 'frame-ancestors')
-            && is_string($responseHeaders['Referrer-Policy'] ?? null)
-            && ($responseHeaders['X-Content-Type-Options'] ?? null) === 'nosniff'
-            && ($responseHeaders['X-Frame-Options'] ?? null) === 'DENY'
-            && is_string($cacheControl) && str_contains($cacheControl, 'no-store')
-            && (!$request->isSecure() || is_string($responseHeaders['Strict-Transport-Security'] ?? null));
+        // Review F-1 fix: exact mandatory values via the shared test-only
+        // predicate (frame-ancestors 'none' directive, no-referrer, nosniff,
+        // DENY, exact no-store, exact HSTS on secure requests) — no loose
+        // substring or mere-presence checks.
+        $result['securityHeadersPresent'] = WorkingStateSecurityHeadersProof::present(
+            $response,
+            $request->isSecure()
+        );
     }
 
     $boundaryReason = $response->headers()['X-Working-State-Reason'] ?? null;

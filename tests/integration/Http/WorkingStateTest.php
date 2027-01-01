@@ -572,6 +572,62 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testSecurityHeadersProofAcceptsExactMandatoryDefaultsThroughRealKernel(): void
+    {
+        $this->assertSecurityHeadersProofCase([], true, 'exact mandatory defaults');
+    }
+
+    public function testSecurityHeadersProofRejectsFrameAncestorsStarThroughRealKernel(): void
+    {
+        // Review F-1 negative control: a CSP that allows framing must NOT
+        // count as mandatory security headers present.
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self'; frame-ancestors *"],
+            false,
+            'CSP frame-ancestors *'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsCspWithoutFrameAncestorsThroughRealKernel(): void
+    {
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self'"],
+            false,
+            'CSP without frame-ancestors'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsUnsafeReferrerPolicyThroughRealKernel(): void
+    {
+        // Review F-1 negative control: any string is not enough; the policy
+        // must be exactly no-referrer.
+        $this->assertSecurityHeadersProofCase(
+            ['referrer_policy' => 'unsafe-url'],
+            false,
+            'Referrer-Policy unsafe-url'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsBothWrongThroughRealKernel(): void
+    {
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "frame-ancestors *", 'referrer_policy' => 'unsafe-url'],
+            false,
+            'CSP frame-ancestors * and Referrer-Policy unsafe-url'
+        );
+    }
+
+    public function testSecurityHeadersProofAcceptsAdditionalConfiguredCspDirectivesThroughRealKernel(): void
+    {
+        // Positive control: other configured directives may surround the
+        // exact frame-ancestors 'none' directive.
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; img-src 'self'"],
+            true,
+            'CSP with additional configured directives'
+        );
+    }
+
     public function testStrictCookieParametersPrivateStoreAndFixationResistance(): void
     {
         $this->assertStoreApi();
@@ -1552,6 +1608,38 @@ final class WorkingStateTest extends TestCase
         $result['_category'] = $message['error']['category'] ?? null;
         $result['_outcome'] = $message['error']['outcome'] ?? null;
         return $result;
+    }
+
+    /**
+     * Real-harness security-headers proof control (review F-1): isolated
+     * environment with the given security config overrides, a real
+     * session/CSRF jar from GET /csrf-form, then the controller-error probe
+     * through the real kernel. Asserts the controller-phase mapping still
+     * happens (controllerPhaseMapped unchanged) and that the redacted
+     * securityHeadersPresent fixed boolean equals the expected value.
+     *
+     * @param array<string, string> $securityOverride
+     */
+    private function assertSecurityHeadersProofCase(array $securityOverride, bool $expectedPresent, string $label): void
+    {
+        $env = $this->environment();
+        try {
+            $env['config']['security'] = array_merge(['force_https' => false], $securityOverride);
+            $jar = [];
+            $form = $this->request($env, $jar, 'GET', '/csrf-form');
+            $this->assertSame(200, $form['httpStatus'] ?? null, "csrf-form setup for {$label}");
+
+            $out = $this->request($env, $jar, 'POST', '/working-state/controller-error', [], [
+                'controller_error_reason' => 'revision_conflict',
+                'controller_error_outcome' => 'REJECTED',
+            ]);
+            $this->assertSame(409, $out['httpStatus'] ?? null, "mapped status for {$label}");
+            $this->assertSame('revision_conflict', $out['_category'] ?? null, "mapped category for {$label}");
+            $this->assertTrue($out['controllerPhaseMapped'] ?? false, "controller phase must still map for {$label}");
+            $this->assertSame($expectedPresent, $out['securityHeadersPresent'] ?? null, "securityHeadersPresent for {$label}");
+        } finally {
+            $this->cleanupTempDirs();
+        }
     }
 
     /** @return array<string, mixed> */
