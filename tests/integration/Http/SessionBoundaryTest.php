@@ -626,6 +626,66 @@ final class SessionBoundaryTest extends TestCase
         }
     }
 
+    /**
+     * Fix round 3 (operation accounting, locked path): a locked expired entry
+     * costs exactly 8 work units (unlock reserve refunded; 9 without) — with
+     * the 9-unit store overhead (construct 1 + rewind 1 + 2 dots x 3 + final
+     * valid 1) a single-locked-entry store needs exactly 17: C=16 must
+     * saturate before the END-proving final read, C=17 must complete with the
+     * entry counted as locked and untouched. Single non-dot entry, so the
+     * totals are readdir-order independent. (Cost table corrected against
+     * empirical measurement: locked expired = 8 with the refund.)
+     */
+    public function testCleanupLockedEntryAccountingIsExact(): void
+    {
+        $root = $this->makeProjectRoot();
+        $storage = $root . '/storage/sessions';
+        $lockHandle = null;
+        try {
+            $config = $this->validConfig($storage);
+            $file = $storage . '/sess_locked';
+            file_put_contents($file, 'x');
+            touch($file, time() - self::ABSOLUTE_SECONDS - 3600);
+            $lockHandle = fopen($file, 'r');
+            $this->assertTrue(is_resource($lockHandle));
+            $this->assertTrue(flock($lockHandle, LOCK_EX | LOCK_NB), 'the test process must hold the entry lock');
+            clearstatcache();
+
+            // C-1 = 16: the END-proving final read is unaffordable -> SATURATED.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'max_work' => 16, 'deletion_cap' => 10,
+            ]));
+            $this->assertNull($out['threw']);
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('SATURATED', $c['status'] ?? null);
+            $this->assertSame('budget', $c['reason'] ?? null);
+            $this->assertFalse($c['end_proven'] ?? true);
+            $this->assertSame(1, $c['examined'] ?? null);
+            $this->assertSame(1, $c['locked'] ?? null, 'the locked entry was reached and counted');
+            $this->assertSame(0, $c['removed'] ?? null);
+            $this->assertTrue(is_file($file), 'the locked file is never touched');
+
+            // C = 17: exact fit -> COMPLETE with proven END, entry still untouched.
+            $out = $this->runHarness($this->job($root, $config, [
+                'action' => 'cleanup', 'max_work' => 17, 'deletion_cap' => 10,
+            ]));
+            $this->assertNull($out['threw']);
+            $c = $out['cleanup'] ?? null;
+            $this->assertSame('COMPLETE', $c['status'] ?? null);
+            $this->assertTrue($c['end_proven'] ?? false);
+            $this->assertSame(0, $c['remaining_work'] ?? null, 'exact fit leaves zero remaining work');
+            $this->assertSame(1, $c['locked'] ?? null);
+            $this->assertSame(0, $c['removed'] ?? null);
+            $this->assertTrue(is_file($file));
+        } finally {
+            if (is_resource($lockHandle)) {
+                flock($lockHandle, LOCK_UN);
+                fclose($lockHandle);
+            }
+            $this->removeTree($root);
+        }
+    }
+
     public function testCleanupChargesEveryTraversedEntryBeforeFiltering(): void
     {
         $root = $this->makeProjectRoot();

@@ -43,7 +43,10 @@ namespace OpenWealth\Infrastructure\Session;
  *   (charged together, reserve refunded if lock fails) · unlink 1.
  *   close/unlock spend their pre-charged reserve (no new charge).
  *   Per-entry totals: dot entry 3 · foreign entry 3 · fresh session file 5 ·
- *   expired session file 11 · locked expired file 9 (unlock reserve refunded).
+ *   expired session file 11 · locked expired file 8 (unlock reserve refunded;
+ *   9 without the refund). Empirically measured on the development host:
+ *   empty store 9 · +1 expired unlocked 20 · +1 expired locked 17 (store
+ *   overhead 9 = construct 1 + rewind 1 + 2 dots x 3 + final valid 1).
  *   WORK_UNITS_PER_ENTRY = 16 gives headroom over the maximum per-entry
  *   spend (11), so C = cleanup_batch × 16 (checked multiplication).
  */
