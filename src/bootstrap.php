@@ -34,6 +34,7 @@ use OpenWealth\Infrastructure\Session\SessionCleanup;
 use OpenWealth\Infrastructure\Session\SessionClosePort;
 use OpenWealth\Infrastructure\Session\SessionConfig;
 use OpenWealth\Infrastructure\Session\WorkingStateCodec;
+use OpenWealth\Infrastructure\Session\WorkingStateException;
 use OpenWealth\Infrastructure\Session\WorkingStateStore;
 
 /**
@@ -411,6 +412,9 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
         // already run; CSRF and checked destruction remain fully enforced.
         if ($request->method() === 'POST' && $request->path() === '/logout') {
             return;
+        }
+        if (!is_array($_SESSION)) {
+            throw new WorkingStateException('invalid_state');
         }
 
         // The storage increment opts in its explicit /working-state/ surface

@@ -201,6 +201,9 @@ final class WorkingStateStore
      */
     public function validateBeforeExpiry(): void
     {
+        if (!is_array($_SESSION)) {
+            throw new WorkingStateException('invalid_state');
+        }
         // Task 1 stamps a genuinely fresh session inside enforceExpiry().
         // Empty means no keys to reject; every nonempty state is fully read.
         if ($_SESSION === []) {
@@ -234,6 +237,9 @@ final class WorkingStateStore
     private function currentState(): array
     {
         $session = $_SESSION;
+        if (!is_array($session)) {
+            throw new WorkingStateException('invalid_state');
+        }
         foreach (array_keys($session) as $key) {
             if (!is_string($key) || !in_array($key, self::TOP_LEVEL_KEYS, true)) {
                 throw new WorkingStateException('invalid_state');

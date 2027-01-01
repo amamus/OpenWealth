@@ -8,7 +8,13 @@ use OpenWealth\Domain\Model\InputSnapshotValidator;
 use OpenWealth\Domain\Property\AcquisitionCostCalculator;
 use OpenWealth\Domain\Property\AcquisitionDerivation;
 use OpenWealth\Http\CsrfTokenProvider;
+use OpenWealth\Http\Kernel;
+use OpenWealth\Http\Middleware\SessionBoundaryMiddleware;
+use OpenWealth\Http\Request;
+use OpenWealth\Infrastructure\I18n\LocaleNegotiator;
 use OpenWealth\Infrastructure\Input\JsonSnapshotCodec;
+use OpenWealth\Infrastructure\Session\WorkingStateCodec;
+use OpenWealth\Infrastructure\Session\WorkingStateException;
 use OpenWealth\Infrastructure\Session\WorkingStateRevision;
 use OpenWealth\Infrastructure\Session\WorkingStateStore;
 use OpenWealth\Tests\Framework\CanonicalSnapshotFixtures;
@@ -843,6 +849,61 @@ final class WorkingStateTest extends TestCase
         }
     }
 
+    public function testNonArraySessionFailsFixedSafeInStoreValidation(): void
+    {
+        $store = new WorkingStateStore(
+            new WorkingStateCodec($this->validator(), new JsonSnapshotCodec()),
+            new CsrfTokenProvider(),
+            new LocaleNegotiator('de-DE')
+        );
+        $this->assertSame(PHP_SESSION_NONE, session_status(), 'direct guard probe must not need a native session');
+        try {
+            foreach (['scalar', 7, new \stdClass()] as $value) {
+                $_SESSION = $value;
+                $this->assertInvalidState(static function () use ($store): void {
+                    $store->validateBeforeExpiry();
+                });
+            }
+            $this->assertSame(PHP_SESSION_NONE, session_status(), 'guard rejection must not start a session');
+        } finally {
+            $_SESSION = [];
+        }
+    }
+
+    public function testNonArraySessionFailsFixedSafeInComposedBootstrapGuard(): void
+    {
+        $this->assertSame(PHP_SESSION_NONE, session_status(), 'composition must begin without a native session');
+        $env = $this->environment();
+        $root = dirname(__DIR__, 3);
+        try {
+            require_once $root . '/src/bootstrap.php';
+            $base = require $root . '/config/app.php';
+            $config = \OpenWealth\mergeConfig($base, $env['config']);
+            $kernel = \OpenWealth\createKernel($config, $root);
+            $boundaryProperty = new \ReflectionProperty(Kernel::class, 'sessionBoundary');
+            $boundary = $boundaryProperty->getValue($kernel);
+            $guardProperty = new \ReflectionProperty(SessionBoundaryMiddleware::class, 'preExpiryGuard');
+            $guard = $guardProperty->getValue($boundary);
+            $this->assertTrue($guard instanceof \Closure, 'actual composed guard must be available');
+            $request = Request::fromGlobals([
+                'REQUEST_METHOD' => 'GET',
+                'REQUEST_URI' => '/working-state/read',
+            ], [], [], '');
+
+            foreach (['scalar', 7, new \stdClass()] as $value) {
+                $_SESSION = $value;
+                $this->assertInvalidState(static function () use ($guard, $request): void {
+                    $guard($request);
+                });
+            }
+            $this->assertSame(PHP_SESSION_NONE, session_status(), 'composed guard rejection must not start a session');
+            $this->assertCount(0, glob($env['root'] . '/sessions/sess_*') ?: [], 'guard probe must create no native file');
+        } finally {
+            $_SESSION = [];
+            $this->cleanupTempDirs();
+        }
+    }
+
     public function testSimulationCopiesStateAndReleasesLockBeforeSpy(): void
     {
         $this->assertSimulationApi();
@@ -1488,6 +1549,21 @@ final class WorkingStateTest extends TestCase
         } finally {
             $this->cleanupTempDirs();
         }
+    }
+
+    private function assertInvalidState(callable $operation): void
+    {
+        try {
+            $operation();
+        } catch (WorkingStateException $error) {
+            $this->assertSame('invalid_state', $error->reason(), 'non-array state must have a fixed-safe category');
+            $this->assertSame('REJECTED', $error->outcome());
+            return;
+        } catch (\Throwable) {
+            $this->fail('non-array state escaped the fixed WorkingStateException category');
+            return;
+        }
+        $this->fail('non-array state was not rejected');
     }
 
     private function validator(): InputSnapshotValidator
