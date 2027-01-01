@@ -98,6 +98,89 @@ final class WorkingStateSecurityHeadersProofTest extends TestCase
         }
     }
 
+    public function testCspRejectsMixedCaseDuplicateUnsafeFirst(): void
+    {
+        // Controller round-2 addition: CSP3 directive names are
+        // case-insensitive and first occurrence wins, so an uppercase unsafe
+        // first directive must count even though the name regex was
+        // case-sensitive. Duplicates must fail in any casing.
+        $cases = [
+            ['uppercase unsafe first then lowercase exact', "default-src 'self'; FRAME-ANCESTORS *; frame-ancestors 'none'", false],
+            ['uppercase unsafe first, lowercase exact, uppercase unsafe again', "FRAME-ANCESTORS *; frame-ancestors 'none'; FRAME-ANCESTORS *", false],
+        ];
+        foreach ($cases as [$label, $csp, $expected]) {
+            $headers = $this->mandatoryHeaders();
+            $headers['Content-Security-Policy'] = $csp;
+            $this->assertSame($expected, $this->proof($headers, true), "CSP mixed-case duplicate case: {$label}");
+        }
+    }
+
+    public function testCspRejectsMixedCaseDuplicateSafeFirst(): void
+    {
+        // Mixed-case duplicates are rejected in EITHER order.
+        $cases = [
+            ['lowercase exact first then uppercase unsafe', "default-src 'self'; frame-ancestors 'none'; FRAME-ANCESTORS *", false],
+            ['lowercase exact first then mixed-case unsafe', "frame-ancestors 'none'; Frame-Ancestors *", false],
+        ];
+        foreach ($cases as [$label, $csp, $expected]) {
+            $headers = $this->mandatoryHeaders();
+            $headers['Content-Security-Policy'] = $csp;
+            $this->assertSame($expected, $this->proof($headers, true), "CSP mixed-case duplicate case: {$label}");
+        }
+    }
+
+    public function testCspRejectsDifferentlyCasedRepeatedNames(): void
+    {
+        $cases = [
+            ['uppercase then lowercase repeated exact', "FRAME-ANCESTORS 'none'; frame-ancestors 'none'", false],
+            ['three differently-cased repeats', "Frame-Ancestors 'none'; frame-ancestors 'none'; FRAME-ANCESTORS 'none'", false],
+        ];
+        foreach ($cases as [$label, $csp, $expected]) {
+            $headers = $this->mandatoryHeaders();
+            $headers['Content-Security-Policy'] = $csp;
+            $this->assertSame($expected, $this->proof($headers, true), "CSP mixed-case repeat case: {$label}");
+        }
+    }
+
+    public function testCspRejectsCommaSeparatedMultiPolicyCsp(): void
+    {
+        // Controller round-2 ruling: only a simple single-policy CSP is
+        // accepted; ANY comma is rejected fail-closed rather than inferring
+        // multi-policy semantics. Duplicates across policy separators must
+        // never produce true.
+        $cases = [
+            ['comma hides unsafe directive before exact', "default-src 'self', frame-ancestors *; frame-ancestors 'none'", false],
+            ['comma inside frame-ancestors segment', "frame-ancestors 'none', frame-ancestors *", false],
+            ['comma-joined single segment', "default-src 'self', frame-ancestors 'none'", false],
+            ['trailing comma after exact directive', "default-src 'self'; frame-ancestors 'none',", false],
+        ];
+        foreach ($cases as [$label, $csp, $expected]) {
+            $headers = $this->mandatoryHeaders();
+            $headers['Content-Security-Policy'] = $csp;
+            $this->assertSame($expected, $this->proof($headers, true), "CSP comma case: {$label}");
+        }
+    }
+
+    public function testCspSingleDirectiveCaseNearMissesFailClosed(): void
+    {
+        // Near-miss controls (already fail closed pre-fix; pinned so the
+        // case-insensitive name count never loosens the case-sensitive exact
+        // lowercase value comparison): a single differently-cased directive
+        // is not the exact lowercase literal.
+        $cases = [
+            ['single uppercase exact-looking directive', "default-src 'self'; FRAME-ANCESTORS 'none'", false],
+            ['single mixed-case unsafe directive', "default-src 'self'; Frame-Ancestors *", false],
+        ];
+        foreach ($cases as [$label, $csp, $expected]) {
+            $headers = $this->mandatoryHeaders();
+            $headers['Content-Security-Policy'] = $csp;
+            $this->assertSame($expected, $this->proof($headers, true), "CSP single-case near-miss: {$label}");
+        }
+        // Ordinary positive control retained: exactly one lowercase exact
+        // directive among unrelated directives.
+        $this->assertTrue($this->proof($this->mandatoryHeaders(), true));
+    }
+
     public function testReferrerPolicyMustBeExactlyNoReferrer(): void
     {
         $cases = [

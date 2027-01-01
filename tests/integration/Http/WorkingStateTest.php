@@ -668,6 +668,47 @@ final class WorkingStateTest extends TestCase
         );
     }
 
+    public function testSecurityHeadersProofRejectsMixedCaseUnsafeFirstDuplicateThroughRealKernel(): void
+    {
+        // Controller round-2 addition: CSP3 directive names are
+        // case-insensitive and first occurrence wins, so an uppercase unsafe
+        // first directive must be counted; duplicates fail in any casing.
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self'; FRAME-ANCESTORS *; frame-ancestors 'none'"],
+            false,
+            'CSP mixed-case duplicate unsafe first'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsMixedCaseSafeFirstDuplicateThroughRealKernel(): void
+    {
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self'; frame-ancestors 'none'; FRAME-ANCESTORS *"],
+            false,
+            'CSP mixed-case duplicate safe first'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsDifferentlyCasedRepeatedNamesThroughRealKernel(): void
+    {
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "FRAME-ANCESTORS 'none'; frame-ancestors 'none'"],
+            false,
+            'CSP differently-cased repeated frame-ancestors names'
+        );
+    }
+
+    public function testSecurityHeadersProofRejectsCommaSeparatedMultiPolicyCspThroughRealKernel(): void
+    {
+        // Single-policy only: any comma is rejected fail-closed through the
+        // real kernel rather than inferring multi-policy semantics.
+        $this->assertSecurityHeadersProofCase(
+            ['content_security_policy' => "default-src 'self', frame-ancestors *; frame-ancestors 'none'"],
+            false,
+            'CSP comma-separated multi-policy near-miss'
+        );
+    }
+
     public function testStrictCookieParametersPrivateStoreAndFixationResistance(): void
     {
         $this->assertStoreApi();

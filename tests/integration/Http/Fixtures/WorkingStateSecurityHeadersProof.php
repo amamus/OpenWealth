@@ -11,13 +11,18 @@ use OpenWealth\Http\Response;
  * securityHeadersPresent from the ACTUAL response with EXACT mandatory
  * values — never loose substring or mere-presence checks:
  *
- *   - Content-Security-Policy must contain EXACTLY ONE frame-ancestors
- *     directive (counted by exact directive name followed by whitespace or
- *     end — lookalikes such as frame-ancestorsx or xframe-ancestors never
- *     match) and that single trimmed directive must equal exactly
- *     "frame-ancestors 'none'". Duplicates are rejected in either order
- *     (CSP3 first-directive-wins would honor an unsafe first occurrence);
- *     other unrelated configured directives may surround it;
+ *   - Content-Security-Policy must be a simple single policy: ANY comma is
+ *     rejected fail-closed before parsing (no multi-policy semantics are
+ *     inferred);
+ *   - it must contain EXACTLY ONE frame-ancestors directive, counted by
+ *     exact directive name CASE-INSENSITIVELY (CSP3 names are
+ *     case-insensitive) followed by whitespace or end — lookalikes such as
+ *     frame-ancestorsx or xframe-ancestors never match — and that single
+ *     original trimmed directive must equal the exact lowercase literal
+ *     "frame-ancestors 'none'" (case-sensitive value comparison). Duplicates
+ *     are rejected in either order and any casing (CSP3 first-directive-wins
+ *     would honor an unsafe first occurrence); other unrelated configured
+ *     directives may surround it;
  *   - Referrer-Policy exactly "no-referrer";
  *   - X-Content-Type-Options exactly "nosniff";
  *   - X-Frame-Options exactly "DENY";
@@ -54,22 +59,30 @@ final class WorkingStateSecurityHeadersProof
     }
 
     /**
-     * Exactly one frame-ancestors directive, counted by exact directive name
-     * (the name must be followed by whitespace or end, so lookalikes such as
-     * frame-ancestorsx or xframe-ancestors never match), whose trimmed value
-     * is exactly "frame-ancestors 'none'". Duplicate directives are rejected
-     * in either order: CSP3 first-directive-wins would honor an unsafe first
-     * occurrence, so containment alone is not sufficient (review F-5).
+     * Single-policy CSP with exactly one frame-ancestors directive whose
+     * original trimmed value is exactly the lowercase literal
+     * "frame-ancestors 'none'".
+     *
+     * - Any comma rejects fail-closed before parsing: only a simple
+     *   single-policy CSP is accepted, no multi-policy semantics are
+     *   inferred (controller round-2 ruling).
+     * - Directive names are counted CASE-INSENSITIVELY (CSP3 names are
+     *   case-insensitive and first occurrence wins), still requiring the
+     *   name to be followed by whitespace or end so lookalikes such as
+     *   frame-ancestorsx or xframe-ancestors never match.
+     * - Exactly one matching directive is required (duplicates rejected in
+     *   either order and any casing), and its original trimmed value must
+     *   equal the exact lowercase literal via a case-sensitive comparison.
      */
     private static function cspEnforcesFrameAncestorsNone(mixed $csp): bool
     {
-        if (!is_string($csp)) {
+        if (!is_string($csp) || str_contains($csp, ',')) {
             return false;
         }
         $frameAncestorsDirectives = [];
         foreach (explode(';', $csp) as $directive) {
             $directive = trim($directive);
-            if (preg_match('/^frame-ancestors(?=\s|$)/', $directive) === 1) {
+            if (preg_match('/^frame-ancestors(?=\s|$)/i', $directive) === 1) {
                 $frameAncestorsDirectives[] = $directive;
             }
         }
