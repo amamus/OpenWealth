@@ -21,13 +21,16 @@ use OpenWealth\Infrastructure\I18n\Translator;
  * shared ViewRenderer rooted at the templates directory. When present, the
  * error document is rendered through it as layout.php plus the error.php
  * content partial (one h1 from the layout, escaped message paragraph, skip
- * link, main landmark). When absent, the legacy path is retained for direct
- * consumers: the content partial is required directly and wrapped in the
- * fixed pre-3C1 document shell reproduced below (fixed structure, no
- * user-facing text, every dynamic value escaped). Renderer failures propagate
- * as the fixed containment message so composition-level fallbacks
- * (safeErrorResponse branch chain, run() boundary) contain them without any
- * diagnostic leak.
+ * link, main landmark). When absent, the EXACT pre-3C1 legacy behavior is
+ * retained: the template at templatePath is required directly and its output
+ * is returned untouched — custom full-document templates pass through
+ * unchanged and no shell is injected. The bundled templates/error.php emits
+ * its original full document in that direct context and only the escaped
+ * message partial when rendered as layout content inside a ViewRenderer
+ * (context detected via isset($this)/instanceof, which raises no
+ * diagnostics). Renderer failures propagate as the fixed containment message
+ * so composition-level fallbacks (safeErrorResponse branch chain, run()
+ * boundary) contain them without any diagnostic leak.
  */
 final class ErrorController
 {
@@ -65,32 +68,16 @@ final class ErrorController
             return new Response($this->status, ['Content-Type' => 'text/html; charset=UTF-8'], $body);
         }
 
-        // Legacy path (no renderer): retain the pre-3C1 behavior for direct
-        // consumers — the content partial is required directly and wrapped in
-        // the fixed document shell below (equivalent to the pre-3C1 error
-        // document: html lang, head, title, main, one h1 with the title, then
-        // the escaped message paragraph).
+        // Legacy path (no renderer): exact pre-3C1 behavior for direct
+        // consumers — the template is required directly and its output is
+        // returned untouched. Custom full-document templates pass through
+        // unchanged; no shell is injected around an arbitrary templatePath.
         $status = $this->status;
         $locale = $this->translator->locale();
         extract(['status' => $status, 'title' => $title, 'message' => $message, 'locale' => $locale], EXTR_SKIP);
         ob_start();
         require $this->templatePath;
-        $content = (string) ob_get_clean();
-
-        $body = '<!DOCTYPE html>'
-            . '<html lang="' . htmlspecialchars($locale, ENT_QUOTES, 'UTF-8') . '">'
-            . '<head>'
-            . '<meta charset="UTF-8">'
-            . '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            . '<title>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</title>'
-            . '</head>'
-            . '<body>'
-            . '<main>'
-            . '<h1>' . htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . '</h1>'
-            . $content
-            . '</main>'
-            . '</body>'
-            . '</html>';
+        $body = (string) ob_get_clean();
 
         return new Response($this->status, ['Content-Type' => 'text/html; charset=UTF-8'], $body);
     }
