@@ -13,8 +13,15 @@ final class WorkingStateException extends \RuntimeException
         'revision_overflow',
         'invalid_revision',
         'invalid_client_sequence',
+        'invalid_state',
+        'method_not_allowed',
+        'admission_required',
+        'invalid_mode',
+        'invalid_locale',
+        'revision_conflict',
+        'close_failed',
     ];
-    private const OUTCOMES = ['REJECTED'];
+    private const OUTCOMES = ['REJECTED', 'UNKNOWN'];
 
     public function __construct(
         private readonly string $reason,

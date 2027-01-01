@@ -6,6 +6,10 @@ namespace OpenWealth;
 require_once __DIR__ . '/autoload.php';
 
 use OpenWealth\Application\Controller\ErrorController;
+use OpenWealth\Domain\Model\InputLimits;
+use OpenWealth\Domain\Model\InputSnapshotValidator;
+use OpenWealth\Domain\Property\AcquisitionCostCalculator;
+use OpenWealth\Domain\Property\AcquisitionDerivation;
 use OpenWealth\Http\CsrfTokenProvider;
 use OpenWealth\Http\ErrorResponse;
 use OpenWealth\Http\Kernel;
@@ -23,10 +27,14 @@ use OpenWealth\Http\RouteWorkload;
 use OpenWealth\Http\Router;
 use OpenWealth\Infrastructure\I18n\LocaleNegotiator;
 use OpenWealth\Infrastructure\I18n\Translator;
+use OpenWealth\Infrastructure\Input\JsonSnapshotCodec;
 use OpenWealth\Infrastructure\Security\WorkloadCounterStore;
 use OpenWealth\Infrastructure\Security\WorkloadHashKey;
 use OpenWealth\Infrastructure\Session\SessionCleanup;
+use OpenWealth\Infrastructure\Session\SessionClosePort;
 use OpenWealth\Infrastructure\Session\SessionConfig;
+use OpenWealth\Infrastructure\Session\WorkingStateCodec;
+use OpenWealth\Infrastructure\Session\WorkingStateStore;
 
 /**
  * Clearly labeled NON-PRODUCTION key for workload client hashing. It may be
@@ -361,9 +369,10 @@ function resolveWorkloadHashKey(array $config, string $projectRoot): string
  * the session). All route text comes from the translation dictionaries.
  *
  * @param array<string, mixed> $config
- * @param null|callable(Router, Translator, CsrfTokenProvider): void $registerRoutes optional additional routes (tests)
+ * @param null|callable(Router, Translator, CsrfTokenProvider, WorkingStateStore): void $registerRoutes optional additional routes; legacy three-argument callbacks remain compatible
+ * @param SessionClosePort|null $sessionClose scoped native-close substitution for isolated failure tests
  */
-function createKernel(array $config, string $projectRoot, ?callable $registerRoutes = null): Kernel
+function createKernel(array $config, string $projectRoot, ?callable $registerRoutes = null, ?SessionClosePort $sessionClose = null): Kernel
 {
     // Validate EVERYTHING fail-closed before routes are enabled — with NO
     // side effects: session storage boundary (no session_start here), the
@@ -385,6 +394,17 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
 
     $sessionMiddleware = new SessionMiddleware($sessionConfig);
     $csrfTokens = new CsrfTokenProvider();
+    $snapshotCodec = new JsonSnapshotCodec();
+    $snapshotValidator = new InputSnapshotValidator(
+        new InputLimits(),
+        new AcquisitionDerivation(new AcquisitionCostCalculator())
+    );
+    $workingStateStore = new WorkingStateStore(
+        new WorkingStateCodec($snapshotValidator, $snapshotCodec),
+        $csrfTokens,
+        $locales,
+        $sessionClose
+    );
     // Fix rounds 3–5 (ADR-0013–0015): the pre-session boundary runs INSIDE
     // the pipeline after admission. It starts the session while holding the
     // coordination lock, checks release, completes expiry, then enters the
@@ -444,7 +464,10 @@ function createKernel(array $config, string $projectRoot, ?callable $registerRou
     }, RouteWorkload::nonCalculation());
 
     if ($registerRoutes !== null) {
-        $registerRoutes($router, $translator, $csrfTokens);
+        // PHP userland callbacks ignore extra declared arguments, so existing
+        // three-argument registrars keep working while new routes receive the
+        // one shared working-state graph as argument four.
+        $registerRoutes($router, $translator, $csrfTokens, $workingStateStore);
     }
 
     // Inject the resolved HMAC key into the config copy the middleware sees

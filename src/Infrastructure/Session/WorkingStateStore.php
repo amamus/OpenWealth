@@ -1,0 +1,277 @@
+<?php
+declare(strict_types=1);
+
+namespace OpenWealth\Infrastructure\Session;
+
+use OpenWealth\Domain\Model\InputSnapshot;
+use OpenWealth\Http\CsrfTokenProvider;
+use OpenWealth\Http\Request;
+use OpenWealth\Infrastructure\I18n\LocaleNegotiator;
+
+/**
+ * Anonymous working-state storage inside the already-admitted native session.
+ * This class never starts/reopens a session, changes handlers, or accesses
+ * session files. Task 1 owns startup, timestamps, expiry, CSRF, and logout;
+ * LocaleNegotiator alone writes locale.
+ */
+final class WorkingStateStore
+{
+    private const TOP_LEVEL_KEYS = ['created_at', 'last_activity', 'csrf_token', 'locale', 'working_state'];
+    private const WORKING_KEYS = ['revision', 'mode', 'snapshot_json'];
+    private const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'];
+
+    private readonly SessionClosePort $closePort;
+
+    public function __construct(
+        private readonly WorkingStateCodec $codec,
+        private readonly CsrfTokenProvider $csrfTokens,
+        private readonly LocaleNegotiator $locales,
+        ?SessionClosePort $closePort = null,
+    ) {
+        $this->closePort = $closePort ?? new NativeSessionClose();
+    }
+
+    /**
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     */
+    public function read(Request $request, mixed $clientSequence): array
+    {
+        $this->assertAdmitted($request);
+        $sequence = WorkingStateRevision::assertClientSequence($clientSequence);
+        return $this->result($this->currentState(), $sequence, 'NOT_ATTEMPTED');
+    }
+
+    /**
+     * Compare-and-swap a canonical snapshot and/or mode, then explicitly close
+     * the admitted native session so the commit outcome is not left to shutdown.
+     *
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     */
+    public function write(
+        Request $request,
+        mixed $snapshotJson,
+        mixed $mode,
+        mixed $expectedRevision,
+        mixed $clientSequence,
+    ): array {
+        $this->assertAdmitted($request);
+        try {
+            if (in_array($request->method(), self::SAFE_METHODS, true)) {
+                throw new WorkingStateException('method_not_allowed');
+            }
+            $current = $this->currentState();
+            $expected = WorkingStateRevision::assertRevision($expectedRevision);
+            $sequence = WorkingStateRevision::assertClientSequence($clientSequence);
+            $this->assertRevisionMatch($current, $expected);
+
+            $candidateSnapshot = null;
+            $candidateJson = null;
+            if ($snapshotJson !== null) {
+                if (!is_string($snapshotJson)) {
+                    throw new WorkingStateException('invalid_snapshot');
+                }
+                $decoded = $this->codec->decode($snapshotJson);
+                $candidateSnapshot = $decoded['snapshot'];
+                $candidateJson = $decoded['json'];
+            }
+            if ($mode !== null && (!is_string($mode) || !in_array($mode, ['quick', 'expert'], true))) {
+                throw new WorkingStateException('invalid_mode');
+            }
+
+            $newMode = $mode ?? $current['mode'];
+            $newJson = $snapshotJson === null ? $current['snapshot_json'] : $candidateJson;
+            $newSnapshot = $snapshotJson === null ? $current['snapshot'] : $candidateSnapshot;
+            if ($current['mode'] === null && $newMode === null && $newJson !== null) {
+                throw new WorkingStateException('invalid_mode');
+            }
+
+            // Revalidate while the same admitted native session lock is held.
+            $latest = $this->currentState();
+            $this->assertRevisionMatch($latest, $expected);
+            if ($latest['mode'] !== $current['mode'] || $latest['snapshot_json'] !== $current['snapshot_json']) {
+                throw new WorkingStateException('revision_conflict');
+            }
+
+            $mutates = $newMode !== $current['mode'] || $newJson !== $current['snapshot_json'];
+            $revision = $mutates
+                ? WorkingStateRevision::increment($current['revision'])
+                : $current['revision'];
+            if ($mutates) {
+                $_SESSION['working_state'] = [
+                    'revision' => $revision,
+                    'mode' => $newMode,
+                    'snapshot_json' => $newJson,
+                ];
+            }
+
+            return $this->result([
+                'revision' => $revision,
+                'mode' => $newMode,
+                'snapshot' => $newSnapshot,
+                'snapshot_json' => $newJson,
+                'locale' => $this->locales->locale(),
+            ], $sequence, 'COMPLETE');
+        } finally {
+            $this->close();
+        }
+    }
+
+    /**
+     * Locale-only mutation through the shared LocaleNegotiator. The canonical
+     * snapshot bytes and revision are preserved; null never means clear here.
+     *
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     */
+    public function selectLocale(
+        Request $request,
+        mixed $locale,
+        mixed $expectedRevision,
+        mixed $clientSequence,
+    ): array {
+        $this->assertAdmitted($request);
+        try {
+            if (in_array($request->method(), self::SAFE_METHODS, true)) {
+                throw new WorkingStateException('method_not_allowed');
+            }
+            $current = $this->currentState();
+            $expected = WorkingStateRevision::assertRevision($expectedRevision);
+            $sequence = WorkingStateRevision::assertClientSequence($clientSequence);
+            $this->assertRevisionMatch($current, $expected);
+            if (!is_string($locale) || !in_array($locale, ['de-DE', 'en-GB'], true)) {
+                throw new WorkingStateException('invalid_locale');
+            }
+
+            $latest = $this->currentState();
+            $this->assertRevisionMatch($latest, $expected);
+            if ($latest['snapshot_json'] !== $current['snapshot_json'] || $latest['mode'] !== $current['mode']) {
+                throw new WorkingStateException('revision_conflict');
+            }
+            $this->locales->select($locale);
+            $current['locale'] = $this->locales->locale();
+            return $this->result($current, $sequence, 'COMPLETE');
+        } finally {
+            $this->close();
+        }
+    }
+
+    private function assertAdmitted(Request $request): void
+    {
+        try {
+            $this->csrfTokens->assertRequestScope();
+        } catch (\Throwable) {
+            throw new WorkingStateException('admission_required');
+        }
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            throw new WorkingStateException('admission_required');
+        }
+    }
+
+    /** @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, locale: string} */
+    private function currentState(): array
+    {
+        $session = $_SESSION;
+        foreach (array_keys($session) as $key) {
+            if (!is_string($key) || !in_array($key, self::TOP_LEVEL_KEYS, true)) {
+                throw new WorkingStateException('invalid_state');
+            }
+        }
+        foreach (['created_at', 'last_activity'] as $timestamp) {
+            if (!array_key_exists($timestamp, $session) || !is_int($session[$timestamp])) {
+                throw new WorkingStateException('invalid_state');
+            }
+        }
+        if (array_key_exists('csrf_token', $session)
+            && (!is_string($session['csrf_token']) || preg_match('/^[0-9a-f]{64}$/D', $session['csrf_token']) !== 1)
+        ) {
+            throw new WorkingStateException('invalid_state');
+        }
+        if (array_key_exists('locale', $session)
+            && (!is_string($session['locale']) || !in_array($session['locale'], ['de-DE', 'en-GB'], true))
+        ) {
+            throw new WorkingStateException('invalid_state');
+        }
+
+        $empty = [
+            'revision' => 0,
+            'mode' => null,
+            'snapshot' => null,
+            'snapshot_json' => null,
+            'locale' => $this->locales->locale(),
+        ];
+        if (!array_key_exists('working_state', $session)) {
+            return $empty;
+        }
+        $working = $session['working_state'];
+        if (!is_array($working)) {
+            throw new WorkingStateException('invalid_state');
+        }
+        $keys = array_keys($working);
+        sort($keys);
+        $expectedKeys = self::WORKING_KEYS;
+        sort($expectedKeys);
+        if ($keys !== $expectedKeys) {
+            throw new WorkingStateException('invalid_state');
+        }
+        $revision = $working['revision'];
+        if (!is_int($revision) || $revision < 1 || $revision > WorkingStateRevision::MAX) {
+            throw new WorkingStateException('invalid_state');
+        }
+        $mode = $working['mode'];
+        if (!is_string($mode) || !in_array($mode, ['quick', 'expert'], true)) {
+            throw new WorkingStateException('invalid_state');
+        }
+        $json = $working['snapshot_json'];
+        if ($json !== null && !is_string($json)) {
+            throw new WorkingStateException('invalid_state');
+        }
+        $snapshot = null;
+        if (is_string($json)) {
+            $decoded = $this->codec->decode($json);
+            $snapshot = $decoded['snapshot'];
+            $json = $decoded['json'];
+        }
+        return [
+            'revision' => $revision,
+            'mode' => $mode,
+            'snapshot' => $snapshot,
+            'snapshot_json' => $json,
+            'locale' => $this->locales->locale(),
+        ];
+    }
+
+    /** @param array{revision: int} $current */
+    private function assertRevisionMatch(array $current, int $expected): void
+    {
+        if ($current['revision'] !== $expected) {
+            throw new WorkingStateException('revision_conflict');
+        }
+    }
+
+    /**
+     * @param array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, locale: string} $state
+     * @return array{revision: int, mode: ?string, snapshot: ?InputSnapshot, snapshot_json: ?string, client_sequence: int, locale: string, commit: string}
+     */
+    private function result(array $state, int $sequence, string $commit): array
+    {
+        return [
+            'revision' => $state['revision'],
+            'mode' => $state['mode'],
+            'snapshot' => $state['snapshot'],
+            'snapshot_json' => $state['snapshot_json'],
+            'client_sequence' => $sequence,
+            'locale' => $state['locale'],
+            'commit' => $commit,
+        ];
+    }
+
+    private function close(): void
+    {
+        // Revoke Task 1 admission BEFORE every close attempt. The boundary's
+        // own finally remains idempotent; no token can be issued after this.
+        $this->csrfTokens->exitRequestScope();
+        $closed = $this->closePort->close();
+        if (!$closed || session_status() !== PHP_SESSION_NONE) {
+            throw new WorkingStateException('close_failed', 'UNKNOWN');
+        }
+    }
+}

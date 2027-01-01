@@ -1,0 +1,451 @@
+<?php
+declare(strict_types=1);
+
+$repoRoot = dirname(__DIR__, 4);
+require $repoRoot . '/tests/bootstrap.php';
+require $repoRoot . '/src/bootstrap.php';
+
+use OpenWealth\Http\CsrfTokenProvider;
+use OpenWealth\Http\Request;
+use OpenWealth\Http\Response;
+use OpenWealth\Http\RouteWorkload;
+use OpenWealth\Http\Router;
+use OpenWealth\Infrastructure\I18n\Translator;
+use OpenWealth\Infrastructure\Session\SessionClosePort;
+use OpenWealth\Infrastructure\Session\WorkingStateException;
+use OpenWealth\Infrastructure\Session\WorkingStateStore;
+use OpenWealth\Tests\Integration\Http\Fixtures\WorkingStateHarnessProtocol;
+
+final class WorkingStateHarnessClose implements SessionClosePort
+{
+    public int $calls = 0;
+
+    public function __construct(private readonly string $fault = 'none')
+    {
+    }
+
+    public function close(): bool
+    {
+        $this->calls++;
+        $result = session_write_close();
+        if ($this->fault === 'false') {
+            return false;
+        }
+        return $result;
+    }
+}
+
+function working_state_status(WorkingStateException $error): int
+{
+    return match ($error->reason()) {
+        'revision_conflict', 'revision_overflow', 'session_closed' => 409,
+        'method_not_allowed' => 405,
+        'admission_required' => 403,
+        'close_failed', 'close_warning' => 500,
+        default => 422,
+    };
+}
+
+/** @param array<string, mixed> $body */
+function working_state_value(array $body, string $key): mixed
+{
+    return array_key_exists($key, $body) ? $body[$key] : null;
+}
+
+/**
+ * @param array<string, mixed> $job
+ * @param array<string, mixed> $session
+ */
+function working_state_inject(array $job, array &$session): void
+{
+    $inject = $job['request']['inject'] ?? [];
+    if (!is_array($inject)) {
+        throw new \InvalidArgumentException('Invalid private injection');
+    }
+    if (array_key_exists('revision', $inject)) {
+        $session['working_state']['revision'] = $inject['revision'];
+    }
+    if (isset($inject['top_level_key'])) {
+        if (!is_string($inject['top_level_key'])) {
+            throw new \InvalidArgumentException('Invalid private injection key');
+        }
+        $session[$inject['top_level_key']] = $inject['top_level_value'] ?? null;
+    }
+    if (isset($inject['nested_key'])) {
+        if (!is_string($inject['nested_key'])) {
+            throw new \InvalidArgumentException('Invalid private injection key');
+        }
+        $session['working_state'][$inject['nested_key']] = $inject['nested_value'] ?? null;
+    }
+}
+
+function working_state_float_types_match(mixed $expected, mixed $actual): bool
+{
+    if (is_float($expected)) {
+        return is_float($actual);
+    }
+    if (!is_array($expected)) {
+        return true;
+    }
+    if (!is_array($actual)) {
+        return false;
+    }
+    foreach ($expected as $key => $value) {
+        if (!array_key_exists($key, $actual) || !working_state_float_types_match($value, $actual[$key])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function working_state_provenance_match(mixed $expected, mixed $actual, ?string $provenance = null): bool
+{
+    if ($provenance !== null) {
+        return $expected === $provenance && $actual === $provenance;
+    }
+    if (!is_array($expected) || !is_array($actual)) {
+        return true;
+    }
+    foreach ($expected as $key => $value) {
+        if (!array_key_exists($key, $actual)) {
+            return false;
+        }
+        if ($key === 'provenance') {
+            if ($value !== $actual[$key]) {
+                return false;
+            }
+        } elseif (!working_state_provenance_match($value, $actual[$key])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function working_state_unknown_match(mixed $expected, mixed $actual): bool
+{
+    if (!is_array($expected) || !is_array($actual)) {
+        return true;
+    }
+    if (($expected['provenance'] ?? null) === 'unknown') {
+        return ($expected['value'] ?? null) === null
+            && ($actual['provenance'] ?? null) === 'unknown'
+            && ($actual['value'] ?? null) === null;
+    }
+    foreach ($expected as $key => $value) {
+        if (!array_key_exists($key, $actual) || !working_state_unknown_match($value, $actual[$key])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** @return array{sessionFileCount: int, backupCount: int} */
+function working_state_file_counts(string $store): array
+{
+    $files = glob(rtrim($store, '/\\') . '/sess_*');
+    if ($files === false) {
+        throw new \RuntimeException('Private file count failed');
+    }
+    $backups = 0;
+    $iterator = new \RecursiveIteratorIterator(
+        new \RecursiveDirectoryIterator($store, \FilesystemIterator::SKIP_DOTS)
+    );
+    foreach ($iterator as $file) {
+        if (!$file->isFile()) {
+            continue;
+        }
+        $name = $file->getFilename();
+        if (preg_match('/(?:~|\.(?:bak|backup|tmp|copy|old))$/i', $name) === 1) {
+            $backups++;
+        }
+    }
+    return ['sessionFileCount' => count($files), 'backupCount' => $backups];
+}
+
+/**
+ * @param array{root: string, store: string, public: string, value: string} $scan
+ * @return array{outsideCanaryHits: int, canaryInsideStoreCount: int, publicFileCount: int}
+ */
+function working_state_canary_scan(array $scan): array
+{
+    $root = realpath($scan['root']);
+    $store = realpath($scan['store']);
+    $public = realpath($scan['public']);
+    if ($root === false || $store === false || $public === false || $scan['value'] === '') {
+        throw new \RuntimeException('Private canary scan setup failed');
+    }
+    $outside = 0;
+    $inside = 0;
+    $publicFiles = 0;
+    $iterator = new \RecursiveIteratorIterator(
+        new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)
+    );
+    foreach ($iterator as $file) {
+        if (!$file->isFile()) {
+            continue;
+        }
+        $path = $file->getPathname();
+        $inStore = str_starts_with($path, $store . DIRECTORY_SEPARATOR);
+        $inPublic = str_starts_with($path, $public . DIRECTORY_SEPARATOR);
+        if ($inPublic) {
+            $publicFiles++;
+        }
+        $contents = file_get_contents($path);
+        if ($contents === false) {
+            throw new \RuntimeException('Private canary scan read failed');
+        }
+        if (str_contains($contents, $scan['value'])) {
+            if ($inStore) {
+                $inside++;
+            } else {
+                $outside++;
+            }
+        }
+    }
+    return [
+        'outsideCanaryHits' => $outside,
+        'canaryInsideStoreCount' => $inside,
+        'publicFileCount' => $publicFiles,
+    ];
+}
+
+try {
+    $line = fgets(STDIN);
+    if (!is_string($line)) {
+        throw new \InvalidArgumentException('Private job is missing');
+    }
+    $job = json_decode($line, true, 32, JSON_THROW_ON_ERROR);
+    if (!is_array($job) || !is_array($job['config'] ?? null) || !is_array($job['request'] ?? null)) {
+        throw new \InvalidArgumentException('Private job is invalid');
+    }
+    $requestJob = $job['request'];
+    $base = require $repoRoot . '/config/app.php';
+    $config = OpenWealth\mergeConfig($base, $job['config']);
+
+    $_COOKIE = [];
+    $_SESSION = [];
+    $cookieName = session_name();
+    if (is_string($requestJob['session_id'] ?? null) && $requestJob['session_id'] !== '') {
+        $_COOKIE[$cookieName] = $requestJob['session_id'];
+    }
+
+    $body = is_array($requestJob['body'] ?? null) ? $requestJob['body'] : [];
+    $rawBody = $body === [] ? '' : json_encode($body, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+    $server = [
+        'REQUEST_METHOD' => is_string($requestJob['method'] ?? null) ? $requestJob['method'] : 'GET',
+        'REQUEST_URI' => is_string($requestJob['path'] ?? null) ? $requestJob['path'] : '/',
+        'REMOTE_ADDR' => '127.0.0.1',
+        'HTTPS' => 'on',
+        'SERVER_PORT' => '443',
+    ];
+    if ($rawBody !== '') {
+        $server['CONTENT_TYPE'] = 'application/json';
+        $server['CONTENT_LENGTH'] = (string)strlen($rawBody);
+    }
+    if (is_string($requestJob['csrf_token'] ?? null) && $requestJob['csrf_token'] !== '') {
+        $server['HTTP_X_CSRF_TOKEN'] = $requestJob['csrf_token'];
+    }
+    $request = Request::fromGlobals($server, [], $body, $rawBody);
+
+    $close = new WorkingStateHarnessClose(is_string($requestJob['close_fault'] ?? null) ? $requestJob['close_fault'] : 'none');
+    $domainResult = null;
+    $domainError = null;
+    $beforeSession = null;
+    $afterSession = null;
+    $storeShared = false;
+
+    $invoke = static function (callable $operation) use (&$domainResult, &$domainError, &$beforeSession, &$afterSession): Response {
+        $beforeSession = $_SESSION;
+        try {
+            $domainResult = $operation();
+            return new Response(200);
+        } catch (WorkingStateException $error) {
+            $domainError = $error;
+            return new Response(working_state_status($error));
+        } finally {
+            $afterSession = $_SESSION;
+        }
+    };
+
+    $registrar = static function (
+        Router $router,
+        Translator $translator,
+        CsrfTokenProvider $csrfTokens,
+        ?WorkingStateStore $store,
+    ) use ($job, $invoke, &$storeShared): void {
+        $storeShared = $store instanceof WorkingStateStore;
+        if (!$storeShared) {
+            throw new \RuntimeException('Shared working-state store was not composed');
+        }
+        $router->add('GET', '/csrf-form', static function () use ($csrfTokens): Response {
+            $csrfTokens->token();
+            return new Response(200);
+        }, RouteWorkload::nonCalculation());
+
+        $router->add('GET', '/working-state/read', static function (Request $request) use ($store, $invoke, $job): Response {
+            working_state_inject($job, $_SESSION);
+            return $invoke(static fn (): array => $store->read(
+                $request,
+                working_state_value($request->body(), 'client_sequence')
+            ));
+        }, RouteWorkload::nonCalculation());
+
+        $write = static function (Request $request) use ($store, $invoke, $job): Response {
+            working_state_inject($job, $_SESSION);
+            $body = $request->body();
+            return $invoke(static fn (): array => $store->write(
+                $request,
+                working_state_value($body, 'snapshot_json'),
+                working_state_value($body, 'mode'),
+                working_state_value($body, 'expected_revision'),
+                working_state_value($body, 'client_sequence')
+            ));
+        };
+        foreach (['GET', 'POST'] as $method) {
+            $router->add($method, '/working-state/write', $write, RouteWorkload::nonCalculation());
+        }
+
+        $router->add('POST', '/working-state/locale', static function (Request $request) use ($store, $invoke, $job): Response {
+            working_state_inject($job, $_SESSION);
+            $body = $request->body();
+            return $invoke(static fn (): array => $store->selectLocale(
+                $request,
+                working_state_value($body, 'locale'),
+                working_state_value($body, 'expected_revision'),
+                working_state_value($body, 'client_sequence')
+            ));
+        }, RouteWorkload::nonCalculation());
+    };
+
+    $kernel = OpenWealth\createKernel($config, $repoRoot, $registrar, $close);
+    $response = $kernel->handle($request);
+
+    $state = is_array($domainResult) ? $domainResult : null;
+    $rawWorking = isset($_SESSION['working_state']) && is_array($_SESSION['working_state'])
+        ? $_SESSION['working_state']
+        : [];
+    $revision = is_array($state) && isset($state['revision']) ? $state['revision'] : ($rawWorking['revision'] ?? 0);
+    $mode = is_array($state) && array_key_exists('mode', $state) ? $state['mode'] : ($rawWorking['mode'] ?? null);
+    $locale = is_array($state) && isset($state['locale']) ? $state['locale'] : ($_SESSION['locale'] ?? null);
+    $sequence = is_array($state) && isset($state['client_sequence'])
+        ? $state['client_sequence']
+        : working_state_value($body, 'client_sequence');
+    $snapshotJson = is_array($state) && array_key_exists('snapshot_json', $state)
+        ? $state['snapshot_json']
+        : ($rawWorking['snapshot_json'] ?? null);
+    $snapshot = is_array($state) && isset($state['snapshot']) && $state['snapshot'] instanceof OpenWealth\Domain\Model\InputSnapshot
+        ? $state['snapshot']
+        : null;
+
+    $result = [
+        'httpStatus' => $response->status(),
+        'revision' => is_int($revision) && $revision >= 0 && $revision <= 9007199254740991 ? $revision : 0,
+        'mode' => in_array($mode, ['quick', 'expert'], true) ? $mode : null,
+        'locale' => in_array($locale, ['de-DE', 'en-GB'], true) ? $locale : null,
+        'clientSequence' => is_int($sequence) && $sequence >= 0 && $sequence <= 9007199254740991 ? $sequence : 0,
+        'commit' => is_array($state) && isset($state['commit']) ? $state['commit'] : 'NOT_ATTEMPTED',
+        'snapshotPresent' => $snapshot !== null || (is_string($snapshotJson) && $snapshotJson !== ''),
+        'storeShared' => $storeShared,
+        'spyCalls' => 0,
+        'closeCalls' => $close->calls,
+        'sessionActive' => session_status() === PHP_SESSION_ACTIVE,
+        'topLevelKeyCount' => count($_SESSION),
+        'workingStateKeyCount' => count($rawWorking),
+    ];
+
+    $expectedJson = $requestJob['expected_json'] ?? null;
+    $expectedSnapshot = $requestJob['expected_snapshot'] ?? null;
+    if (is_string($expectedJson)) {
+        $result['canonicalMatch'] = $snapshotJson === $expectedJson;
+    }
+    if (is_array($expectedSnapshot) && $snapshot !== null) {
+        $actualSnapshot = $snapshot->toArray();
+        $result['canonicalMatch'] = ($result['canonicalMatch'] ?? true) && $actualSnapshot === $expectedSnapshot;
+        $result['floatTypesPreserved'] = working_state_float_types_match($expectedSnapshot, $actualSnapshot);
+        $result['provenancePreserved'] = working_state_provenance_match($expectedSnapshot, $actualSnapshot);
+        $result['unknownPreserved'] = working_state_unknown_match($expectedSnapshot, $actualSnapshot);
+    }
+    if (array_key_exists('expected_revision_after', $requestJob)) {
+        $result['revisionPreserved'] = $revision === $requestJob['expected_revision_after'];
+    }
+    if (($requestJob['observe_unchanged'] ?? false) === true && is_array($beforeSession) && is_array($afterSession)) {
+        $result['sessionUnchanged'] = $beforeSession === $afterSession;
+    }
+    if (is_array($beforeSession) && is_array($afterSession)) {
+        $result['timestampsPreserved'] = ($beforeSession['created_at'] ?? null) === ($afterSession['created_at'] ?? null)
+            && ($beforeSession['last_activity'] ?? null) === ($afterSession['last_activity'] ?? null);
+        $result['csrfPreserved'] = ($beforeSession['csrf_token'] ?? null) === ($afterSession['csrf_token'] ?? null);
+    } elseif (is_string($requestJob['csrf_token'] ?? null)) {
+        $result['csrfPreserved'] = ($_SESSION['csrf_token'] ?? null) === $requestJob['csrf_token'];
+    }
+
+    try {
+        $kernel->csrfToken();
+        $result['csrfAccessRejected'] = false;
+    } catch (\Throwable) {
+        $result['csrfAccessRejected'] = true;
+    }
+
+    $params = session_get_cookie_params();
+    $result['cookieSecure'] = ($params['secure'] ?? false) === true;
+    $result['cookieHttpOnly'] = ($params['httponly'] ?? false) === true;
+    $result['cookieSameSiteStrict'] = ($params['samesite'] ?? null) === 'Strict';
+    $result['strictCookieOnly'] = ini_get('session.use_cookies') === '1'
+        && ini_get('session.use_only_cookies') === '1'
+        && ini_get('session.use_strict_mode') === '1'
+        && ini_get('session.use_trans_sid') === '0';
+    $storage = realpath($config['session']['storage_path']);
+    $publicRoot = realpath($repoRoot . '/public');
+    $result['privateStore'] = $storage !== false && $publicRoot !== false
+        && !str_starts_with($storage, $publicRoot . DIRECTORY_SEPARATOR)
+        && (fileperms($storage) & 0777) === 0700;
+    $result += working_state_file_counts($config['session']['storage_path']);
+    if (is_array($job['scan'] ?? null)) {
+        $result += working_state_canary_scan($job['scan']);
+    }
+
+    $decodedBody = json_decode($response->body(), true);
+    if (is_array($decodedBody) && is_string($decodedBody['error']['code'] ?? null)) {
+        $code = $decodedBody['error']['code'];
+        if (in_array($code, [
+            'csrf.token_missing', 'csrf.token_invalid', 'http.body_too_large',
+            'http.invalid_json', 'http.json_depth_exceeded', 'session.post_start_failed',
+            'session.cleanup_saturated', 'workload.rate_exceeded', 'validation.locale_invalid',
+        ], true)) {
+            $result['httpError'] = $code;
+        }
+    }
+
+    $message = [
+        'protocol' => WorkingStateHarnessProtocol::PROTOCOL,
+        'type' => 'result',
+        'status' => $domainError instanceof WorkingStateException || $response->status() >= 500 ? 'ERROR' : 'OK',
+        'result' => $result,
+    ];
+    if ($domainError instanceof WorkingStateException) {
+        $message['error'] = ['category' => $domainError->reason(), 'outcome' => $domainError->outcome()];
+        $result['reason'] = $domainError->reason();
+        $message['result'] = $result;
+    } elseif ($response->status() >= 500) {
+        $message['error'] = ['category' => 'harness_error', 'outcome' => 'UNKNOWN'];
+    }
+
+    $credentials = [
+        'session_id' => session_id() !== '' ? session_id() : null,
+        'csrf_token' => isset($_SESSION['csrf_token']) && is_string($_SESSION['csrf_token']) ? $_SESSION['csrf_token'] : null,
+    ];
+    file_put_contents('php://fd/3', json_encode($credentials, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+    echo WorkingStateHarnessProtocol::encode($message), "\n";
+    exit(0);
+} catch (\Throwable) {
+    $message = [
+        'protocol' => WorkingStateHarnessProtocol::PROTOCOL,
+        'type' => 'result',
+        'status' => 'ERROR',
+        'error' => ['category' => 'harness_error', 'outcome' => 'UNKNOWN'],
+        'result' => ['httpStatus' => 500],
+    ];
+    file_put_contents('php://fd/3', '{"session_id":null,"csrf_token":null}');
+    echo WorkingStateHarnessProtocol::encode($message), "\n";
+    exit(2);
+}
